@@ -56,9 +56,12 @@ class _SW:
             _flag(c)
         return c
 
-    def label_value(self, label: str, value=None, *, number_format: str | None = INR_FORMAT):
-        self.cell(1, label)
-        c = self.cell(2, value, number_format=number_format)
+    def label_value(self, label: str, value=None, *, number_format: str | None = INR_FORMAT,
+                    estimate: bool = False):
+        # LEG-04: a figure that includes a straight-line remainder is marked in the
+        # label and on the cell, so it cannot be read as typed.
+        self.cell(1, label + (" [includes straight-line estimate]" if estimate else ""))
+        c = self.cell(2, value, number_format=number_format, flag=estimate)
         self.row += 1
         return c
 
@@ -77,10 +80,14 @@ def _write_computation_sheet(ws, estimate: "adv.AdvanceTaxEstimate", regime_esti
     sw = _SW(ws)
     sw.header(f"Computation -- {label} regime")
     sw.blank()
-    sw.label_value("Salary (full year, incl. projection)", estimate.input_data.salary.full_year)
-    sw.label_value("Remuneration + interest on capital (PGBP)", estimate.input_data.remuneration.full_year)
-    sw.label_value("House property income", estimate.input_data.rent.full_year)
-    sw.label_value("Other-sources interest", estimate.input_data.interest.full_year)
+    est = estimate.straight_line_heads
+    sw.label_value("Salary (full year, incl. projection)", estimate.input_data.salary.full_year,
+                   estimate="salary" in est)
+    sw.label_value("Remuneration + interest on capital (PGBP)", estimate.input_data.remuneration.full_year,
+                   estimate="remuneration" in est)
+    sw.label_value("House property income", estimate.input_data.rent.full_year, estimate="rent" in est)
+    sw.label_value("Other-sources interest", estimate.input_data.interest.full_year,
+                   estimate="interest" in est)
     sw.label_value("Other sources (dividend etc., actual to date only)", estimate.input_data.other_sources_other)
     sw.blank()
     sw.label_value("Normal income (after VIA deductions)", regime_estimate.normal_income)
@@ -174,6 +181,16 @@ def _write_flags_sheet(ws, estimate: "adv.AdvanceTaxEstimate") -> None:
     else:
         sw.cell(1, "All recurring heads have a projected remainder.")
         sw.row += 1
+        sw.blank()
+
+    if estimate.straight_line_heads:
+        c = sw.cell(1, "STRAIGHT-LINE ESTIMATES (remainder NOT entered by you; filled by Compute "
+                       "as actual to date x days remaining / days elapsed):")
+        _flag(c)
+        sw.row += 1
+        for name, figure in estimate.straight_line_heads.items():
+            sw.cell(1, f"  - {name}: remainder {figure:,.2f} (estimate, not entered)")
+            sw.row += 1
         sw.blank()
 
     if estimate.undated_capital_gains:

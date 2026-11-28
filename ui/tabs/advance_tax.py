@@ -275,7 +275,10 @@ _FORM_FIELDS = (
     "interest_actual", "interest_remainder",
     "other_sources_other", "deductions_via", "tds_to_date",
     "advance_tax_paid_text", "capital_gains_text",
+    "blank_remainders",
 )
+
+_BLANK_CHOICES = [("Leave blank and flag", "flag"), ("Fill straight-line", "straight_line")]
 
 
 def _blank_form() -> tuple:
@@ -283,6 +286,7 @@ def _blank_form() -> tuple:
         "", "", "new", "Individual", "", "", datetime.date.today().isoformat(),
         0.0, None, 0.0, None, 0.0, None, 0.0, None,
         0.0, 0.0, 0.0, "", "",
+        "flag",
     )
 
 
@@ -297,6 +301,7 @@ def _input_to_form(input_data) -> tuple:
         input_data.other_sources_other, input_data.deductions_via, input_data.tds_to_date,
         _format_paid_lines(input_data.advance_tax_paid),
         _format_cg_lines(input_data.capital_gains),
+        input_data.blank_remainders,
     )
 
 
@@ -348,6 +353,7 @@ def _form_to_input(*values) -> tuple:
         deductions_via=float(d["deductions_via"] or 0.0),
         tds_to_date=float(d["tds_to_date"] or 0.0),
         advance_tax_paid=paid,
+        blank_remainders="straight_line" if d["blank_remainders"] == "straight_line" else "flag",
     )
     return input_data, []
 
@@ -410,15 +416,6 @@ def _handle_delete(name: str):
     return f"Archived to `{dest}` (not permanently deleted).", gr.update(choices=_estimate_choices())
 
 
-def _handle_annualise(*values):
-    input_data, errors = _form_to_input(*values)
-    if errors:
-        return (*[gr.update() for _ in _FORM_FIELDS], "Error(s):\n" + "\n".join(f"- {e}" for e in errors))
-    adv = _adv_mod()
-    annualised = adv.annualise(input_data)
-    return (*_input_to_form(annualised), "Annualised the still-blank recurring heads (straight-line).")
-
-
 def _handle_compute(*values):
     """Compute both regimes and write the .xlsx workbook. Returns
     (status_markdown, download_update, open_folder_path).
@@ -478,6 +475,12 @@ def _handle_compute(*values):
         f"**Old regime tax liability:** {estimate.old_regime.tax_liability:,.2f}",
         f"**Saved to:** {out_path.resolve()}",
     ]
+    if estimate.straight_line_heads:
+        lines.append(
+            "\n**Straight-line estimates (not entered by you):** "
+            + ", ".join(f"{_HEAD_LABELS.get(h, h)} remainder {v:,.2f} (estimate)"
+                        for h, v in estimate.straight_line_heads.items())
+        )
     if estimate.unprojected_heads:
         lines.append(
             "\n**Flag -- unprojected heads (treated as NOT estimated):** "
@@ -725,7 +728,8 @@ def _handle_prefill_from_book(
             )
     if foreign_lines:
         msg += "\n\n" + "\n".join(foreign_lines)
-    return (*_input_to_form(input_data), msg)
+    # the Blank remainders switch is the user's choice: a prefill never changes it
+    return (*_input_to_form(input_data)[:-1], gr.update(), msg)
 
 
 # ---------------------------------------------------------------------------
@@ -774,7 +778,11 @@ def render(container_tab=None) -> None:
                 label=f"{_HEAD_LABELS[head]} -- projected remainder (blank = not projected)",
                 value=None,
             )
-    annualise_btn = gr.Button("Annualise blank remainders (straight-line)")
+    blank_remainders = gr.Radio(
+        choices=_BLANK_CHOICES, value="flag", label="Blank remainders",
+        info="Applies when you press Compute. The boxes above stay as you typed them; "
+             "a figure you typed, including 0, is never replaced.",
+    )
 
     with gr.Row():
         other_sources_other = gr.Number(label="Other sources (dividend etc., actual to date only)", value=0.0)
@@ -823,6 +831,7 @@ def render(container_tab=None) -> None:
         head_actual_boxes["interest"], head_remainder_boxes["interest"],
         other_sources_other, deductions_via, tds_to_date,
         advance_tax_paid_text, capital_gains_text,
+        blank_remainders,
     ]
     assert len(form_components) == len(_FORM_FIELDS)
 
@@ -854,8 +863,6 @@ def render(container_tab=None) -> None:
 
     save_btn.click(fn=_handle_save, inputs=[save_name, *form_components], outputs=[status_md])
     delete_btn.click(fn=_handle_delete, inputs=[estimate_dd], outputs=[status_md, estimate_dd])
-
-    annualise_btn.click(fn=_handle_annualise, inputs=form_components, outputs=[*form_components, status_md])
 
     compute_btn.click(
         fn=_handle_compute, inputs=form_components,
