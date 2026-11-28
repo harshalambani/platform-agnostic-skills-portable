@@ -386,6 +386,12 @@ def test_a_saved_estimate_round_trips_the_switch_and_an_old_one_loads_as_off(tmp
     assert ui_mod._input_to_form(adv.load_estimate("sw", data_root=tmp_path))[-1] == "flag"
 
 
+def test_the_switch_is_built_interactive():
+    # In the packaged app an unmarked Radio came up disabled (found 28 Nov).
+    src = Path(ui_mod.__file__).read_text(encoding="utf-8")
+    assert "label=\"Blank remainders\", interactive=True" in src
+
+
 def test_prefill_leaves_the_switch_alone():
     src = Path(ui_mod.__file__).read_text(encoding="utf-8")
     assert "_input_to_form(input_data)[:-1], gr.update(), msg" in src

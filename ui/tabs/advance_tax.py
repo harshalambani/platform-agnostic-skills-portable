@@ -779,7 +779,7 @@ def render(container_tab=None) -> None:
                 value=None,
             )
     blank_remainders = gr.Radio(
-        choices=_BLANK_CHOICES, value="flag", label="Blank remainders",
+        choices=_BLANK_CHOICES, value="flag", label="Blank remainders", interactive=True,
         info="Applies when you press Compute. The boxes above stay as you typed them; "
              "a figure you typed, including 0, is never replaced.",
     )
