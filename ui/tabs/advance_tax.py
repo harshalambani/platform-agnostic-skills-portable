@@ -777,6 +777,7 @@ def render(container_tab=None) -> None:
             head_remainder_boxes[head] = gr.Number(
                 label=f"{_HEAD_LABELS[head]} -- projected remainder (blank = not projected)",
                 value=None,
+                placeholder="not projected",
             )
     blank_remainders = gr.Radio(
         choices=_BLANK_CHOICES, value="flag", label="Blank remainders", interactive=True,

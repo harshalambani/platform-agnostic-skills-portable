@@ -171,7 +171,7 @@ def _write_flags_sheet(ws, estimate: "adv.AdvanceTaxEstimate") -> None:
     sw.blank()
 
     if estimate.unprojected_heads:
-        c = sw.cell(1, "UNPROJECTED HEADS (blank remainder-of-year, treated as NOT estimated -- fill in or run Annualise):")
+        c = sw.cell(1, "UNPROJECTED HEADS (blank remainder-of-year, treated as NOT estimated -- fill in, or choose Fill straight-line):")
         _flag(c)
         sw.row += 1
         for name in estimate.unprojected_heads:

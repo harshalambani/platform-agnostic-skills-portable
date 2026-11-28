@@ -392,6 +392,38 @@ def test_the_switch_is_built_interactive():
     assert "label=\"Blank remainders\", interactive=True" in src
 
 
+def test_a_fresh_screen_gives_four_unprojected_heads_never_zeros():
+    form = dict(zip(ui_mod._FORM_FIELDS, ui_mod._blank_form()))
+    for head in ("salary", "remuneration", "rent", "interest"):
+        assert form[head + "_remainder"] is None
+    inp, errors = ui_mod._form_to_input(*_blank_values())
+    assert inp is not None
+    assert sorted(inp.unprojected_heads()) == ["interest", "remuneration", "rent", "salary"]
+
+
+def test_the_remainder_boxes_are_built_with_a_placeholder_so_gradio_shows_them_empty():
+    # Gradio 6.32 shows 0 in an empty gr.Number that has no placeholder (found 28 Nov in the packaged app).
+    src = Path(ui_mod.__file__).read_text(encoding="utf-8")
+    assert src.count('placeholder="not projected"') == 1
+
+
+def test_load_keeps_a_zero_remainder_as_zero_and_a_none_remainder_blank():
+    adv = adv_script
+    inp = adv.EstimateInput(entity_name="SYN", fy=YEAR_KEY, regime="new", as_of=adv.date(2024, 9, 15),
+                            salary=adv.ProjectedHead(actual_to_date=5.0, projected_remainder=0.0),
+                            rent=adv.ProjectedHead(actual_to_date=5.0, projected_remainder=None))
+    form = dict(zip(ui_mod._FORM_FIELDS, ui_mod._input_to_form(inp)))
+    assert form["salary_remainder"] == 0.0 and form["salary_remainder"] is not None
+    assert form["rent_remainder"] is None
+    back, _ = ui_mod._form_to_input(*ui_mod._input_to_form(inp))
+    assert back.salary.projected_remainder == 0.0 and back.rent.projected_remainder is None
+
+
+def test_the_unprojected_flag_wording_no_longer_mentions_annualise():
+    src = (Path(adv_script.__file__).parent / "write_advance_tax_workbook.py").read_text(encoding="utf-8")
+    assert "run Annualise" not in src and "choose Fill straight-line" in src
+
+
 def test_prefill_leaves_the_switch_alone():
     src = Path(ui_mod.__file__).read_text(encoding="utf-8")
     assert "_input_to_form(input_data)[:-1], gr.update(), msg" in src
