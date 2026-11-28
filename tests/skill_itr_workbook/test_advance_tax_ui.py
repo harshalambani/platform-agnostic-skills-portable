@@ -407,6 +407,18 @@ def test_the_remainder_boxes_are_built_with_a_placeholder_so_gradio_shows_them_e
     assert src.count('placeholder="not projected"') == 1
 
 
+def test_the_page_load_event_blanks_the_four_remainder_boxes():
+    import gradio as gr
+    with gr.Blocks() as demo:
+        ui_mod.render()
+    loads = [f for f in demo.fns.values()
+             if any(getattr(t, "event_name", None) == "load" or t[1] == "load" for t in f.targets)]
+    blank = [f for f in loads if f.fn is not None and f.fn() == (None, None, None, None)]
+    assert len(blank) == 1 and len(blank[0].outputs) == 4 and not blank[0].inputs
+    assert [o.label.split(" -- ")[0] for o in blank[0].outputs] == [
+        "Salary", "Remuneration + interest on capital (PGBP)", "House property (net)", "Other-sources interest"]
+
+
 def test_load_keeps_a_zero_remainder_as_zero_and_a_none_remainder_blank():
     adv = adv_script
     inp = adv.EstimateInput(entity_name="SYN", fy=YEAR_KEY, regime="new", as_of=adv.date(2024, 9, 15),

@@ -856,6 +856,14 @@ def render(container_tab=None) -> None:
         )
         prefill_btn = gr.Button("Prefill from book")
 
+    # Gradio 6.32's Number frontend turns an initial None into 0 on mount (`props.value ??= 0`),
+    # whatever `placeholder` says, so the four remainder boxes would post 0 and nothing would
+    # ever be "blank". An update after mount is not subject to that, so blank them once on page load.
+    gr.on(
+        triggers=None, fn=lambda: (None, None, None, None), inputs=[],
+        outputs=[head_remainder_boxes[h] for h in _HEAD_NAMES],
+    )
+
     if container_tab is not None:
         container_tab.select(fn=lambda: gr.update(choices=_estimate_choices()), inputs=[], outputs=[estimate_dd])
 
