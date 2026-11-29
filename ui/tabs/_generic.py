@@ -37,6 +37,7 @@ import re
 import shutil
 import time
 import tempfile
+from types import SimpleNamespace as _Run
 import traceback
 from datetime import datetime
 from pathlib import Path
@@ -1221,19 +1222,10 @@ def _make_run_handler(skill: SkillInfo):
         except Exception:  # noqa: BLE001
             pass
 
-    def _run_core(state, *args):
-        # Last arg is always model_choice; everything before maps to skill.inputs.
-        *input_values, model_choice = args
-        log: list[str] = []
-
-        def add(line: str) -> str:
-            log.append(line)
-            return _colorize_status("\n\n".join(log))
-
-        def tick(line: str) -> str:
-            tick_log(log, line)
-            return _colorize_status("\n\n".join(log))
-
+    def _step_validate(run):
+        add = run.add
+        input_values = run.input_values
+        state = run.state
         # -- Step 1: validate inputs --
         # Clear any saved-path text left over from a prior run on this tab.
         yield add("**Validating inputs…**"), gr.update(interactive=False, value=None), gr.update(value="")
@@ -1257,7 +1249,7 @@ def _make_run_handler(skill: SkillInfo):
                 if val is None or (isinstance(val, str) and not val.strip()):
                     if inp_def.required:
                         yield add(f"Warning: please provide: {inp_def.label}"), gr.update(interactive=False, value=None), gr.update()
-                        return
+                        return False
                     # An empty book box means NO book: it is never refilled
                     # from the registry behind the user's back (UI-31).
                     input_map[inp_def.name] = ""
@@ -1265,7 +1257,7 @@ def _make_run_handler(skill: SkillInfo):
                     fpath = Path(val.name if hasattr(val, "name") else val)
                     if not fpath.is_file():
                         yield add(f"Warning: file not found at {fpath}"), gr.update(interactive=False, value=None), gr.update()
-                        return
+                        return False
                     input_map[inp_def.name] = str(fpath)
             elif inp_def.type == "files" and inp_def.book_from:
                 # Multi-book path textbox: one path per line, opened in place.
@@ -1274,7 +1266,7 @@ def _make_run_handler(skill: SkillInfo):
                 if not lines:
                     if inp_def.required:
                         yield add(f"Warning: please provide: {inp_def.label}"), gr.update(interactive=False, value=None), gr.update()
-                        return
+                        return False
                     input_map[inp_def.name] = ""
                 else:
                     missing = [p for p in lines if not Path(p).is_file()]
@@ -1283,7 +1275,7 @@ def _make_run_handler(skill: SkillInfo):
                             "Warning: file not found at "
                             + ", ".join(missing)
                         ), gr.update(interactive=False, value=None), gr.update()
-                        return
+                        return False
                     # De-duplicate: the same book twice would reconcile
                     # someone against themselves.
                     seen: list[str] = []
@@ -1298,7 +1290,7 @@ def _make_run_handler(skill: SkillInfo):
                 if val is None or (isinstance(val, list) and len(val) == 0):
                     if inp_def.required:
                         yield add(f"Warning: please upload at least one file for: {inp_def.label}"), gr.update(interactive=False, value=None), gr.update()
-                        return
+                        return False
                     input_map[inp_def.name] = ""
                 else:
                     file_list = val if isinstance(val, list) else [val]
@@ -1309,7 +1301,7 @@ def _make_run_handler(skill: SkillInfo):
                             f"Error: too many files — received {len(file_list)}, "
                             f"maximum is {_MAX_FILE_COUNT} per run."
                         ), gr.update(interactive=False, value=None), gr.update()
-                        return
+                        return False
 
                     stage_dir = make_run_temp(
                         f"pa-skills-{skill.name.lower().replace(' ', '-')}-uploads-")
@@ -1330,7 +1322,7 @@ def _make_run_handler(skill: SkillInfo):
                                 f"{inp_def.label}. Nothing was run. Rename one of them "
                                 f"and upload again."
                             ), gr.update(interactive=False, value=None), gr.update()
-                            return
+                            return False
 
                         # -- Per-file size cap (security: finding #7) --
                         try:
@@ -1343,28 +1335,28 @@ def _make_run_handler(skill: SkillInfo):
                                 f"({file_size // (1024 * 1024)} MB) — "
                                 f"maximum is {_MAX_UPLOAD_SIZE_BYTES // (1024 * 1024)} MB per file."
                             ), gr.update(interactive=False, value=None), gr.update()
-                            return
+                            return False
 
                         shutil.copy2(src, stage_dir / src.name)
                         staged_names.add(src.name.casefold())
                     staged_count = len(list(stage_dir.iterdir()))
                     if staged_count == 0:
                         yield add(f"Warning: no valid files found for: {inp_def.label}"), gr.update(interactive=False, value=None), gr.update()
-                        return
+                        return False
                     yield add(f"Staged **{staged_count}** file(s) into temp directory."), gr.update(interactive=False, value=None), gr.update()
                     input_map[inp_def.name] = str(stage_dir)
             elif inp_def.type == "directory":
                 if val is None or str(val).strip() == "":
                     if inp_def.required:
                         yield add(f"Warning: please provide: {inp_def.label}"), gr.update(interactive=False, value=None), gr.update()
-                        return
+                        return False
                     input_map[inp_def.name] = ""
                 else:
                     _folder = str(val).strip()
                     if not Path(_folder).is_dir():
                         yield add(f"Warning: {inp_def.label} - this folder does not exist: {_folder}. "
                                   "Use Browse... or paste an existing folder path."), gr.update(interactive=False, value=None), gr.update()
-                        return
+                        return False
                     input_map[inp_def.name] = _folder
             elif inp_def.type in ("select", "parser_file"):
                 # A multiselect dropdown hands back a list. Everything downstream
@@ -1377,18 +1369,26 @@ def _make_run_handler(skill: SkillInfo):
                     input_map[inp_def.name] = str(val or "").strip()
             else:  # text
                 input_map[inp_def.name] = str(val or "").strip()
+        run.input_map = input_map
+        return True
 
+    def _step_dependencies(run):
+        add = run.add
         # -- Step 2: check dependencies --
         native_err = _check_native_binaries(skill)
         if native_err:
             yield add(native_err), gr.update(interactive=False, value=None), gr.update()
-            return
+            return False
 
         tool_err = _check_external_tools(skill)
         if tool_err:
             yield add(tool_err), gr.update(interactive=False, value=None), gr.update()
-            return
+            return False
+        return True
 
+    def _step_endpoint(run):
+        add = run.add
+        model_choice = run.model_choice
         # -- Step 3: resolve endpoint config (always; needed later for
         #    materialize_legacy_config), then health-check it only for skills
         #    that actually use an LLM. --
@@ -1410,7 +1410,7 @@ def _make_run_handler(skill: SkillInfo):
                     f"{_redact_endpoint_secrets(health.detail, ep)}. "
                     "Fix in Data\\settings\\config.yaml and Refresh on the Home tab."
                 ), gr.update(interactive=False, value=None), gr.update()
-                return
+                return False
 
             if not health.ok:
                 # requires.llm_precheck: warn -- the AI step is optional for this
@@ -1430,7 +1430,13 @@ def _make_run_handler(skill: SkillInfo):
             yield add(
                 "**Running** — deterministic skill (no LLM required)."
             ), gr.update(interactive=False, value=None), gr.update()
+        run.active = active
+        run.ep = ep
+        run.model_choice = model_choice
+        return True
 
+    def _step_output_path(run):
+        input_map = run.input_map
         # -- Build output path --
         out_dir = _config.output_dir()
         stamp = datetime.now().strftime("%Y-%m-%d-%H%M%S")
@@ -1470,23 +1476,41 @@ def _make_run_handler(skill: SkillInfo):
             if slug:
                 stem = f"{stem}-{slug}"
             out_path = out_dir / f"{stamp}-{stem}-{skill.output.suffix}{skill.output.extension}"
+        run.out_path = out_path
 
+    def _step_config(run):
+        active = run.active
+        add = run.add
+        state = run.state
         # -- Materialise legacy config --
         try:
             legacy_cfg = _config.materialize_legacy_config(active)
             state["legacy_cfg"] = legacy_cfg  # AUD-02: removed by the wrappers below
         except Exception as e:
             yield add(f"Error: config error: {e}"), gr.update(interactive=False, value=None), gr.update()
-            return
+            return False
+        run.legacy_cfg = legacy_cfg
+        return True
 
+    def _step_import_run_fn(run):
+        add = run.add
         # -- Import the run function --
         try:
             from agents.registry import load_run_function
             run_fn = load_run_function(skill)
         except Exception as e:
             yield add(f"Error: failed to import {skill.entry_point} — {e}"), gr.update(interactive=False, value=None), gr.update()
-            return
+            return False
+        run.run_fn = run_fn
+        return True
 
+    def _step_build_kwargs(run):
+        ep = run.ep
+        input_map = run.input_map
+        legacy_cfg = run.legacy_cfg
+        model_choice = run.model_choice
+        out_path = run.out_path
+        state = run.state
         # -- Build kwargs from skill.run_args template --
         work_dir = str(make_run_temp(f"pa-skills-{skill.name.lower().replace(' ', '-')}-"))
         state.setdefault("temp_dirs", []).append(Path(work_dir))   # BNK-14
@@ -1511,7 +1535,21 @@ def _make_run_handler(skill: SkillInfo):
             # the final error / result text also goes in the "Full log" file
             _runlog.append_outcome(log_path, text, secrets=secrets)
             return text
+        run.kwargs = kwargs
+        run.log_path = log_path
+        run.outcome = outcome
+        run.secrets = secrets
 
+    def _step_execute(run):
+        add = run.add
+        kwargs = run.kwargs
+        log = run.log
+        log_path = run.log_path
+        outcome = run.outcome
+        run_fn = run.run_fn
+        secrets = run.secrets
+        state = run.state
+        tick = run.tick
         # -- Execute --
         def work():
             return run_fn(**kwargs)
@@ -1559,10 +1597,22 @@ def _make_run_handler(skill: SkillInfo):
                 f"Full log: `{log_path}`\n\n"
                 f"<details><summary>Traceback</summary>\n\n```\n{tb}\n```\n</details>"
             ), gr.update(interactive=False, value=None), gr.update()
-            return
+            return False
 
         state["reply"] = agent_reply
+        run.agent_reply = agent_reply
+        run.direct_events = direct_events
+        return True
 
+    def _step_cancellation(run):
+        add = run.add
+        agent_reply = run.agent_reply
+        direct_events = run.direct_events
+        log = run.log
+        log_path = run.log_path
+        outcome = run.outcome
+        secrets = run.secrets
+        state = run.state
         # -- Handle cancellation --
         if agent_reply == "__CANCELLED__":
             state["override"] = ("cancelled", "The run was stopped by the user.")
@@ -1571,8 +1621,19 @@ def _make_run_handler(skill: SkillInfo):
                                   secrets=secrets)
             outcome("Cancelled: the run was stopped by the user.")
             yield msg, gr.update(interactive=False, value=None), gr.update()
-            return
+            return False
+        return True
 
+    def _step_verify(run):
+        add = run.add
+        agent_reply = run.agent_reply
+        direct_events = run.direct_events
+        log = run.log
+        log_path = run.log_path
+        out_path = run.out_path
+        outcome = run.outcome
+        secrets = run.secrets
+        state = run.state
         # -- Log this run (agent-mode: `log` also carries the tool-call
         #    transcript) regardless of outcome, so a silently-absorbed tool
         #    failure inside a successful-looking agent reply still leaves a
@@ -1594,7 +1655,7 @@ def _make_run_handler(skill: SkillInfo):
                     f"Full log: `{log_path}`\n\n"
                     f"**{reply_label(skill)}:**\n\n{agent_reply}"
                 ), gr.update(interactive=False, value=None), gr.update()
-                return
+                return False
             out_abs = str(out_path.resolve())
             state["delivered"] = True       # UI-54: the folder is handed over
 
@@ -1636,7 +1697,7 @@ def _make_run_handler(skill: SkillInfo):
                     f"Full log: `{log_path}`\n\n"
                     f"**{reply_label(skill)}:**\n\n{agent_reply}"
                 ), gr.update(interactive=False, value=None), gr.update()
-                return
+                return False
 
             # TDS-15: a skill can withhold its own download (ReplyWithOutputs
             # withhold_primary) when the run found a blocking problem; the
@@ -1651,7 +1712,7 @@ def _make_run_handler(skill: SkillInfo):
                     f"review screen (or re-run), then download from there.\n\n"
                     f"---\n\n**{reply_label(skill)}:**\n\n{agent_reply}"
                 ), gr.update(interactive=False, value=None), gr.update()
-                return
+                return False
 
             # --- Path containment + download staging (security: finding #5) ---
             # 1. Assert the produced file resolves inside output_dir so a buggy
@@ -1670,7 +1731,7 @@ def _make_run_handler(skill: SkillInfo):
                         f"the expected output directory ({expected_root}). "
                         "Download aborted."
                     ), gr.update(interactive=False, value=None), gr.update()
-                    return
+                    return False
                 staging = _config.download_staging_dir()
                 served_path = staging / out_path.name
                 shutil.copy2(out_path, served_path)
@@ -1681,7 +1742,7 @@ def _make_run_handler(skill: SkillInfo):
                 yield add(
                     f"Error: could not stage download file: {e}"
                 ), gr.update(interactive=False, value=None), gr.update()
-                return
+                return False
             # --- end security block ---
             state["delivered"] = True       # UI-54: staging succeeded, the download is handed over
 
@@ -1698,6 +1759,41 @@ def _make_run_handler(skill: SkillInfo):
                 f"---\n\n**{reply_label(skill)}:**\n\n{agent_reply}"
             )
             yield msg, gr.update(value=out_abs, interactive=True), gr.update(value=str(out_path.resolve()))
+        return True
+
+    def _run_core(state, *args):
+        # Last arg is always model_choice; everything before maps to skill.inputs.
+        *input_values, model_choice = args
+        log: list[str] = []
+
+        def add(line: str) -> str:
+            log.append(line)
+            return _colorize_status("\n\n".join(log))
+
+        def tick(line: str) -> str:
+            tick_log(log, line)
+            return _colorize_status("\n\n".join(log))
+        run = _Run(state=state, input_values=input_values, model_choice=model_choice,
+                   log=log, add=add, tick=tick)
+
+        if not (yield from _step_validate(run)):
+            return
+        if not (yield from _step_dependencies(run)):
+            return
+        if not (yield from _step_endpoint(run)):
+            return
+        _step_output_path(run)       # no early exit and nothing to yield, so a plain call
+        if not (yield from _step_config(run)):
+            return
+        if not (yield from _step_import_run_fn(run)):
+            return
+        _step_build_kwargs(run)      # no early exit and nothing to yield, so a plain call
+        if not (yield from _step_execute(run)):
+            return
+        if not (yield from _step_cancellation(run)):
+            return
+        if not (yield from _step_verify(run)):
+            return
 
     declared = tuple(getattr(skill.output, "extra_outputs", ()) or ())
     if not declared:
