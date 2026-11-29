@@ -52,9 +52,16 @@ def _require_pdfplumber() -> None:
 
 # Runs as a subprocess entry point (not `python -m`), so agents.* isn't on
 # sys.path automatically -- bootstrap it the same way suggest.py does.
-_SRC_ROOT = Path(__file__).resolve().parents[3]
-if str(_SRC_ROOT) not in sys.path:
-    sys.path.insert(0, str(_SRC_ROOT))
+# DBT-01: put the folder that holds the `agents` package on sys.path (see agents/_paths.py).
+try:
+    import sys as _sys
+    from pathlib import Path as _Path
+    _dbt_root = next((_p for _p in _Path(__file__).resolve().parents
+                      if (_p / "agents" / "_paths.py").is_file()), None)
+    if _dbt_root is not None and str(_dbt_root) not in _sys.path:
+        _sys.path.insert(0, str(_dbt_root))
+except Exception:  # noqa: BLE001 - never stop a script from starting
+    pass
 
 from agents.bank_common import normalize as _normalize  # noqa: E402
 from agents.bank_common import password as _password  # noqa: E402
