@@ -38,12 +38,17 @@ from pathlib import Path
 from typing import Optional
 import xml.etree.ElementTree as ET
 
+# DBT-01: put the folder that holds the `agents` package on sys.path (see agents/_paths.py).
 try:
-    from agents.gnc_book import GncBookUnreadable, read_xml_root  # noqa: F401
-except ImportError:  # stand-alone run: find the module by path
     import sys as _sys
-    _sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-    from gnc_book import GncBookUnreadable, read_xml_root  # noqa: E402,F401
+    from pathlib import Path as _Path
+    _dbt_root = next((_p for _p in _Path(__file__).resolve().parents
+                      if (_p / "agents" / "_paths.py").is_file()), None)
+    if _dbt_root is not None and str(_dbt_root) not in _sys.path:
+        _sys.path.insert(0, str(_dbt_root))
+except Exception:  # noqa: BLE001 - never stop a script from starting
+    pass
+from agents.gnc_book import GncBookUnreadable, read_xml_root  # noqa: E402,F401
 
 # --------------------------------------------------------------------------- #
 # GnuCash XML namespaces (element tags are fully-qualified in ElementTree).
@@ -488,7 +493,8 @@ def main(argv=None) -> int:
         print(f"ERROR: {e}", file=sys.stderr)
         return 1
 
-    sys.path.insert(0, str(Path(__file__).parent))
+    from agents import _paths  # noqa: PLC0415
+    _paths.ensure_scripts("skill_gnucash_intercompany")
     from excel_report import write_workbook
     write_workbook(result, args.out_xlsx)
 
