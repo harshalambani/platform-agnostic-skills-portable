@@ -272,30 +272,173 @@ def test_list_estimates_never_errors_on_missing_dir(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# Annualise.
+# LEG-04: the "Blank remainders" switch (replaces the Annualise button).
 # ---------------------------------------------------------------------------
 
-def test_annualise_fills_only_blank_remainders():
-    values = _blank_values(
-        as_of="2024-09-15",
-        salary_actual=200000.0, salary_remainder=None,
-        remuneration_actual=50000.0, remuneration_remainder=100000.0,  # already projected
-    )
-    result = ui_mod._handle_annualise(*values)
-    *form, msg = result
-    assert "Annualised" in msg
-    input_data, errors = ui_mod._form_to_input(*form)
-    assert errors == []
-    assert input_data.salary.unprojected is False
-    assert input_data.salary.projected_remainder > 0
-    # Already-projected head is left exactly as entered.
-    assert input_data.remuneration.projected_remainder == 100000.0
+def _compute(isolated_data_root, monkeypatch, **overrides):
+    data_root, outputs_dir = isolated_data_root
+    monkeypatch.setattr(ui_mod._config_mod, "data_root_dir", lambda: data_root)
+    monkeypatch.setattr(ui_mod._config_mod, "output_dir", lambda: outputs_dir)
+    monkeypatch.setattr(ui_mod._config_mod, "download_staging_dir", lambda: outputs_dir / "_staging")
+    values = _blank_values(as_of="2024-09-15", **overrides)
+    msg, _download, path = ui_mod._handle_compute(*values)
+    return values, msg, path
 
 
-def test_annualise_blocked_on_validation_errors():
-    result = ui_mod._handle_annualise(*_blank_values(entity_name=""))
-    *_form, msg = result
-    assert "Error" in msg
+def _sheet_text(path, sheet):
+    import openpyxl
+    ws = openpyxl.load_workbook(path)[sheet]
+    return [str(c.value) for row in ws.iter_rows() for c in row if c.value is not None]
+
+
+def test_the_old_button_and_handler_are_gone():
+    assert not hasattr(ui_mod, "_handle_annualise")
+    assert "blank_remainders" in ui_mod._FORM_FIELDS
+    assert dict(zip(ui_mod._FORM_FIELDS, ui_mod._blank_form()))["blank_remainders"] == "flag"
+
+
+def test_switch_off_fills_nothing_and_flags_are_unchanged(isolated_data_root, monkeypatch):
+    values, msg, path = _compute(isolated_data_root, monkeypatch,
+                                 salary_actual=200000.0, salary_remainder=None)
+    assert "unprojected heads" in msg
+    assert "Straight-line" not in msg and "straight-line" not in msg
+    flags = _sheet_text(path, "Flags")
+    assert any("UNPROJECTED HEADS" in x for x in flags)
+    assert not any("STRAIGHT-LINE" in x for x in flags)
+    assert not any("straight-line" in x for x in _sheet_text(path, "Computation (New)"))
+    # the boxes on screen are never touched by Compute (it returns no form values)
+    assert len(ui_mod._handle_compute(*values)) == 3
+
+
+def test_switch_on_fills_blank_remainder_and_marks_it_everywhere(isolated_data_root, monkeypatch):
+    values, msg, path = _compute(isolated_data_root, monkeypatch, blank_remainders="straight_line",
+                                 salary_actual=200000.0, salary_remainder=None,
+                                 remuneration_remainder=0.0, rent_remainder=0.0, interest_remainder=0.0)
+    assert "Straight-line estimates (not entered by you)" in msg and "(estimate)" in msg
+    assert "unprojected heads" not in msg          # kept apart from the unprojected list
+    flags = _sheet_text(path, "Flags")
+    assert any("STRAIGHT-LINE ESTIMATES" in x for x in flags)
+    assert any("salary: remainder" in x and "estimate, not entered" in x for x in flags)
+    for sheet in ("Computation (New)", "Computation (Old)"):
+        text = _sheet_text(path, sheet)
+        assert any("Salary" in x and "includes straight-line estimate" in x for x in text)
+        # no other head is marked
+        assert sum("includes straight-line estimate" in x for x in text) == 1
+
+
+def test_a_typed_zero_is_not_overwritten(isolated_data_root, monkeypatch):
+    values, msg, path = _compute(isolated_data_root, monkeypatch, blank_remainders="straight_line",
+                                 salary_actual=200000.0, salary_remainder=0.0,
+                                 rent_actual=100000.0, rent_remainder=None)
+    assert "Salary" not in msg.split("Straight-line estimates")[1]
+    flags = _sheet_text(path, "Flags")
+    assert not any("salary: remainder" in x for x in flags)
+    assert any("rent: remainder" in x for x in flags)
+
+
+def test_switch_on_with_every_head_typed_marks_nothing(isolated_data_root, monkeypatch):
+    values, msg, path = _compute(
+        isolated_data_root, monkeypatch, blank_remainders="straight_line",
+        salary_actual=1.0, salary_remainder=2.0, remuneration_actual=1.0, remuneration_remainder=0.0,
+        rent_actual=1.0, rent_remainder=3.0, interest_actual=1.0, interest_remainder=4.0)
+    assert "Straight-line" not in msg and "straight-line" not in msg
+    assert not any("STRAIGHT-LINE" in x for x in _sheet_text(path, "Flags"))
+    for sheet in ("Computation (New)", "Computation (Old)"):
+        assert not any("straight-line" in x for x in _sheet_text(path, sheet))
+
+
+def test_switch_never_changes_the_typed_boxes_or_the_input(isolated_data_root, monkeypatch):
+    values = _blank_values(blank_remainders="straight_line", salary_actual=200000.0, salary_remainder=None)
+    before, _ = ui_mod._form_to_input(*values)
+    assert before.salary.projected_remainder is None and before.blank_remainders == "straight_line"
+    _compute(isolated_data_root, monkeypatch, blank_remainders="straight_line",
+             salary_actual=200000.0, salary_remainder=None)
+    assert before.salary.projected_remainder is None
+
+
+def test_estimates_with_the_same_typed_figures_match_the_hand_filled_one():
+    adv = adv_script
+    rules_cfg = __import__("rules").load_rules(RULES_DIR, YEAR_KEY)
+    base = dict(entity_name="SYN", fy=YEAR_KEY, regime="new", as_of=adv.date(2024, 9, 15))
+    sl = adv.EstimateInput(salary=adv.ProjectedHead(actual_to_date=200000.0),
+                           blank_remainders="straight_line", **base)
+    filled = adv.annualise(adv.EstimateInput(salary=adv.ProjectedHead(actual_to_date=200000.0), **base))
+    a, b = adv.build_estimate(sl, rules_cfg), adv.build_estimate(filled, rules_cfg)
+    assert a.new_regime.tax_liability == b.new_regime.tax_liability
+    assert set(a.straight_line_heads) == {"salary", "remuneration", "rent", "interest"} and b.straight_line_heads == {}
+    assert a.unprojected_heads == []
+
+
+def test_a_saved_estimate_round_trips_the_switch_and_an_old_one_loads_as_off(tmp_path):
+    import json
+    adv = adv_script
+    inp = adv.EstimateInput(entity_name="SYN", fy=YEAR_KEY, regime="new",
+                            as_of=adv.date(2024, 9, 15), blank_remainders="straight_line")
+    path = adv.save_estimate("sw", inp, data_root=tmp_path)
+    assert adv.load_estimate("sw", data_root=tmp_path).blank_remainders == "straight_line"
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    del raw["blank_remainders"]                          # an estimate saved before LEG-04
+    path.write_text(json.dumps(raw), encoding="utf-8")
+    assert adv.load_estimate("sw", data_root=tmp_path).blank_remainders == "flag"
+    raw["blank_remainders"] = "something else"
+    path.write_text(json.dumps(raw), encoding="utf-8")
+    assert adv.load_estimate("sw", data_root=tmp_path).blank_remainders == "flag"
+    assert ui_mod._input_to_form(adv.load_estimate("sw", data_root=tmp_path))[-1] == "flag"
+
+
+def test_the_switch_is_built_interactive():
+    # In the packaged app an unmarked Radio came up disabled (found 28 Nov).
+    src = Path(ui_mod.__file__).read_text(encoding="utf-8")
+    assert "label=\"Blank remainders\", interactive=True" in src
+
+
+def test_a_fresh_screen_gives_four_unprojected_heads_never_zeros():
+    form = dict(zip(ui_mod._FORM_FIELDS, ui_mod._blank_form()))
+    for head in ("salary", "remuneration", "rent", "interest"):
+        assert form[head + "_remainder"] is None
+    inp, errors = ui_mod._form_to_input(*_blank_values())
+    assert inp is not None
+    assert sorted(inp.unprojected_heads()) == ["interest", "remuneration", "rent", "salary"]
+
+
+def test_the_remainder_boxes_are_built_with_a_placeholder_so_gradio_shows_them_empty():
+    # Gradio 6.32 shows 0 in an empty gr.Number that has no placeholder (found 28 Nov in the packaged app).
+    src = Path(ui_mod.__file__).read_text(encoding="utf-8")
+    assert src.count('placeholder="not projected"') == 1
+
+
+def test_the_page_load_event_blanks_the_four_remainder_boxes():
+    import gradio as gr
+    with gr.Blocks() as demo:
+        ui_mod.render()
+    loads = [f for f in demo.fns.values()
+             if any(getattr(t, "event_name", None) == "load" or t[1] == "load" for t in f.targets)]
+    blank = [f for f in loads if f.fn is not None and f.fn() == (None, None, None, None)]
+    assert len(blank) == 1 and len(blank[0].outputs) == 4 and not blank[0].inputs
+    assert [o.label.split(" -- ")[0] for o in blank[0].outputs] == [
+        "Salary", "Remuneration + interest on capital (PGBP)", "House property (net)", "Other-sources interest"]
+
+
+def test_load_keeps_a_zero_remainder_as_zero_and_a_none_remainder_blank():
+    adv = adv_script
+    inp = adv.EstimateInput(entity_name="SYN", fy=YEAR_KEY, regime="new", as_of=adv.date(2024, 9, 15),
+                            salary=adv.ProjectedHead(actual_to_date=5.0, projected_remainder=0.0),
+                            rent=adv.ProjectedHead(actual_to_date=5.0, projected_remainder=None))
+    form = dict(zip(ui_mod._FORM_FIELDS, ui_mod._input_to_form(inp)))
+    assert form["salary_remainder"] == 0.0 and form["salary_remainder"] is not None
+    assert form["rent_remainder"] is None
+    back, _ = ui_mod._form_to_input(*ui_mod._input_to_form(inp))
+    assert back.salary.projected_remainder == 0.0 and back.rent.projected_remainder is None
+
+
+def test_the_unprojected_flag_wording_no_longer_mentions_annualise():
+    src = (Path(adv_script.__file__).parent / "write_advance_tax_workbook.py").read_text(encoding="utf-8")
+    assert "run Annualise" not in src and "choose Fill straight-line" in src
+
+
+def test_prefill_leaves_the_switch_alone():
+    src = Path(ui_mod.__file__).read_text(encoding="utf-8")
+    assert "_input_to_form(input_data)[:-1], gr.update(), msg" in src
 
 
 # ---------------------------------------------------------------------------

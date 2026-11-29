@@ -65,6 +65,9 @@ _INSTALMENT_MONTH_DAY = ((6, 15), (9, 15), (12, 15), (3, 15))
 # Input contract
 # ---------------------------------------------------------------------------
 
+FLAG, STRAIGHT_LINE = "flag", "straight_line"     # EstimateInput.blank_remainders
+
+
 @dataclass
 class CapitalGainItem:
     """One capital-gains item, actuals-to-date only -- never projected."""
@@ -124,6 +127,11 @@ class EstimateInput:
     tds_to_date: float = 0.0
     advance_tax_paid: list[tuple] = field(default_factory=list)  # [(date, amount), ...]
 
+    # LEG-04: what Compute does with a blank remainder. "flag" (default) leaves
+    # it blank and flags it; "straight_line" fills it with annualise()'s figure,
+    # marked as an estimate wherever it shows. A typed figure (even 0) always wins.
+    blank_remainders: str = "flag"
+
     def unprojected_heads(self) -> list[str]:
         """Names of recurring heads still missing a projected remainder --
         surfaced as a loud flag, never silently treated as zero."""
@@ -172,6 +180,7 @@ def annualise(input_data: EstimateInput) -> EstimateInput:
         deductions_via=input_data.deductions_via,
         tds_to_date=input_data.tds_to_date,
         advance_tax_paid=list(input_data.advance_tax_paid),
+        blank_remainders=input_data.blank_remainders,
     )
 
 
@@ -371,6 +380,8 @@ class AdvanceTaxEstimate:
     undated_capital_gains: list      # CapitalGainItem entries with no sale_date
     undated_cg_amount: float
     advance_tax_cumulative_paid: list
+    # LEG-04: head name -> the straight-line remainder Compute filled in (never typed).
+    straight_line_heads: dict = field(default_factory=dict)
 
 
 def _estimate_regime(input_data: EstimateInput, regime: str, rules: rules_engine.RulesConfig) -> RegimeEstimate:
@@ -431,11 +442,17 @@ def build_estimate(input_data: EstimateInput, rules: rules_engine.RulesConfig) -
     """Build both regimes side by side, per the brief -- the estimate output
     always shows old and new regardless of `input_data.regime` (which is
     only a display default)."""
+    straight_line: dict = {}
+    if input_data.blank_remainders == STRAIGHT_LINE:
+        blank = input_data.unprojected_heads()
+        input_data = annualise(input_data)      # only the still-blank remainders
+        straight_line = {name: getattr(input_data, name).projected_remainder for name in blank}
     old = _estimate_regime(input_data, "old", rules)
     new = _estimate_regime(input_data, "new", rules)
     undated = input_data.undated_capital_gains()
     return AdvanceTaxEstimate(
         input_data=input_data, old_regime=old, new_regime=new,
+        straight_line_heads=straight_line,
         unprojected_heads=input_data.unprojected_heads(),
         undated_capital_gains=undated,
         undated_cg_amount=sum(i.amount for i in undated),
@@ -480,6 +497,7 @@ def _estimate_input_to_dict(input_data: EstimateInput) -> dict:
         ],
         "deductions_via": input_data.deductions_via, "tds_to_date": input_data.tds_to_date,
         "advance_tax_paid": [[d.isoformat(), amt] for (d, amt) in input_data.advance_tax_paid],
+        "blank_remainders": input_data.blank_remainders,
     }
 
 
@@ -504,6 +522,8 @@ def _estimate_input_from_dict(d: dict) -> EstimateInput:
         ],
         deductions_via=d.get("deductions_via", 0.0), tds_to_date=d.get("tds_to_date", 0.0),
         advance_tax_paid=[(date.fromisoformat(x[0]), x[1]) for x in d.get("advance_tax_paid", [])],
+        # an older saved estimate has no such field: it loads as "leave blank and flag"
+        blank_remainders=STRAIGHT_LINE if d.get("blank_remainders") == STRAIGHT_LINE else FLAG,
     )
 
 
