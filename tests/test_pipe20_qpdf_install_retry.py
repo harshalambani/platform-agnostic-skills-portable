@@ -137,60 +137,98 @@ def _need_bash():
         pytest.skip("bash not available")
 
 
-def _stubs(tmp: Path) -> Path:
+# The stand-ins are shell FUNCTIONS in a preamble placed before the step's script, not
+# executables on PATH. Bash looks up functions before PATH, so they win whichever bash
+# runs the step. Git for Windows' launcher (Git\bin\bash.exe) puts /mingw64/bin:/usr/bin
+# AHEAD of the PATH it is given, so PATH stand-ins lost there and the real sleep ran.
+FAKED = ("sudo", "apt-get", "qpdf", "sleep")
+GUARD_RC = 97
+GUARD_MARK = "STAND-IN SHADOWED:"
+
+_FUNCTIONS = {
+    "sudo": 'sudo() { "$@"; }\n',
+    # present from the start, but behaves as "not installed" until the apt-get
+    # stand-in marks the install as done
+    "qpdf": (
+        'qpdf() {\n'
+        '  if [ ! -f "$LOG/installed" ]; then echo "qpdf: command not found" >&2; return 127; fi\n'
+        '  echo x >> "$LOG/qpdf"\n'
+        '  echo qpdf version 0\n'
+        '}\n'),
+    "sleep": 'sleep() { echo "$1" >> "$LOG/sleep"; return 0; }\n',
+    "apt-get": (
+        'apt-get() {\n'
+        '  local a n\n'
+        '  for a in "$@"; do\n'
+        '    if [ "$a" = update ]; then echo x >> "$LOG/update"; return "${UPDATE_RC:-0}"; fi\n'
+        '    if [ "$a" = install ]; then\n'
+        '      n=0\n'
+        '      if [ -f "$LOG/install" ]; then while read -r _; do n=$((n+1)); done < "$LOG/install"; fi\n'
+        '      echo x >> "$LOG/install"\n'
+        '      if [ "$n" -lt "${INSTALL_FAIL_FIRST:-0}" ]; then return 100; fi\n'
+        '      if [ "${INSTALL_PUTS_QPDF:-1}" = 1 ]; then echo x > "$LOG/installed"; fi\n'
+        '      return 0\n'
+        '    fi\n'
+        '  done\n'
+        '  return 0\n'
+        '}\n'),
+}
+
+
+def _preamble(omit: tuple[str, ...] = ()) -> str:
+    """Functions for every faked command (minus `omit`, for the negative test), then a
+    guard that stops at once, naming the command, if any of them is not a function."""
+    body = "".join(f for name, f in _FUNCTIONS.items() if name not in omit)
+    guard = (
+        f'for _c in {" ".join(FAKED)}; do\n'
+        '  if [ "$(type -t "$_c")" != function ]; then\n'
+        f'    echo "{GUARD_MARK} $_c is not a stand-in function (it would run the real command)" >&2\n'
+        f'    exit {GUARD_RC}\n'
+        '  fi\n'
+        'done\n'
+        'unset _c\n')
+    return body + guard
+
+
+def _stubs(tmp: Path, with_real_looking_sleep: bool = False) -> Path:
     d = tmp / "bin"
     d.mkdir()
-    log = tmp / "log"
-    log.mkdir()
-    scripts = {
-        "sudo": '#!/bin/bash\nexec "$@"\n',
-        # present on disk from the start, but behaves as "not installed" until the
-        # apt-get stub marks the install as done
-        "qpdf": (
-            '#!/bin/bash\n'
-            'if [ ! -f "$LOG/installed" ]; then echo "qpdf: command not found" >&2; exit 127; fi\n'
-            'echo x >> "$LOG/qpdf"\n'
-            'echo qpdf version 0\n'),
-        "sleep": '#!/bin/bash\necho "$1" >> "$LOG/sleep"\nexit 0\n',
-        "apt-get": (
-            '#!/bin/bash\n'
-            'for a in "$@"; do\n'
-            '  if [ "$a" = update ]; then echo x >> "$LOG/update"; exit "${UPDATE_RC:-0}"; fi\n'
-            '  if [ "$a" = install ]; then\n'
-            '    n=0\n'
-            '    if [ -f "$LOG/install" ]; then while read -r _; do n=$((n+1)); done < "$LOG/install"; fi\n'
-            '    echo x >> "$LOG/install"\n'
-            '    if [ "$n" -lt "${INSTALL_FAIL_FIRST:-0}" ]; then exit 100; fi\n'
-            '    if [ "${INSTALL_PUTS_QPDF:-1}" = 1 ]; then echo x > "$LOG/installed"; fi\n'
-            '    exit 0\n'
-            '  fi\n'
-            'done\n'
-            'exit 0\n'),
-    }
-    for name, body in scripts.items():
-        p = d / name
-        p.write_text(body, encoding="utf-8", newline="\n")
+    (tmp / "log").mkdir()
+    if with_real_looking_sleep:
+        # a "real" sleep that is on PATH; if it ever runs, it leaves a mark
+        p = d / "sleep"
+        p.write_text('#!/bin/bash\necho real >> "$LOG/real_sleep"\nexit 0\n', encoding="utf-8", newline="\n")
         p.chmod(p.stat().st_mode | stat.S_IEXEC)
     return d
 
 
-def _run_step(tmp_path: Path, **env_over) -> tuple[subprocess.CompletedProcess, dict]:
+def _run_step(tmp_path: Path, omit: tuple[str, ...] = (), **env_over) -> tuple[subprocess.CompletedProcess, dict]:
     _need_bash()
     run = _install_step(CI.read_text(encoding="utf-8"))["run"]
     script = tmp_path / "step.sh"
-    script.write_text(run, encoding="utf-8", newline="\n")
-    stubdir = _stubs(tmp_path)
+    script.write_text(_preamble(omit) + run, encoding="utf-8", newline="\n")
+    stubdir = _stubs(tmp_path, with_real_looking_sleep=bool(omit))
     log = tmp_path / "log"
     env = {"PATH": str(stubdir), "LOG": str(log), "STUBDIR": str(stubdir)}
     env.update({k: str(v) for k, v in env_over.items()})
     # GitHub's default shell for `run:` is `bash -e {0}`
     cp = subprocess.run([BASH, "-e", str(script)], env=env, capture_output=True, text=True, timeout=60)
+    if not omit and GUARD_MARK in cp.stderr:
+        pytest.fail("a stand-in is shadowed under " + str(BASH) + ": " + cp.stderr.strip())
 
     def count(name):
         f = log / name
         return len(f.read_text().split()) if f.exists() else 0
 
-    return cp, {k: count(k) for k in ("update", "install", "sleep", "qpdf")}
+    return cp, {k: count(k) for k in ("update", "install", "sleep", "qpdf", "real_sleep")}
+
+
+def test_the_guard_catches_a_missing_sleep_stand_in(tmp_path):                   # NEGATIVE
+    cp, n = _run_step(tmp_path, omit=("sleep",), INSTALL_FAIL_FIRST=1)
+    assert cp.returncode == GUARD_RC, cp.stdout + cp.stderr
+    assert GUARD_MARK in cp.stderr and "sleep" in cp.stderr
+    # it stopped before the step ran: no install attempt, no real sleep
+    assert n["install"] == 0 and n["real_sleep"] == 0
 
 
 def test_a_failed_refresh_with_a_good_install_passes(tmp_path):
