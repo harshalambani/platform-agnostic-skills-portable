@@ -1193,6 +1193,16 @@ def _record_run(skill, state: dict, final_text) -> None:
         pass
 
 
+def _end_run(skill, state: dict, last) -> None:
+    """The one place a run ends, for both run wrappers: success, error, cancel and
+    GeneratorExit all come here from their `finally`. Order matters and is kept:
+    drop the legacy config copy, remove the run's temp folders, then write the
+    history record (UI-54)."""
+    _config.discard_legacy_config(state.get("legacy_cfg"))
+    remove_run_temp(state.get("temp_dirs"))
+    _record_run(skill, state, last)
+
+
 def _make_run_handler(skill: SkillInfo):
     """
     Return a Gradio-compatible generator function that runs the skill.
@@ -1704,9 +1714,7 @@ def _make_run_handler(skill: SkillInfo):
                 raise
             finally:
                 # AUD-02: success, error, cancel and GeneratorExit all end here.
-                _config.discard_legacy_config(state.get("legacy_cfg"))
-                remove_run_temp(state.get("temp_dirs"))
-                _record_run(skill, state, last)     # UI-54
+                _end_run(skill, state, last)
         return _run
 
     def _run_with_extras(*args):
@@ -1733,9 +1741,7 @@ def _make_run_handler(skill: SkillInfo):
             state.setdefault("override", ("failed", f"{type(e).__name__}: {e}"))
             raise
         finally:
-            _config.discard_legacy_config(state.get("legacy_cfg"))
-            remove_run_temp(state.get("temp_dirs"))
-            _record_run(skill, state, last)     # UI-54
+            _end_run(skill, state, last)
     return _run_with_extras
 
 
