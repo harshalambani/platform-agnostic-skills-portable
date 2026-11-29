@@ -15,6 +15,9 @@ don't hand-edit the generated guides.
 
 - **[guides/KRChoksey-GnuCash-Usage-Guide.md](guides/KRChoksey-GnuCash-Usage-Guide.md)**
   — end-to-end KR Choksey broker statement -> GnuCash import walkthrough.
+- **[guides/Advance-Tax-Guide.md](guides/Advance-Tax-Guide.md)**
+  — the GnuCash > ITR > Advance Tax screen: inputs, saving, the workbook and
+  what to do at each instalment.
 - **[guides/Parser-Generator-Guide.md](guides/Parser-Generator-Guide.md)**
   — dev-time tool for creating/fixing statement parsers.
 
