@@ -80,7 +80,18 @@ import re
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent / "scripts"))
+# DBT-01: put the folder that holds the `agents` package on sys.path (see agents/_paths.py).
+try:
+    import sys as _sys
+    from pathlib import Path as _Path
+    _dbt_root = next((_p for _p in _Path(__file__).resolve().parents
+                      if (_p / "agents" / "_paths.py").is_file()), None)
+    if _dbt_root is not None and str(_dbt_root) not in _sys.path:
+        _sys.path.insert(0, str(_dbt_root))
+except Exception:  # noqa: BLE001 - never stop a script from starting
+    pass
+from agents import _paths  # noqa: E402
+_paths.ensure_scripts("skill_itr_workbook")
 from parse_eguile import parse_file, verify  # noqa: E402
 import parse_gnucash as pg  # noqa: E402
 import parse_form16  # noqa: E402
@@ -907,9 +918,6 @@ def run(
             known = list(configs.load_entities(entities_path))
         except Exception:  # noqa: BLE001 -- unreadable entities file is reported elsewhere
             known = []
-        _src = str(Path(__file__).resolve().parents[2])
-        if _src not in sys.path:
-            sys.path.insert(0, _src)
         from agents import entity_scope  # noqa: PLC0415
         verdict, why = entity_scope.check_mapping_owner(mapping_file, entity.key, known)
         if verdict == "mismatch":

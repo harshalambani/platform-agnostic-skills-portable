@@ -1,10 +1,15 @@
-"""DBT-01 PR 4: production code reaches sys.path through agents/_paths.py only.
+"""DBT-01 PR 4 + PR 6: production code reaches sys.path through agents/_paths.py only.
 
-Every remaining direct edit of sys.path in production code is listed below with the
-reason it cannot use the helper (it runs before `agents` can be imported, or as a
-stand-alone subprocess). A new insert/append anywhere else fails this test, and so
-does a listed file whose count changes, so the list cannot go stale. Also checks that
-the helper never resolves a folder against the current working directory.
+Two kinds of file may still edit sys.path directly:
+  * EXCEPTIONS: files that run before `agents` can be imported, or that must make it
+    importable for themselves (the three start-up files and scripts/gen_docs.py, plus
+    the developer end-to-end script). Each is listed with its reason and its count.
+  * STUB_FILES: scripts that are run on their own. Each carries the one identical
+    stub (STUB below) that puts the folder holding the `agents` package on sys.path,
+    and nothing else edits sys.path in it.
+A new insert/append anywhere else fails this test, a listed file whose count changes
+fails it, and a stub file whose stub differs from STUB fails it. Also checks that the
+helper never resolves a folder against the current working directory.
 """
 from __future__ import annotations
 
@@ -20,43 +25,53 @@ ROOT = Path(__file__).resolve().parent.parent
 
 from agents import _paths  # noqa: E402
 
-# Subprocess scripts: run as `python scripts/x.py`, so `agents` is not importable
-# until their own bootstrap line has put src/ (or their own folder) on sys.path.
-_SUBPROCESS = "stand-alone script run as a subprocess; the bootstrap runs before `agents` can be imported"
-# A flat module in a skill's scripts/ folder that is also run directly (has __main__).
-_FLAT_MAIN = "flat module in a scripts/ folder that is also run directly; cannot import `agents` first"
-# The fallback branch of `try: from agents... except ImportError`.
-_STANDALONE_FALLBACK = "stand-alone fallback taken only when `agents` is not importable"
-
-ALLOWED: dict[str, tuple[int, str]] = {
-    "bundling/rthook_agents.py": (2, "PyInstaller runtime hook (moves _MEIPASS to the front); runs before any import of the app"),
-    "scripts/gen_docs.py": (1, "developer script run from the repo root; makes `agents` importable"),
+EXCEPTIONS: dict[str, tuple[int, str]] = {
+    "bundling/rthook_agents.py": (2, "start-up file: PyInstaller runtime hook (moves _MEIPASS to the front); runs before any import of the app"),
+    "ui/webui.py": (3, "start-up file: app entry point; puts the project root and src/ on the path so `ui` and `agents` can be imported at all"),
+    "ui/_firstwindow.py": (1, "start-up file: start-up window loader; runs before `agents` is imported"),
+    "scripts/gen_docs.py": (1, "developer script run from the repo root; makes `agents` importable (path code deliberately left as it is)"),
     "src/run_4c_e2e.py": (1, "developer end-to-end script; makes `agents` importable"),
-    "ui/webui.py": (3, "app entry point: puts the project root and src/ on the path so `ui` and `agents` can be imported at all"),
-    "ui/_firstwindow.py": (1, "start-up window loader; runs before `agents` is imported"),
-    "src/agents/skill_26as/scripts/extract_26as_to_xlsx.py": (1, _SUBPROCESS),
-    "src/agents/skill_bob/scripts/extract_bob_statement.py": (1, _SUBPROCESS),
-    "src/agents/skill_cc_sort/scripts/extract_sort_cc_pdfs.py": (1, _SUBPROCESS),
-    "src/agents/skill_cc_transactions/scripts/create_cc_transaction_list.py": (1, _SUBPROCESS),
-    "src/agents/skill_hsbc/scripts/ocr_to_tsv.py": (1, _SUBPROCESS),
-    "src/agents/skill_hsbc/scripts/parse_tsv.py": (1, _SUBPROCESS),
-    "src/agents/skill_kotak/scripts/extract_kotak_statement.py": (1, _SUBPROCESS),
-    "src/agents/skill_krc/scripts/parse_krc_ledger.py": (1, _SUBPROCESS),
-    "src/agents/skill_krc_gnucash/scripts/build_krc_gnucash.py": (1, _SUBPROCESS),
-    "src/agents/skill_krc_recon/scripts/parse_krc_bills.py": (1, _SUBPROCESS),
-    "src/agents/skill_26as_journal/scripts/build_tds_journals.py": (3, _SUBPROCESS + " (own folder, src/, fallback)"),
-    "src/agents/skill_gnucash_intercompany/scripts/reconcile_intercompany.py": (2, _FLAT_MAIN),
-    "src/agents/skill_gnucash_intercompany_matrix/scripts/matrix_recon.py": (2, _FLAT_MAIN),
-    "src/agents/skill_gnucash_intercompany_matrix/scripts/matrix_report.py": (1, "flat module in a scripts/ folder with no `agents` import; reaches the pairwise engine by path"),
-    "src/agents/skill_itr_workbook/scripts/apply_mapping_corrections.py": (1, _FLAT_MAIN),
-    "src/agents/skill_itr_workbook/scripts/bootstrap_mappings.py": (1, _FLAT_MAIN),
-    "src/agents/skill_itr_workbook/scripts/foreign_dividend_journal.py": (1, _FLAT_MAIN + " (lazy `agents` import)"),
-    "src/agents/skill_itr_workbook/scripts/parse_gnucash.py": (1, _STANDALONE_FALLBACK),
-    "src/agents/skill_itr_workbook/scripts/suggest.py": (4, _FLAT_MAIN + " (lazy `agents` imports)"),
-    "src/agents/skill_itr_workbook/agent.py": (2, "run as a script (argparse main): its own scripts/ folder, and the lazy `agents` import"),
-    "src/agents/skill_gnucash_reconciler/agent.py": (1, _STANDALONE_FALLBACK),
-    "src/agents/skill_gnucash_xml_extractor/agent.py": (1, _STANDALONE_FALLBACK),
 }
+
+# The one stub every stand-alone script carries (PR 6). Identical text everywhere.
+STUB = (
+    "# DBT-01: put the folder that holds the `agents` package on sys.path (see agents/_paths.py).\n"
+    "try:\n"
+    "    import sys as _sys\n"
+    "    from pathlib import Path as _Path\n"
+    "    _dbt_root = next((_p for _p in _Path(__file__).resolve().parents\n"
+    "                      if (_p / \"agents\" / \"_paths.py\").is_file()), None)\n"
+    "    if _dbt_root is not None and str(_dbt_root) not in _sys.path:\n"
+    "        _sys.path.insert(0, str(_dbt_root))\n"
+    "except Exception:  # noqa: BLE001 - never stop a script from starting\n"
+    "    pass\n"
+)
+
+STUB_FILES = frozenset({
+    "src/agents/skill_26as/scripts/extract_26as_to_xlsx.py",
+    "src/agents/skill_bob/scripts/extract_bob_statement.py",
+    "src/agents/skill_cc_sort/scripts/extract_sort_cc_pdfs.py",
+    "src/agents/skill_cc_transactions/scripts/create_cc_transaction_list.py",
+    "src/agents/skill_hsbc/scripts/ocr_to_tsv.py",
+    "src/agents/skill_hsbc/scripts/parse_tsv.py",
+    "src/agents/skill_kotak/scripts/extract_kotak_statement.py",
+    "src/agents/skill_krc/scripts/parse_krc_ledger.py",
+    "src/agents/skill_krc_gnucash/scripts/build_krc_gnucash.py",
+    "src/agents/skill_krc_recon/scripts/parse_krc_bills.py",
+    "src/agents/skill_26as_journal/scripts/build_tds_journals.py",
+    "src/agents/skill_gnucash_intercompany/scripts/reconcile_intercompany.py",
+    "src/agents/skill_gnucash_intercompany_matrix/scripts/matrix_recon.py",
+    "src/agents/skill_gnucash_intercompany_matrix/scripts/matrix_report.py",
+    "src/agents/skill_itr_workbook/scripts/apply_mapping_corrections.py",
+    "src/agents/skill_itr_workbook/scripts/bootstrap_mappings.py",
+    "src/agents/skill_itr_workbook/scripts/foreign_dividend_journal.py",
+    "src/agents/skill_itr_workbook/scripts/parse_gnucash.py",
+    "src/agents/skill_itr_workbook/scripts/suggest.py",
+    "src/agents/skill_itr_workbook/agent.py",
+    "src/agents/skill_gnucash_reconciler/agent.py",
+    "src/agents/skill_gnucash_xml_extractor/agent.py",
+})
+ALLOWED = {**EXCEPTIONS, **{f: (1, "carries the uniform stub") for f in STUB_FILES}}
 
 _SKIP_DIRS = {"tests", "venv", "vendor", "__pycache__", ".git", "node_modules", "build", "dist", "staging"}
 _SCAN_TOP = ("src", "ui", "scripts", "bundling")
@@ -131,6 +146,23 @@ def test_every_listed_stub_still_has_exactly_its_listed_edits():
 
 def test_every_listed_stub_has_a_reason():
     assert all(why.strip() for _n, why in ALLOWED.values())
+
+
+def test_every_stub_file_carries_the_identical_stub_exactly_once():
+    bad = [f for f in sorted(STUB_FILES)
+           if (ROOT / f).read_text(encoding="utf-8").count(STUB) != 1]
+    assert not bad, f"stub missing, duplicated or changed in: {bad}"
+
+
+def test_a_stub_that_differs_by_one_character_is_not_accepted():           # NEGATIVE
+    src = (ROOT / "src/agents/skill_krc/scripts/parse_krc_ledger.py").read_text(encoding="utf-8")
+    assert src.count(STUB) == 1
+    assert src.replace("parents\n", "parent\n", 1).count(STUB) == 0
+
+
+def test_no_file_is_both_an_exception_and_a_stub_file_and_all_exist():
+    assert not (set(EXCEPTIONS) & STUB_FILES)
+    assert all((ROOT / f).is_file() for f in ALLOWED)
 
 
 @pytest.mark.parametrize("snippet", [

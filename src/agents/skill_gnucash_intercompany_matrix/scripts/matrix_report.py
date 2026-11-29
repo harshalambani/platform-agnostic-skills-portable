@@ -15,10 +15,18 @@ from openpyxl.styles import Alignment, Font
 from openpyxl.utils import get_column_letter
 
 # Reuse styling + helpers from the pairwise skill.
-_PAIR_SCRIPTS = (Path(__file__).resolve().parents[2]
-                 / "skill_gnucash_intercompany" / "scripts")
-if str(_PAIR_SCRIPTS) not in sys.path:
-    sys.path.insert(0, str(_PAIR_SCRIPTS))
+# DBT-01: put the folder that holds the `agents` package on sys.path (see agents/_paths.py).
+try:
+    import sys as _sys
+    from pathlib import Path as _Path
+    _dbt_root = next((_p for _p in _Path(__file__).resolve().parents
+                      if (_p / "agents" / "_paths.py").is_file()), None)
+    if _dbt_root is not None and str(_dbt_root) not in _sys.path:
+        _sys.path.insert(0, str(_dbt_root))
+except Exception:  # noqa: BLE001 - never stop a script from starting
+    pass
+from agents import _paths  # noqa: E402
+_paths.ensure_scripts("skill_gnucash_intercompany")
 
 from excel_report import (  # noqa: E402
     NUM, HDR_FILL, HDR_FONT, TITLE_FONT, SUB_FONT, OK_FILL, BAD_FILL, BORDER,

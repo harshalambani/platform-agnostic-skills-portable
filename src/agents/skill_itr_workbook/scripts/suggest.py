@@ -27,7 +27,16 @@ from pathlib import Path
 
 import tags as tag_vocab
 
-_SRC_ROOT = Path(__file__).resolve().parents[3]  # .../src
+# DBT-01: put the folder that holds the `agents` package on sys.path (see agents/_paths.py).
+try:
+    import sys as _sys
+    from pathlib import Path as _Path
+    _dbt_root = next((_p for _p in _Path(__file__).resolve().parents
+                      if (_p / "agents" / "_paths.py").is_file()), None)
+    if _dbt_root is not None and str(_dbt_root) not in _sys.path:
+        _sys.path.insert(0, str(_dbt_root))
+except Exception:  # noqa: BLE001 - never stop a script from starting
+    pass
 
 log = logging.getLogger(__name__)
 
@@ -67,8 +76,6 @@ def _config_secrets(config_path: str) -> tuple:
         if isinstance(v, dict) and v.get("api_key"):
             found.append(str(v["api_key"]))
     try:                                  # the per-run key is held in memory, not in the file
-        if str(_SRC_ROOT) not in sys.path:
-            sys.path.insert(0, str(_SRC_ROOT))
         from agents import llm_client
         held = llm_client.key_for(config_path)
         if held:
@@ -81,8 +88,6 @@ def _config_secrets(config_path: str) -> tuple:
 def _ask(account_path, fy_total, sibling_tags, config_path, model_override):
     """One AI call. RAISES on any transport/provider failure; returns the
     parsed Suggestion, or None when the reply was unusable."""
-    if str(_SRC_ROOT) not in sys.path:
-        sys.path.insert(0, str(_SRC_ROOT))
     from agents.base_agent import run_direct
 
     user_message = (
@@ -147,8 +152,6 @@ def _is_cancelled() -> bool:
 
 def _emit(message: str) -> None:
     try:
-        if str(_SRC_ROOT) not in sys.path:
-            sys.path.insert(0, str(_SRC_ROOT))
         from agents.base_agent import get_progress_queue
         q = get_progress_queue()
     except Exception:  # noqa: BLE001
@@ -177,8 +180,6 @@ def run_suggestions(
         return run
     sibling_tags = sorted({leaf.tag for leaf in resolved.values()})
     secrets = _config_secrets(config_path)
-    if str(_SRC_ROOT) not in sys.path:
-        sys.path.insert(0, str(_SRC_ROOT))
     from agents import llm_errors
 
     for leaf in unmapped:

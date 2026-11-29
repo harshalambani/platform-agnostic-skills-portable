@@ -27,12 +27,19 @@ from itertools import combinations
 from pathlib import Path
 
 # Reuse the pairwise engine from the sibling skill's scripts folder.
-_PAIR_SCRIPTS = (Path(__file__).resolve().parents[2]
-                 / "skill_gnucash_intercompany" / "scripts")
-if str(_PAIR_SCRIPTS) not in sys.path:
-    sys.path.insert(0, str(_PAIR_SCRIPTS))
-if str(Path(__file__).parent) not in sys.path:
-    sys.path.insert(0, str(Path(__file__).parent))
+# DBT-01: put the folder that holds the `agents` package on sys.path (see agents/_paths.py).
+try:
+    import sys as _sys
+    from pathlib import Path as _Path
+    _dbt_root = next((_p for _p in _Path(__file__).resolve().parents
+                      if (_p / "agents" / "_paths.py").is_file()), None)
+    if _dbt_root is not None and str(_dbt_root) not in _sys.path:
+        _sys.path.insert(0, str(_dbt_root))
+except Exception:  # noqa: BLE001 - never stop a script from starting
+    pass
+from agents import _paths  # noqa: E402
+_paths.ensure_scripts("skill_gnucash_intercompany")
+_paths.ensure_scripts("skill_gnucash_intercompany_matrix")
 
 from reconcile_intercompany import reconcile, derive_owner_and_fy  # noqa: E402
 

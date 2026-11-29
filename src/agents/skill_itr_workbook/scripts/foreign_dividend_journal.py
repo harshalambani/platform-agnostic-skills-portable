@@ -28,6 +28,17 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
 
+# DBT-01: put the folder that holds the `agents` package on sys.path (see agents/_paths.py).
+try:
+    import sys as _sys
+    from pathlib import Path as _Path
+    _dbt_root = next((_p for _p in _Path(__file__).resolve().parents
+                      if (_p / "agents" / "_paths.py").is_file()), None)
+    if _dbt_root is not None and str(_dbt_root) not in _sys.path:
+        _sys.path.insert(0, str(_dbt_root))
+except Exception:  # noqa: BLE001 - never stop a script from starting
+    pass
+
 HEADERS = ["Date", "Transaction ID", "Number", "Description", "Account", "Amount", "Currency"]
 CURRENCY = "INR"
 
@@ -262,10 +273,6 @@ def run_for_workbook(entity, foreign_report, book, book_file, output_path: str) 
     guard = None
     try:
         if book_file and all((accounts[k] or "").strip() for k, _l in ACCOUNT_FIELDS):
-            import sys
-            src = str(Path(__file__).resolve().parents[3])
-            if src not in sys.path:
-                sys.path.insert(0, src)
             from agents.gnucash_accounts import TargetGuard  # noqa: PLC0415
             guard = TargetGuard.from_book(book_file)
         not_checked = ""
