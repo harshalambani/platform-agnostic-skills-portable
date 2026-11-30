@@ -282,8 +282,8 @@ def test_two_splits_in_one_entry_are_two_lines(tmp_path):
         (date(2024, 8, 1), 50.0), (date(2024, 8, 1), 100.0)]
 
 
-def test_the_old_cumulative_builder_is_left_alone(tmp_path):
-    # ITR-23 owns it: it still sums absolute values per quarter
+def test_the_cumulative_builder_still_returns_four_figures_and_a_dated_flag(tmp_path):
+    # ITR-23 changed its sign handling; its own tests are in test_itr23_signed_paid_by.py
     book, g = _book(tmp_path, "ASSET")
     resolved = {"a": SimpleNamespace(tag="TAXPAID_ADV", guid=g("adv"))}
     cumulative, any_posting = sch.build_advance_tax_cumulative(resolved, book, FY)
