@@ -92,6 +92,10 @@ It changes only when you press one of its buttons; **Load**, **Save estimate** a
 **Compute + build workbook** never change it.
 
 - **Show paid list** shows the list for the entity and year in the boxes above.
+  The view and the box below it reload when you leave the **Entity name** or
+  **Financial year** box. **Save manual payments** saves only into the list the box
+  was loaded for; if you have typed another entity or year since, it saves nothing
+  and tells you to show that list first.
 - **Manual payments (one 'YYYY-MM-DD = amount' per line ...)** holds the lines you
   type, for example:
 
@@ -116,6 +120,8 @@ It changes only when you press one of its buttons; **Load**, **Save estimate** a
   dated advance-tax entries in the entity's registered book. It replaces only the
   lines it filled earlier, never your manual lines. If a book entry has the same date
   and amount as one of your manual lines, it is left out and the message says so.
+  Only a book registered for that exact year is used; if there is none, nothing is
+  filled and the message says so. **Prefill from book** follows the same rule.
   Each entry counts with its own sign: a credit shows as a minus line.
 
 ### Capital gains
@@ -188,7 +194,7 @@ is not a figure you typed:
 | **Flag -- N undated capital-gains item(s)** (screen) and **UNDATED CAPITAL GAINS ITEMS** (workbook) | Capital-gains lines with no sale date. They get no s.234C first-proviso relief. | Add the sale dates if you know them. |
 
 The result also shows the full-year TDS that was taken off, the advance tax paid so
-far from the shared list, and a **Next instalment** line for each regime: the
+far from the shared list (with the entity, year and number of lines it read), and a **Next instalment** line for each regime: the
 instalment, its due date, **due so far**, **paid so far** and **to pay**. After 15
 March it says that no instalment is left.
 

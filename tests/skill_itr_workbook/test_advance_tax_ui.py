@@ -350,7 +350,7 @@ def test_compute_reads_the_shared_list_and_never_writes_it(isolated_data_root, m
                      data_root=str(data_root))
     before = _tree_snapshot(data_root / "advance_tax" / "paid")
     values, msg, path = _compute(isolated_data_root, monkeypatch, salary_actual=900000.0)
-    assert "Advance tax paid so far (shared list):** 20,000.00" in msg
+    assert "Advance tax paid so far, from the shared list for Synthetic Individual FY 2024-25:** 20,000.00 (1 line)" in msg
     assert _tree_snapshot(data_root / "advance_tax" / "paid") == before
 
 
@@ -475,7 +475,7 @@ def _paid_dir(data_root: Path) -> Path:
 def test_show_paid_is_read_only(tmp_path):
     data_root = tmp_path / "Data"
     with patch("ui._config.data_root_dir", return_value=data_root):
-        md, text = ui_mod._handle_show_paid("Synthetic Individual", YEAR_KEY)
+        md, text, _state = ui_mod._handle_show_paid("Synthetic Individual", YEAR_KEY)
     assert "No payments in the list yet" in md
     assert not data_root.exists()
 
@@ -487,8 +487,9 @@ def test_save_manual_replaces_manual_lines_only_and_keeps_book_lines(tmp_path):
     paid.save_manual("Synthetic Individual", YEAR_KEY, [(adv_script.date(2024, 6, 10), 1.0)], data_root=root)
     paid.fill_from_book("Synthetic Individual", YEAR_KEY, [(adv_script.date(2024, 9, 5), 7000.0)], data_root=root)
     with patch("ui._config.data_root_dir", return_value=data_root):
-        md, text = ui_mod._handle_save_manual(
-            "Synthetic Individual", YEAR_KEY, "2024-12-01 = 4000\n2024-06-12 = 2500")
+        md, text, _state = ui_mod._handle_save_manual(
+            "Synthetic Individual", YEAR_KEY, "2024-12-01 = 4000\n2024-06-12 = 2500",
+            ui_mod._pair_state("Synthetic Individual", YEAR_KEY))
     lines = paid.load_paid("Synthetic Individual", YEAR_KEY, data_root=root)
     assert [(x["date"], x["amount"], x["source"]) for x in lines] == [
         ("2024-06-12", 2500.0, "manual"), ("2024-09-05", 7000.0, "book"), ("2024-12-01", 4000.0, "manual")]
@@ -499,7 +500,8 @@ def test_save_manual_replaces_manual_lines_only_and_keeps_book_lines(tmp_path):
 def test_save_manual_with_a_bad_line_writes_nothing(tmp_path):
     data_root = tmp_path / "Data"
     with patch("ui._config.data_root_dir", return_value=data_root):
-        md, _text = ui_mod._handle_save_manual("Synthetic Individual", YEAR_KEY, "garbage-line")
+        md, _text, _state = ui_mod._handle_save_manual(
+            "Synthetic Individual", YEAR_KEY, "garbage-line", ui_mod._pair_state("Synthetic Individual", YEAR_KEY))
     assert md.startswith("Error(s)")
     assert not data_root.exists()
 
@@ -508,8 +510,8 @@ def test_save_manual_with_a_bad_line_writes_nothing(tmp_path):
 def test_an_entity_name_that_is_not_a_plain_name_never_writes_anywhere(tmp_path, entity):
     data_root = tmp_path / "Data"
     with patch("ui._config.data_root_dir", return_value=data_root):
-        md, _ = ui_mod._handle_save_manual(entity, YEAR_KEY, "2024-06-10 = 100")
-        md2, _ = ui_mod._handle_show_paid(entity, YEAR_KEY)
+        md, _, _ = ui_mod._handle_save_manual(entity, YEAR_KEY, "2024-06-10 = 100", None)
+        md2, _, _ = ui_mod._handle_show_paid(entity, YEAR_KEY)
     assert md.startswith("Error") and md2.startswith("Error")
     assert not list(tmp_path.rglob("*.json"))
     assert not data_root.exists()
@@ -567,7 +569,7 @@ def test_fill_from_book_uses_each_splits_own_sign_whatever_the_account_type(
 ):
     data_root, bs_raw = _fill_setup(tmp_path, upload_folder, monkeypatch, account_type)
     with patch("ui._config.data_root_dir", return_value=data_root):
-        md, text = ui_mod._handle_fill_from_book(bs_raw, "Synthetic Individual", YEAR_KEY)
+        md, text, _state = ui_mod._handle_fill_from_book(bs_raw, "Synthetic Individual", YEAR_KEY)
     lines = ui_mod._paid_mod().load_paid("Synthetic Individual", YEAR_KEY, data_root=str(data_root))
     assert [(x["date"], x["amount"], x["source"]) for x in lines] == [
         ("2024-06-14", 15000.0, "book"), ("2024-09-14", 20000.0, "book"), ("2024-10-01", -3000.0, "book")]
@@ -586,9 +588,9 @@ def test_fill_from_book_twice_gives_the_same_list_and_never_touches_manual_lines
                      [(adv_script.date(2024, 6, 14), 15000.0),     # same date and amount as a book entry
                       (adv_script.date(2025, 1, 5), 800.0)], data_root=root)
     with patch("ui._config.data_root_dir", return_value=data_root):
-        md1, _ = ui_mod._handle_fill_from_book(bs_raw, "Synthetic Individual", YEAR_KEY)
+        md1, _, _s1 = ui_mod._handle_fill_from_book(bs_raw, "Synthetic Individual", YEAR_KEY)
         first = paid.load_paid("Synthetic Individual", YEAR_KEY, data_root=root)
-        md2, _ = ui_mod._handle_fill_from_book(bs_raw, "Synthetic Individual", YEAR_KEY)
+        md2, _, _s2 = ui_mod._handle_fill_from_book(bs_raw, "Synthetic Individual", YEAR_KEY)
         second = paid.load_paid("Synthetic Individual", YEAR_KEY, data_root=root)
     assert first == second
     manual = [(x["date"], x["amount"]) for x in second if x["source"] == "manual"]
@@ -606,8 +608,8 @@ def test_fill_from_book_without_a_registered_book_changes_nothing(tmp_path, uplo
     data_root.mkdir()
     bs_raw = _stage_upload(upload_folder, BS_HTML_FIXTURE)
     with patch("ui._config.data_root_dir", return_value=data_root):
-        md, _ = ui_mod._handle_fill_from_book(bs_raw, "Synthetic Individual", YEAR_KEY)
-    assert "No registered book" in md
+        md, _, _s = ui_mod._handle_fill_from_book(bs_raw, "Synthetic Individual", YEAR_KEY)
+    assert "No book registered for Synthetic Individual FY 2024-25" in md
     assert not list(data_root.rglob("*.json"))
 
 
@@ -891,3 +893,320 @@ def test_prefill_garbage_foreign_file_still_succeeds_error_reported(
     # No report was actually parsed, so neither resolution wording appears.
     assert "folded into" not in msg
     assert "excluded" not in msg
+
+
+# ---------------------------------------------------------------------------
+# LEG-15 PR 1, changes after review:
+#   (a) the paid box is saved only into the list it was filled for;
+#   (b) Compute says whose list it read;
+#   (c) Fill from book and Prefill read the exact year's book only.
+# Tests marked NEGATIVE assert that the wrong behaviour does not happen.
+# ---------------------------------------------------------------------------
+
+ENT_A = "Test Entity A"
+ENT_B = "Test Entity B"
+FY_X = "2024-25"
+FY_Y = "2025-26"
+
+
+def _seed_two_lists(data_root: Path) -> None:
+    paid = ui_mod._paid_mod()
+    root = str(data_root)
+    paid.save_manual(ENT_A, FY_X, [(adv_script.date(2024, 6, 14), 20000.0)], data_root=root)
+    paid.fill_from_book(ENT_A, FY_X, [(adv_script.date(2024, 9, 5), 7000.0)], data_root=root)
+    paid.save_manual(ENT_B, FY_X, [(adv_script.date(2024, 7, 1), 5000.0)], data_root=root)
+    paid.fill_from_book(ENT_B, FY_X, [(adv_script.date(2024, 9, 6), 1000.0)], data_root=root)
+    paid.save_manual(ENT_A, FY_Y, [(adv_script.date(2025, 6, 14), 9000.0)], data_root=root)
+
+
+def test_a1_negative_save_after_typing_another_entity_or_year_writes_nothing(tmp_path):
+    data_root = tmp_path / "Data"
+    _seed_two_lists(data_root)
+    with patch("ui._config.data_root_dir", return_value=data_root):
+        _md, box, state = ui_mod._handle_show_paid(ENT_A, FY_X)
+        before = _tree_snapshot(data_root)
+        for typed_entity, typed_fy in ((ENT_B, FY_X), (ENT_A, FY_Y), (ENT_B, FY_Y)):
+            md, _box, _state = ui_mod._handle_save_manual(typed_entity, typed_fy, box, state)
+            assert md.startswith("Nothing was saved")
+            assert f"The box holds the list for {ENT_A} FY {FY_X}" in md
+            assert f"Show the paid list for {typed_entity} FY {typed_fy} first" in md
+            assert _tree_snapshot(data_root) == before         # every list file byte-identical
+
+
+def test_a1_the_guard_compares_the_stored_key_so_case_and_spaces_do_not_trip_it(tmp_path):
+    data_root = tmp_path / "Data"
+    _seed_two_lists(data_root)
+    with patch("ui._config.data_root_dir", return_value=data_root):
+        _md, _box, state = ui_mod._handle_show_paid(ENT_A, FY_X)
+        md, _b, _s = ui_mod._handle_save_manual("  test entity a ", FY_X, "2024-06-14 = 21000", state)
+    assert md.endswith("Manual payments saved.")
+    lines = ui_mod._paid_mod().load_paid(ENT_A, FY_X, data_root=str(data_root))
+    assert [(x["amount"], x["source"]) for x in lines] == [(21000.0, "manual"), (7000.0, "book")]
+
+
+def test_a2_negative_save_with_nothing_loaded_writes_nothing_anywhere(tmp_path):
+    data_root = tmp_path / "Data"
+    _seed_two_lists(data_root)
+    before = _tree_snapshot(data_root)
+    with patch("ui._config.data_root_dir", return_value=data_root):
+        md, _box, _state = ui_mod._handle_save_manual(ENT_B, FY_X, "2024-07-01 = 1", None)
+    assert md.startswith("Nothing was saved") and "has not been loaded yet" in md
+    assert _tree_snapshot(data_root) == before
+    empty_root = tmp_path / "Empty"
+    with patch("ui._config.data_root_dir", return_value=empty_root):
+        ui_mod._handle_save_manual(ENT_B, FY_X, "2024-07-01 = 1", None)
+    assert not empty_root.exists()
+
+
+def test_a3_after_a_refresh_to_b_save_writes_bs_manual_lines_only_and_keeps_its_book_lines(tmp_path):
+    data_root = tmp_path / "Data"
+    _seed_two_lists(data_root)
+    with patch("ui._config.data_root_dir", return_value=data_root):
+        _md, box, state = ui_mod._handle_show_paid(ENT_A, FY_X)
+        a_before = _tree_snapshot(data_root / "advance_tax" / "paid")
+        md_b, box_b, state_b = ui_mod._handle_refresh_paid(ENT_B, FY_X, state)
+        assert state_b["key"] == ui_mod._paid_mod().paid_key(ENT_B, FY_X)
+        assert box_b == "2024-07-01 = 5000.0"                      # B's lines, not A's
+        assert ENT_B in md_b
+        md, _bx, _st = ui_mod._handle_save_manual(ENT_B, FY_X, "2024-12-01 = 4000", state_b)
+    assert md.endswith("Manual payments saved.")
+    b_lines = ui_mod._paid_mod().load_paid(ENT_B, FY_X, data_root=str(data_root))
+    assert [(x["date"], x["amount"], x["source"]) for x in b_lines] == [
+        ("2024-09-06", 1000.0, "book"), ("2024-12-01", 4000.0, "manual")]
+    a_key = ui_mod._paid_mod().paid_key(ENT_A, FY_X)
+    after = _tree_snapshot(data_root / "advance_tax" / "paid")
+    assert {k: v for k, v in after.items() if k.startswith(a_key)} == {k: v for k, v in a_before.items() if k.startswith(a_key)}
+
+
+@pytest.mark.parametrize("entity, fy", [
+    ("", FY_X), ("   ", FY_X), ("../evil", FY_X), ("a/b", FY_X), (ENT_A, ""), (ENT_A, "  "), (ENT_A, "2024"), (ENT_A, "abc"),
+])
+def test_a4_negative_a_refresh_with_a_blank_or_invalid_name_or_year_clears_everything(tmp_path, entity, fy):
+    data_root = tmp_path / "Data"
+    _seed_two_lists(data_root)
+    with patch("ui._config.data_root_dir", return_value=data_root):
+        _md, _box, state = ui_mod._handle_show_paid(ENT_A, FY_X)
+        view, box, new_state = ui_mod._handle_refresh_paid(entity, fy, state)
+    assert (view, box, new_state) == ("", "", None)              # no old pair's lines left showing
+
+
+def test_a4_a_refresh_to_the_pair_already_in_the_box_leaves_unsaved_edits_alone(tmp_path):
+    data_root = tmp_path / "Data"
+    _seed_two_lists(data_root)
+    with patch("ui._config.data_root_dir", return_value=data_root):
+        _md, _box, state = ui_mod._handle_show_paid(ENT_A, FY_X)
+        out = ui_mod._handle_refresh_paid(ENT_A, FY_X, state)
+    assert all(isinstance(x, dict) and x.get("__type__") == "update" for x in out)
+
+
+def test_a4_a_failed_show_clears_the_box_and_the_state(tmp_path):
+    data_root = tmp_path / "Data"
+    with patch("ui._config.data_root_dir", return_value=data_root):
+        view, box, state = ui_mod._handle_show_paid("../evil", FY_X)
+    assert view.startswith("Error") and box == "" and state is None
+
+
+def test_a_every_handler_that_fills_the_box_sets_the_state(tmp_path, upload_folder, monkeypatch):
+    data_root, bs_raw = _fill_setup(tmp_path, upload_folder, monkeypatch)
+    want = ui_mod._paid_mod().paid_key("Synthetic Individual", YEAR_KEY)
+    with patch("ui._config.data_root_dir", return_value=data_root):
+        *_x, s_show = ui_mod._handle_show_paid("Synthetic Individual", YEAR_KEY)
+        *_x, s_fill = ui_mod._handle_fill_from_book(bs_raw, "Synthetic Individual", YEAR_KEY)
+        *_x, s_save = ui_mod._handle_save_manual("Synthetic Individual", YEAR_KEY, "2024-12-01 = 1", s_fill)
+        *_x, s_loaded = ui_mod._handle_show_paid_if_loaded("Synthetic Individual", YEAR_KEY)
+    assert s_show["key"] == s_fill["key"] == s_save["key"] == s_loaded["key"] == want
+
+
+def test_a_the_screen_wires_blur_and_submit_not_change_or_input_on_entity_and_year():
+    import gradio as gr
+    with gr.Blocks() as demo:
+        ui_mod.render()
+    cfg = demo.get_config_file()
+    boxes = {c["id"]: c["props"].get("label") for c in cfg["components"] if c["type"] == "textbox"}
+    ids = {i for i, label in boxes.items() if label in ("Entity name", "Financial year (YYYY-YY)")}
+    assert len(ids) == 2
+    events = {(t[0], t[1]) for dep in cfg["dependencies"] for t in dep["targets"] if t[0] in ids}
+    for i in ids:
+        assert (i, "blur") in events and (i, "submit") in events
+        assert (i, "change") not in events and (i, "input") not in events
+
+
+# --- (b) Compute says whose list it read ------------------------------------
+
+def _compute_with_box(isolated_data_root, monkeypatch, box_text, loaded, **overrides):
+    _patch_config(isolated_data_root, monkeypatch)
+    overrides.setdefault("as_of", "2024-09-15")
+    overrides.setdefault("entity_name", ENT_A)
+    values = _blank_values(**overrides)
+    msg, _download, _path = ui_mod._handle_compute(*values, box_text, loaded)
+    return msg
+
+
+def test_b1_the_done_line_names_the_entity_year_and_line_count(isolated_data_root, monkeypatch):
+    data_root, _ = _patch_config(isolated_data_root, monkeypatch)
+    paid = ui_mod._paid_mod()
+    paid.save_manual(ENT_A, FY_X, [(adv_script.date(2024, 6, 14), 20000.0)], data_root=str(data_root))
+    paid.fill_from_book(ENT_A, FY_X, [(adv_script.date(2024, 9, 5), 10000.0)], data_root=str(data_root))
+    msg = _compute_with_box(isolated_data_root, monkeypatch, None, None)
+    assert f"Advance tax paid so far, from the shared list for {ENT_A} FY {FY_X}:** 30,000.00 (2 lines)" in msg
+
+
+def test_b1_negative_an_empty_list_says_none_recorded_and_never_a_bare_zero(isolated_data_root, monkeypatch):
+    msg = _compute_with_box(isolated_data_root, monkeypatch, None, None)
+    assert f"none recorded for {ENT_A} FY {FY_X}" in msg
+    assert "Show paid list" in msg and "Fill from book" in msg
+    paid_line = next(x for x in msg.split("\n\n") if x.startswith("**Advance tax paid so far"))
+    assert "0.00" not in paid_line
+
+
+def test_b1_negative_a_mistyped_name_reads_its_own_empty_list_and_says_so(isolated_data_root, monkeypatch):
+    data_root, _ = _patch_config(isolated_data_root, monkeypatch)
+    ui_mod._paid_mod().save_manual(ENT_A, FY_X, [(adv_script.date(2024, 6, 14), 20000.0)], data_root=str(data_root))
+    msg = _compute_with_box(isolated_data_root, monkeypatch, None, None, entity_name="Test Entity AA")
+    assert "none recorded for Test Entity AA FY 2024-25" in msg
+    assert "20,000.00" not in next(x for x in msg.split("\n\n") if x.startswith("**Advance tax paid so far"))
+
+
+_UNSAVED = "The paid box has changes that are not saved; this estimate used the saved list."
+
+
+def test_b2_unsaved_box_edits_give_the_warning_and_an_unchanged_box_gives_none(isolated_data_root, monkeypatch):
+    data_root, _ = _patch_config(isolated_data_root, monkeypatch)
+    ui_mod._paid_mod().save_manual(ENT_A, FY_X, [(adv_script.date(2024, 6, 14), 20000.0)], data_root=str(data_root))
+    state = ui_mod._pair_state(ENT_A, FY_X)
+    before = _tree_snapshot(data_root / "advance_tax" / "paid")
+    same = _compute_with_box(isolated_data_root, monkeypatch, "2024-06-14 = 20000.0", state)
+    assert _UNSAVED not in same
+    edited = _compute_with_box(isolated_data_root, monkeypatch, "2024-06-14 = 25000", state)
+    assert _UNSAVED in edited
+    assert "20,000.00 (1 line)" in edited                         # the saved list was used
+    emptied = _compute_with_box(isolated_data_root, monkeypatch, "", state)
+    assert _UNSAVED in emptied                                   # lines deleted in the box, not saved
+    assert _tree_snapshot(data_root / "advance_tax" / "paid") == before   # Compute never saves
+
+
+def test_b2_a_box_filled_for_another_pair_gives_the_warning_and_is_not_used(isolated_data_root, monkeypatch):
+    data_root, _ = _patch_config(isolated_data_root, monkeypatch)
+    paid = ui_mod._paid_mod()
+    paid.save_manual(ENT_A, FY_X, [(adv_script.date(2024, 6, 14), 20000.0)], data_root=str(data_root))
+    paid.save_manual(ENT_B, FY_X, [(adv_script.date(2024, 7, 1), 5000.0)], data_root=str(data_root))
+    before = _tree_snapshot(data_root / "advance_tax" / "paid")
+    msg = _compute_with_box(isolated_data_root, monkeypatch, "2024-07-01 = 5000.0", ui_mod._pair_state(ENT_B, FY_X))
+    assert _UNSAVED in msg
+    assert "20,000.00 (1 line)" in msg and "5,000.00" not in next(
+        x for x in msg.split("\n\n") if x.startswith("**Advance tax paid so far"))
+    assert _tree_snapshot(data_root / "advance_tax" / "paid") == before
+
+
+def test_b2_nothing_loaded_and_an_empty_box_gives_no_warning(isolated_data_root, monkeypatch):
+    msg = _compute_with_box(isolated_data_root, monkeypatch, "", None)
+    assert _UNSAVED not in msg
+
+
+def test_b_compute_still_works_without_the_two_extra_inputs(isolated_data_root, monkeypatch):
+    _patch_config(isolated_data_root, monkeypatch)
+    msg, _d, _p = ui_mod._handle_compute(*_blank_values(as_of="2024-09-15"))
+    assert "### Done" in msg and _UNSAVED not in msg
+
+
+# --- (c) exact-year books ---------------------------------------------------
+
+def _registry_setup(tmp_path, upload_folder, books_by_fy: dict | None, legacy: bool = False):
+    """Mapping retagged as in _fill_setup, plus a REAL entities.yaml registering the
+    synthetic book for the given years (or as the legacy single `book:` entry)."""
+    import yaml as _yaml
+    data_root = tmp_path / "Data"
+    mdir = data_root / "itr" / "mappings"
+    mdir.mkdir(parents=True)
+    entries = _yaml.safe_load((FIXTURES / "syn_ind.mapping.yaml").read_text(encoding="utf-8"))
+    for e in entries:
+        if e["path"] == "Expense/TDS on Salary":
+            e["tag"] = "TAXPAID_ADV"
+    (mdir / "Synthetic Individual.mapping.yaml").write_text(_yaml.safe_dump(entries), encoding="utf-8")
+    book = _syn_advance_tax_book(tmp_path, account_type="ASSET")
+    if legacy:
+        _write_entities_yaml(data_root, "Synthetic Individual", book=str(book))
+    else:
+        _write_entities_yaml(data_root, "Synthetic Individual", books={fy: str(book) for fy in (books_by_fy or {})})
+    return data_root, _stage_upload(upload_folder, BS_HTML_FIXTURE), book
+
+
+@pytest.fixture()
+def parse_spy(monkeypatch):
+    """Records every book path handed to the GnuCash parser (and still parses)."""
+    import parse_gnucash as pg
+    calls: list[str] = []
+    real = pg.parse_book
+
+    def spy(path, *a, **k):
+        calls.append(str(path))
+        return real(path, *a, **k)
+
+    monkeypatch.setattr(pg, "parse_book", spy)
+    return calls
+
+
+@pytest.mark.parametrize("registered, asked", [("2025-26", "2026-27"), ("2025-26", "2024-25")])
+def test_c1_c2_negative_fill_with_no_book_for_the_exact_year_writes_nothing_and_never_opens_another_years_book(
+    tmp_path, upload_folder, parse_spy, registered, asked,
+):
+    data_root, bs_raw, _book = _registry_setup(tmp_path, upload_folder, {registered: 1})
+    paid = ui_mod._paid_mod()
+    root = str(data_root)
+    paid.fill_from_book("Synthetic Individual", asked, [(adv_script.date(2024, 9, 5), 7000.0)], data_root=root)
+    before = _tree_snapshot(data_root / "advance_tax" / "paid")
+    with patch("ui._config.data_root_dir", return_value=data_root):
+        md, box, state = ui_mod._handle_fill_from_book(bs_raw, "Synthetic Individual", asked)
+    assert md == (f"No book registered for Synthetic Individual FY {asked}, so nothing was filled. "
+                  "Register one on the Entities tab, or enter the payments by hand.")
+    assert _tree_snapshot(data_root / "advance_tax" / "paid") == before     # book lines left as they were
+    assert parse_spy == []                                                 # the other year's book never opened
+    assert isinstance(box, dict) and isinstance(state, dict)               # box and state untouched (gr.update)
+
+
+@pytest.mark.parametrize("registered, asked", [("2024-25", "2025-26"), ("2025-26", "2024-25")])
+def test_c1_c2_negative_prefill_takes_no_figures_from_another_years_book(
+    tmp_path, upload_folder, parse_spy, from_book_spy, registered, asked,
+):
+    data_root, bs_raw, _book = _registry_setup(tmp_path, upload_folder, {registered: 1})
+    with patch("ui._config.data_root_dir", return_value=data_root):
+        *_form, msg = ui_mod._handle_prefill_from_book(
+            bs_raw, asked, "new", "Individual", "Synthetic Individual")
+    assert from_book_spy.kwargs["book"] is None
+    assert parse_spy == []
+    assert f"No book registered for Synthetic Individual FY {asked}: book figures were not prefilled." in msg
+    assert "Prefilled from book" in msg                                     # the rest of the prefill carries on
+
+
+def test_c3_with_the_exact_year_registered_fill_and_prefill_read_it_as_before(
+    tmp_path, upload_folder, parse_spy, from_book_spy,
+):
+    data_root, bs_raw, book = _registry_setup(tmp_path, upload_folder, {YEAR_KEY: 1, "2025-26": 1})
+    with patch("ui._config.data_root_dir", return_value=data_root):
+        md, _box, _state = ui_mod._handle_fill_from_book(bs_raw, "Synthetic Individual", YEAR_KEY)
+        *_form, msg = ui_mod._handle_prefill_from_book(bs_raw, YEAR_KEY, "new", "Individual", "Synthetic Individual")
+    assert "3 line(s) now in the list" in md and "Total paid: 32,000.00" in md
+    assert from_book_spy.kwargs["book"] is not None
+    assert "book figures were not prefilled" not in msg
+    assert parse_spy and set(parse_spy) == {str(book)}
+
+
+def test_c4_a_legacy_book_entry_only_is_used_as_resolve_for_ui_gives_it(tmp_path, upload_folder, parse_spy, from_book_spy):
+    data_root, bs_raw, book = _registry_setup(tmp_path, upload_folder, None, legacy=True)
+    with patch("ui._config.data_root_dir", return_value=data_root):
+        from ui.tabs import _entity_book
+        assert _entity_book.resolve_for_ui("Synthetic Individual", YEAR_KEY) == str(book)
+        md, _box, _state = ui_mod._handle_fill_from_book(bs_raw, "Synthetic Individual", YEAR_KEY)
+        *_form, msg = ui_mod._handle_prefill_from_book(bs_raw, YEAR_KEY, "new", "Individual", "Synthetic Individual")
+    assert "3 line(s) now in the list" in md
+    assert from_book_spy.kwargs["book"] is not None
+    assert "book figures were not prefilled" not in msg
+
+
+def test_c_the_registry_fallback_itself_is_unchanged(tmp_path, upload_folder):
+    """resolve_book keeps falling back to another year (other callers rely on it);
+    only this tab stopped using the fallback."""
+    data_root, _bs, book = _registry_setup(tmp_path, upload_folder, {"2025-26": 1})
+    from ui import _book_registry
+    with patch("ui._config.data_root_dir", return_value=data_root):
+        assert _book_registry.resolve_book("Synthetic Individual", "2026-27") == book

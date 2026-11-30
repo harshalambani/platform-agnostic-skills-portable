@@ -448,6 +448,40 @@ def _next_instalment_md(estimate) -> str:
     return "**Next instalment**\n" + "\n".join(parts)
 
 
+def _paid_so_far_md(input_data, paid_lines: list) -> str:
+    """The paid-so-far line of the result: names the entity and year whose list was
+    read, and says in words when nothing is recorded (never a bare 0.00)."""
+    who = f"{input_data.entity_name.strip()} FY {input_data.fy}"
+    if not paid_lines:
+        return (
+            f"**Advance tax paid so far:** none recorded for {who}. "
+            "Check the entity name and year with Show paid list, or use Fill from book."
+        )
+    total = sum(x["amount"] for x in paid_lines)
+    n = len(paid_lines)
+    return (
+        f"**Advance tax paid so far, from the shared list for {who}:** "
+        f"{total:,.2f} ({n} line{'s' if n != 1 else ''})"
+    )
+
+
+def _unsaved_box_warning(box_text, loaded, key: str, paid_lines: list) -> list[str]:
+    """One warning line when the paid box differs from what is saved for this
+    pair (or was filled for another pair). Read-only; [] when nothing to say."""
+    if box_text is None:
+        return []
+    warning = ["The paid box has changes that are not saved; this estimate used the saved list."]
+    same_pair = isinstance(loaded, dict) and loaded.get("key") == key
+    if not same_pair:
+        return warning if (box_text or "").strip() else []
+    saved = sorted((x["date"], round(x["amount"], 2)) for x in paid_lines if x["source"] == "manual")
+    items, errors = _parse_paid_lines(box_text)
+    boxed = sorted((d.isoformat(), round(a, 2)) for d, a in items)
+    if errors or boxed != saved:
+        return warning
+    return []
+
+
 def _handle_compute(*values):
     """Compute both regimes and write the .xlsx workbook. Returns
     (status_markdown, download_update, open_folder_path).
@@ -460,6 +494,13 @@ def _handle_compute(*values):
     Gradio update dict). See out_path_state's declaration in render() for
     why State (not a hidden Textbox) is what actually closes the
     py/path-injection dataflow into `_open_output_folder()`."""
+    # The two extra inputs (the paid box text and the loaded-pair state) are only
+    # read, to say whether the box has unsaved changes; Compute never saves or
+    # changes the box.
+    box_text, loaded = None, None
+    if len(values) == len(_FORM_FIELDS) + 2:
+        box_text, loaded = values[-2], values[-1]
+        values = values[:-2]
     input_data, errors = _form_to_input(*values)
     if errors:
         return "Error(s):\n" + "\n".join(f"- {e}" for e in errors), gr.update(interactive=False, value=None), ""
@@ -473,9 +514,11 @@ def _handle_compute(*values):
     # list that cannot be read stops the run: treating it as "nothing paid"
     # would silently overstate the s.234C interest.
     try:
-        input_data.advance_tax_paid = _paid_mod().payments(
+        paid_lines = _paid_mod().load_paid(
             input_data.entity_name, input_data.fy, data_root=str(_config_mod.data_root_dir()),
         )
+        input_data.advance_tax_paid = [(datetime.date.fromisoformat(x["date"]), x["amount"]) for x in paid_lines]
+        pair_key = _paid_mod().paid_key(input_data.entity_name, input_data.fy)
     except ValueError as e:
         return f"Error: {e}", gr.update(interactive=False, value=None), ""
 
@@ -516,7 +559,8 @@ def _handle_compute(*values):
         f"**New regime tax liability:** {estimate.new_regime.tax_liability:,.2f}",
         f"**Old regime tax liability:** {estimate.old_regime.tax_liability:,.2f}",
         f"**Full-year TDS taken off:** {estimate.tds_full_year:,.2f}",
-        f"**Advance tax paid so far (shared list):** {sum(a for (_d, a) in input_data.advance_tax_paid):,.2f}",
+        _paid_so_far_md(input_data, paid_lines),
+        *_unsaved_box_warning(box_text, loaded, pair_key, paid_lines),
         _next_instalment_md(estimate),
         f"**Saved to:** {out_path.resolve()}",
     ]
@@ -579,42 +623,97 @@ def _open_output_folder(target_path: str):
 # The shared advance-tax-paid list (one per entity and year).
 # ---------------------------------------------------------------------------
 
+def _pair_state(entity_name: str, fy: str) -> dict:
+    """What the paid box was last filled for: the key the list is stored under,
+    plus the entity and year as typed (for messages). Raises ValueError for a
+    name or year that cannot be a key."""
+    fy = (fy or "").strip()
+    return {"key": _paid_mod().paid_key(entity_name, fy), "entity": (entity_name or "").strip(), "fy": fy}
+
+
+# The view, the box and the state, all cleared: nothing of an earlier pair stays on screen.
+_PAID_CLEARED = ("", "", None)
+_PAID_UNCHANGED = (gr.update(), gr.update(), gr.update())
+
+
 def _paid_outputs(entity_name: str, fy: str, lines: list, note: str = ""):
     md = _paid_view_md(entity_name, fy, lines)
-    return (md + ("\n\n" + note if note else ""), _format_manual_lines(lines))
+    return (
+        md + ("\n\n" + note if note else ""),
+        _format_manual_lines(lines),
+        _pair_state(entity_name, fy),
+    )
 
 
 def _handle_show_paid(entity_name: str, fy: str):
-    """Show the shared list for this entity and year. Read-only."""
+    """Show the shared list for this entity and year. Read-only. Returns
+    (view, manual-lines box, loaded-pair state)."""
+    fy = (fy or "").strip()
     try:
-        lines = _paid_mod().load_paid(entity_name, (fy or "").strip(), data_root=str(_config_mod.data_root_dir()))
+        lines = _paid_mod().load_paid(entity_name, fy, data_root=str(_config_mod.data_root_dir()))
     except ValueError as e:
-        return f"Error: {e}", gr.update()
-    return _paid_outputs(entity_name, (fy or "").strip(), lines)
+        return (f"Error: {e}", "", None)
+    return _paid_outputs(entity_name, fy, lines)
 
 
 def _handle_show_paid_if_loaded(entity_name: str, fy: str):
     """After a Load, show the shared list for the loaded entity and year; when
     nothing was loaded (blank entity or year) leave the view as it is."""
     if not (entity_name or "").strip() or not (fy or "").strip():
-        return gr.update(), gr.update()
+        return _PAID_UNCHANGED
     return _handle_show_paid(entity_name, fy)
 
 
-def _handle_save_manual(entity_name: str, fy: str, manual_text: str):
-    """Replace the manual lines of the shared list with the editor's text; the
-    lines filled from the book are left exactly as they are."""
+def _handle_refresh_paid(entity_name: str, fy: str, loaded):
+    """Fired when the Entity name or Financial year box is left or submitted:
+    reload the view and the box for the pair now typed, so the box never holds
+    another pair's lines. A blank or invalid name or year clears all three. When
+    the box already holds this pair it is left alone (unsaved edits survive)."""
+    entity_name = (entity_name or "").strip()
     fy = (fy or "").strip()
+    if not entity_name or not fy:
+        return _PAID_CLEARED
+    try:
+        key = _paid_mod().paid_key(entity_name, fy)
+    except ValueError:
+        return _PAID_CLEARED
+    if isinstance(loaded, dict) and loaded.get("key") == key:
+        return _PAID_UNCHANGED
+    return _handle_show_paid(entity_name, fy)
+
+
+def _handle_save_manual(entity_name: str, fy: str, manual_text: str, loaded=None):
+    """Replace the manual lines of the shared list with the editor's text; the
+    lines filled from the book are left exactly as they are.
+
+    Guard: the box is saved only into the list it was filled for. `loaded` is
+    the state set by every handler that fills the box; when the typed pair's key
+    differs from it (or nothing was loaded), nothing is written anywhere."""
+    fy = (fy or "").strip()
+    paid = _paid_mod()
+    try:
+        key = paid.paid_key(entity_name, fy)
+    except ValueError as e:
+        return f"Error: {e}", gr.update(), gr.update()
+    if not isinstance(loaded, dict) or loaded.get("key") != key:
+        typed = f"{(entity_name or '').strip()} FY {fy}"
+        if isinstance(loaded, dict):
+            msg = (
+                f"Nothing was saved. The box holds the list for {loaded.get('entity')} FY {loaded.get('fy')}. "
+                f"Show the paid list for {typed} first, then edit and save."
+            )
+        else:
+            msg = f"Nothing was saved. The box has not been loaded yet. Show the paid list for {typed} first, then edit and save."
+        return msg, gr.update(), gr.update()
     items, errors = _parse_paid_lines(manual_text)
     if errors:
-        return "Error(s):\n" + "\n".join(f"- {e}" for e in errors), gr.update()
-    paid = _paid_mod()
+        return "Error(s):\n" + "\n".join(f"- {e}" for e in errors), gr.update(), gr.update()
     root = str(_config_mod.data_root_dir())
     try:
         paid.save_manual(entity_name, fy, items, data_root=root)
         lines = paid.load_paid(entity_name, fy, data_root=root)
     except ValueError as e:
-        return f"Error: {e}", gr.update()
+        return f"Error: {e}", gr.update(), gr.update()
     return _paid_outputs(entity_name, fy, lines, "Manual payments saved.")
 
 
@@ -624,22 +723,22 @@ def _handle_fill_from_book(bs_html, entity_name: str, fy: str):
     manual lines are never touched, and a book entry with the same date and
     amount as a manual line is skipped and reported."""
     fy = (fy or "").strip()
-    no_change = (gr.update(), gr.update())
+    no_change = (gr.update(), gr.update())  # box and state stay as they are
     if bs_html is None:
-        return ("Pick a balance-sheet HTML export first.", *no_change[1:])
+        return ("Pick a balance-sheet HTML export first.", *no_change)
     if not fy:
-        return ("Enter the financial year (YYYY-YY) first.", *no_change[1:])
+        return ("Enter the financial year (YYYY-YY) first.", *no_change)
     paid = _paid_mod()
     root = str(_config_mod.data_root_dir())
     try:
         paid.paid_key(entity_name, fy)           # fail early on a name that cannot be a key
         entity_key = _sanitize_name(entity_name, what="Entity name")
     except ValueError as e:
-        return (f"Error: {e}", gr.update())
+        return (f"Error: {e}", *no_change)
 
     bs_path = _find_in_upload_folder(bs_html.name if hasattr(bs_html, "name") else bs_html)
     if bs_path is None:
-        return ("Could not locate the uploaded balance-sheet file -- try re-uploading.", gr.update())
+        return ("Could not locate the uploaded balance-sheet file -- try re-uploading.", *no_change)
 
     _paths.ensure_scripts("skill_itr_workbook")
     try:
@@ -649,16 +748,17 @@ def _handle_fill_from_book(bs_html, entity_name: str, fy: str):
         import schedules as sch
         from parse_eguile import parse_file
 
-        from .. import _book_registry  # noqa: PLC0415
+        from . import _entity_book  # noqa: PLC0415
 
-        book_path = _book_registry.resolve_book(entity_key, fy)
-        if book_path is None or not book_path.is_file():
+        # Exact year only: resolve_for_ui returns "" rather than another year's book.
+        book_path = _entity_book.resolve_for_ui(entity_key, fy)
+        if not book_path:
             return (
-                "No registered book for this entity and year, so there is nothing to fill from. "
+                f"No book registered for {(entity_name or '').strip()} FY {fy}, so nothing was filled. "
                 "Register one on the Entities tab, or enter the payments by hand.",
-                gr.update(),
+                gr.update(), gr.update(),
             )
-        book = pg.parse_book(str(book_path))
+        book = pg.parse_book(book_path)
         tree = parse_file(str(bs_path))
         mapping_path = _find_by_name(
             _config_mod.data_root_dir() / "itr" / "mappings", f"{entity_key}.mapping.yaml",
@@ -673,7 +773,7 @@ def _handle_fill_from_book(bs_html, entity_name: str, fy: str):
         fill = paid.fill_from_book(entity_name, fy, book_lines, data_root=root)
         lines = paid.load_paid(entity_name, fy, data_root=root)
     except Exception as e:
-        return (f"Error filling from book: {e}", gr.update())
+        return (f"Error filling from book: {e}", *no_change)
 
     note = (
         f"Filled from book: {len(fill.added)} line(s) now in the list"
@@ -712,7 +812,7 @@ def _handle_prefill_from_book(
     never by joining its client-echoed `.name` onto a path.
 
     The GnuCash book is NOT a `gr.File` upload at all -- it is resolved
-    through `ui._book_registry.resolve_book(entity_key, fy)`, the same
+    through `ui/tabs/_entity_book.resolve_for_ui(entity_key, fy)` (exact year only), the same
     entity+FY -> registered-book lookup every other tab in this app already
     uses (see ui/tabs/_entity_book.py). A value drawn from that enumerated
     registry is not user-controlled taint: the entity_key has already been
@@ -754,6 +854,7 @@ def _handle_prefill_from_book(
 
     _paths.ensure_scripts("skill_itr_workbook")
     foreign_lines: list[str] = []
+    no_book_note = ""
     foreign_report_obj = None
     foreign_dividends_in_book = False
     try:
@@ -771,11 +872,16 @@ def _handle_prefill_from_book(
 
         book = None
         if entity_key:
-            from .. import _book_registry  # noqa: PLC0415
+            from . import _entity_book  # noqa: PLC0415
 
-            book_path = _book_registry.resolve_book(entity_key, fy or None)
-            if book_path is not None and book_path.is_file():
-                book = pg.parse_book(str(book_path))
+            # Exact year only: resolve_for_ui returns "" rather than another year's book.
+            book_path = _entity_book.resolve_for_ui(entity_key, fy)
+            if book_path:
+                book = pg.parse_book(book_path)
+            else:
+                no_book_note = (
+                    f"No book registered for {entity_name.strip()} FY {fy}: book figures were not prefilled."
+                )
 
         # Mapping file lookup by directory LISTING rather than joining the
         # name onto a path (py/path-injection fix -- see _find_by_name doc).
@@ -875,6 +981,8 @@ def _handle_prefill_from_book(
                 " Foreign broker dividends were **folded into** the prefilled dividend figure "
                 "above -- book does not yet record them."
             )
+    if no_book_note:
+        msg += "\n\n" + no_book_note
     if foreign_lines:
         msg += "\n\n" + "\n".join(foreign_lines)
     return (*_input_to_form(input_data), msg)
@@ -978,6 +1086,9 @@ def render(container_tab=None) -> None:
     # source at all, not merely a sanitized one. See _handle_compute()'s
     # docstring for the corresponding return-value change this requires.
     out_path_state = gr.State("")
+    # The pair the paid box was last filled for (server-side, like out_path_state).
+    # Save manual payments refuses unless it matches the typed entity and year.
+    paid_loaded_state = gr.State(None)
 
     form_components = [
         entity_name, fy, regime, status, dob, residency, as_of,
@@ -1016,13 +1127,16 @@ def render(container_tab=None) -> None:
     refresh_btn.click(fn=lambda: gr.update(choices=_estimate_choices()), inputs=[], outputs=[estimate_dd])
     load_btn.click(
         fn=_handle_load, inputs=[estimate_dd], outputs=[*form_components, status_md],
-    ).then(fn=_handle_show_paid_if_loaded, inputs=[entity_name, fy], outputs=[paid_view_md, advance_tax_paid_text])
+    ).then(
+        fn=_handle_show_paid_if_loaded, inputs=[entity_name, fy],
+        outputs=[paid_view_md, advance_tax_paid_text, paid_loaded_state],
+    )
 
     save_btn.click(fn=_handle_save, inputs=[save_name, *form_components], outputs=[status_md])
     delete_btn.click(fn=_handle_delete, inputs=[estimate_dd], outputs=[status_md, estimate_dd])
 
     compute_btn.click(
-        fn=_handle_compute, inputs=form_components,
+        fn=_handle_compute, inputs=[*form_components, advance_tax_paid_text, paid_loaded_state],
         outputs=[run_status_md, download_btn, out_path_state],
     )
     open_folder_btn.click(fn=_open_output_folder, inputs=[out_path_state], outputs=[])
@@ -1033,12 +1147,17 @@ def render(container_tab=None) -> None:
         outputs=[*form_components, status_md],
     )
 
-    show_paid_btn.click(fn=_handle_show_paid, inputs=[entity_name, fy], outputs=[paid_view_md, advance_tax_paid_text])
+    paid_outputs = [paid_view_md, advance_tax_paid_text, paid_loaded_state]
+    show_paid_btn.click(fn=_handle_show_paid, inputs=[entity_name, fy], outputs=paid_outputs)
     save_paid_btn.click(
-        fn=_handle_save_manual, inputs=[entity_name, fy, advance_tax_paid_text],
-        outputs=[paid_view_md, advance_tax_paid_text],
+        fn=_handle_save_manual, inputs=[entity_name, fy, advance_tax_paid_text, paid_loaded_state],
+        outputs=paid_outputs,
     )
     fill_paid_btn.click(
-        fn=_handle_fill_from_book, inputs=[bs_html_file, entity_name, fy],
-        outputs=[paid_view_md, advance_tax_paid_text],
+        fn=_handle_fill_from_book, inputs=[bs_html_file, entity_name, fy], outputs=paid_outputs,
     )
+    # Free-text boxes: reload the paid view and box when one is left or submitted
+    # (not on every keystroke), so the box never holds another pair's lines.
+    for _box in (entity_name, fy):
+        _box.blur(fn=_handle_refresh_paid, inputs=[entity_name, fy, paid_loaded_state], outputs=paid_outputs)
+        _box.submit(fn=_handle_refresh_paid, inputs=[entity_name, fy, paid_loaded_state], outputs=paid_outputs)
