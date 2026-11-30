@@ -9,6 +9,9 @@ agents.registry into SkillInfo.help). This module turns that block into:
   * `render_inline(skill)`   — the collapsible "How to use" panel shown on each
     skill tab (Markdown body + an Outputs block with native title= hover).
   * `render_help_tab(skills)`— the central, browsable Help tab.
+  * `GuidePage` / `load_guide` / `render_guide_panel` — a hand-written guide kept
+    as a Markdown file under docs/guides/ (the Advance Tax screen has no skill
+    manifest, so its guide is not a `help:` block).
   * `HELP_CSS`               — Tier-2 hover-tooltip styling (appended to APP_CSS).
 
 Edit help text in the skill's skill.yaml `help:` block, not here.
@@ -17,6 +20,9 @@ from __future__ import annotations
 
 import html
 import inspect
+import sys
+from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import gradio as gr
@@ -238,6 +244,52 @@ def _outputs_html(skill: "SkillInfo") -> str:
 
 
 # ---------------------------------------------------------------------------
+# Hand-written guides (Markdown files under docs/guides/).
+# ---------------------------------------------------------------------------
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+ADVANCE_TAX_GUIDE = "Advance-Tax-Guide.md"
+
+
+def guides_dir() -> Path:
+    """Where the guide files are read from: the frozen app's bundle
+    (_MEIPASS/docs/guides, shipped by bundling/paskills.spec) or, from source,
+    the repo's docs/guides. One source file serves both."""
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        return Path(meipass) / "docs" / "guides"
+    return PROJECT_ROOT / "docs" / "guides"
+
+
+def load_guide(filename: str) -> str:
+    """The guide's Markdown. A file that is missing or cannot be read gives one
+    visible line naming it, never a blank panel."""
+    path = guides_dir() / filename
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return f"**The guide file `{filename}` was not found.** Looked in `{guides_dir()}`."
+
+
+@dataclass(frozen=True)
+class GuidePage:
+    """A Help-tab page that is a Markdown guide file rather than a skill's help block.
+    `name` is the unique dropdown value, `label` the tab path shown."""
+    name: str
+    label: str
+    filename: str
+
+    def markdown(self) -> str:
+        return load_guide(self.filename)
+
+
+def render_guide_panel(filename: str) -> None:
+    """The collapsed "How to use" panel holding a guide file. Call inside an open gr context."""
+    with gr.Accordion("How to use", open=False):
+        gr.Markdown(load_guide(filename))
+
+
+# ---------------------------------------------------------------------------
 # Public: inline panel (per skill tab).
 # ---------------------------------------------------------------------------
 
@@ -280,8 +332,10 @@ EDIT_HELP_MD = (
 
 
 def help_entries(entries: list[tuple[str, "SkillInfo"]]) -> list[tuple[str, "SkillInfo"]]:
-    """UI-56: keep only the (label, skill) entries whose skill has help. Pure."""
-    return [(label, s) for label, s in entries if s.help and not s.help.is_empty()]
+    """UI-56: keep only the (label, page) entries whose skill has help; a GuidePage is
+    always kept. Pure."""
+    return [(label, s) for label, s in entries
+            if isinstance(s, GuidePage) or (s.help and not s.help.is_empty())]
 
 
 def help_page(entries: list[tuple[str, "SkillInfo"]], value: str) -> tuple[str, str]:
@@ -291,6 +345,8 @@ def help_page(entries: list[tuple[str, "SkillInfo"]], value: str) -> tuple[str, 
     helped = help_entries(entries)
     by_value = {s.name: s for _, s in helped}
     s = by_value.get(value, helped[0][1])
+    if isinstance(s, GuidePage):
+        return s.markdown(), ""
     return _markdown_body(s), _outputs_html(s)
 
 

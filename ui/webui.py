@@ -675,9 +675,26 @@ def app_tab_order(skills: list) -> list[tuple]:
     return out
 
 
+#: LEG-15: the Advance Tax screen is hand-written (no skill manifest), so its Help page is a
+#: guide file, placed where the screen sits in the ITR sub-tabs.
+ADVANCE_TAX_GUIDE_PAGE = _help_mod.GuidePage(
+    name="guide_advance_tax",
+    label="GnuCash > ITR > Advance Tax",
+    filename=_help_mod.ADVANCE_TAX_GUIDE,
+)
+
+
+def _is_after_advance_tax(s, path: tuple) -> bool:
+    """True for an ITR sub-tab skill drawn AFTER the hand-written Advance Tax tab."""
+    return (path[:2] == ("GnuCash", "ITR")
+            and _ITR_ORDER.get(s.display_name, 99) >= 50)
+
+
 def help_page_order(skills_all: list) -> list[tuple[str, object]]:
-    """UI-56: [(label, skill)] for the Help tab, every skill with help once. Visible skills
-    follow app_tab_order, the label being the tab path joined with " > ". The hidden bank
+    """UI-56: [(label, page)] for the Help tab, every skill with help once. Visible skills
+    follow app_tab_order, the label being the tab path joined with " > ". The Advance Tax
+    guide page (LEG-15) sits where the Advance Tax tab does, after the ITR skills drawn
+    before it and ahead of those drawn after it. The hidden bank
     readers sit right after the Bank Skills entry, in the Bank picker's own order
     (agents.banks.discover()), labelled "Bank Skills > <bank>". Any other hidden skill goes at
     the end under its display name. Skills without help are left out. Pure."""
@@ -695,13 +712,19 @@ def help_page_order(skills_all: list) -> list[tuple[str, object]]:
             readers.append((f"Bank Skills > {b.display_name}", s))
     out: list[tuple[str, object]] = []
     placed = False
+    guide_placed = False
     for s, path in app_tab_order(visible):
+        if not guide_placed and _is_after_advance_tax(s, path):
+            out.append((ADVANCE_TAX_GUIDE_PAGE.label, ADVANCE_TAX_GUIDE_PAGE))
+            guide_placed = True
         if not _helped(s):
             continue
         out.append((" > ".join(path), s))
         if path == ("Bank Skills",):
             out.extend(readers)
             placed = True
+    if not guide_placed:
+        out.append((ADVANCE_TAX_GUIDE_PAGE.label, ADVANCE_TAX_GUIDE_PAGE))
     if not placed:
         out.extend(readers)
     out.extend((s.display_name, s) for s in hidden.values())

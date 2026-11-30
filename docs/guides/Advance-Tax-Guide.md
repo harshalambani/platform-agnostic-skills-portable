@@ -29,7 +29,7 @@ The figures in this guide are round, made-up examples.
 |-----------|--------------|
 | **Saved estimate** | Drop-down of estimates you saved earlier. **(new estimate)** starts blank. |
 | **Refresh** | Re-reads the list of saved estimates. |
-| **Load** | Fills the whole form from the estimate picked in **Saved estimate**. |
+| **Load** | Fills the whole form from the estimate picked in **Saved estimate**, and shows the shared advance tax paid list for that entity and year (it does not change the list). |
 
 ### Who and when
 
@@ -88,14 +88,18 @@ for that entity and year reads the same list, so you enter a payment once. It is
 kept in `Data/advance_tax/paid/`, and it is not part of a saved estimate.
 
 The list is shown under **Advance tax paid (shared list for this entity and year)**.
-It changes only when you press one of its buttons; **Load**, **Save estimate** and
-**Compute + build workbook** never change it.
+The saved list changes only when you press **Save manual payments** or **Fill from
+book**; **Load**, **Save estimate** and **Compute + build workbook** never change it.
+What is on the screen can be reloaded without changing the saved list: **Show paid
+list** does it, so does **Load** (for the loaded entity and year), and so does leaving
+the **Entity name** or **Financial year** box (or pressing Enter in it). If the box
+already holds that entity and year, leaving the box does not touch your unsaved edits.
+If the name or year is blank or cannot be used, the view and the box are cleared.
 
-- **Show paid list** shows the list for the entity and year in the boxes above.
-  The view and the box below it reload when you leave the **Entity name** or
-  **Financial year** box. **Save manual payments** saves only into the list the box
-  was loaded for; if you have typed another entity or year since, it saves nothing
-  and tells you to show that list first.
+- **Show paid list** shows the list for the entity and year in the boxes above, and
+  fills the box below it with the manual lines. **Save manual payments** saves only
+  into the list the box was loaded for; if you have typed another entity or year
+  since, it saves nothing and tells you to show that list first.
 - **Manual payments (one 'YYYY-MM-DD = amount' per line ...)** holds the lines you
   type, for example:
 
@@ -114,14 +118,20 @@ It changes only when you press one of its buttons; **Load**, **Save estimate** a
 - Blank lines and lines starting with `#` are ignored.
 - A line without `=`, a bad date or a bad amount stops **Save manual payments** with
   an error naming the line.
-- The entity name can use letters, digits, spaces, `.`, `_` and `-` only, so that the
-  list can be saved under it.
+- The entity name must start with a letter or digit and can use letters, digits,
+  spaces, `.`, `_` and `-` only, so that the list can be saved under it. Capital
+  letters do not matter: `Example Taxpayer` and `example taxpayer` are the same list.
+  The year must be written like `2025-26`.
 - **Fill from book** (in the **Start from book** section) fills the list from the
-  dated advance-tax entries in the entity's registered book. It replaces only the
+  dated advance-tax entries in the entity's registered book. It needs the **Balance
+  sheet HTML export** picked, and the **Entity name** and **Financial year** filled
+  in; without the export or the year it says so and fills nothing. It replaces only the
   lines it filled earlier, never your manual lines. If a book entry has the same date
   and amount as one of your manual lines, it is left out and the message says so.
   Only a book registered for that exact year is used; if there is none, nothing is
-  filled and the message says so. **Prefill from book** follows the same rule.
+  filled and the message says so. **Prefill from book** also uses only a book
+  registered for that exact year; with none, it still prefills from the balance-sheet
+  export and says that the book figures were not prefilled.
   Each entry counts with its own sign: a credit shows as a minus line.
 
 ### Capital gains
@@ -162,7 +172,9 @@ press **Prefill from book**. It fills the boxes above from a balance-sheet HTML
 export (**Balance sheet HTML export**), and, if the entity has a registered
 GnuCash book for that year, from the book as well.
 
-- It needs the **Financial year** and the **Entity name** filled in first.
+- It needs the **Balance sheet HTML export** picked and the **Financial year**
+  filled in first. The **Entity name** is needed only to find the mapping file and
+  the registered book; without it the balance-sheet export alone is used.
 - **Foreign broker consolidated report (optional ...)** is only for an entity with
   foreign broker holdings.
 - Every box stays editable afterwards. If prefill cannot run, it says why and
@@ -197,6 +209,12 @@ The result also shows the full-year TDS that was taken off, the advance tax paid
 far from the shared list (with the entity, year and number of lines it read), and a **Next instalment** line for each regime: the
 instalment, its due date, **due so far**, **paid so far** and **to pay**. After 15
 March it says that no instalment is left.
+
+Compute always uses the **saved** list. If the box under **Manual payments** holds
+changes you have not saved, the result says: "The paid box has changes that are not
+saved; this estimate used the saved list." Press **Save manual payments** and compute
+again if you want them counted. If nothing is recorded for the entity and year, the
+result says so in words rather than showing 0.00.
 
 On the computation sheets each head shows its full year, actual to date, one-off,
 change and rest of year.

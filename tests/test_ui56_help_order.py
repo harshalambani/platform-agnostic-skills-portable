@@ -18,8 +18,15 @@ def skills_all():
 
 
 @pytest.fixture(scope="module")
-def entries(skills_all):
+def all_entries(skills_all):
+    """Every Help page, including the Advance Tax guide page (LEG-15 PR 2)."""
     return webui.help_page_order(skills_all)
+
+
+@pytest.fixture(scope="module")
+def entries(all_entries):
+    """The skill pages only: the guide page is checked in test_leg15_pr2_guide_in_app.py."""
+    return [(label, s) for label, s in all_entries if not isinstance(s, _help.GuidePage)]
 
 
 def _helped(s) -> bool:
@@ -90,9 +97,11 @@ def test_labels_nested_flat_and_bank_reader(entries):
     assert labels["skill_hdfc"] == "Bank Skills > HDFC"
 
 
-def test_count_is_24_visible_plus_6_readers(entries):
+def test_count_is_24_visible_plus_6_readers(entries, all_entries):
     assert len(entries) == 30
     assert sum(1 for _, s in entries if s.hidden) == 6
+    assert len(all_entries) == 31                  # plus the one Advance Tax guide page
+    assert sum(1 for _, s in all_entries if isinstance(s, _help.GuidePage)) == 1
 
 
 class _S:
@@ -116,8 +125,8 @@ def test_an_unknown_value_falls_back_to_the_first_page(entries):
     assert _help.help_page(entries, "Convert") == first   # an old display-name value is not a key
 
 
-def test_an_unknown_hidden_skill_goes_at_the_end_under_its_display_name(skills_all, entries):
+def test_an_unknown_hidden_skill_goes_at_the_end_under_its_display_name(skills_all, all_entries):
     extra = _S("skill_other_hidden", "Other Hidden", hidden=True)
     out = webui.help_page_order(list(skills_all) + [extra])
     assert out[-1] == ("Other Hidden", extra)
-    assert out[:-1] == entries
+    assert out[:-1] == all_entries
