@@ -1044,6 +1044,41 @@ def build_advance_tax_cumulative(
     return cumulative, running > 0
 
 
+def build_advance_tax_payments(
+    resolved: dict, book: Book | None, year_key: str | None,
+) -> list[tuple[date, float]]:
+    """Every dated advance-tax entry of the year as (date, signed amount),
+    one line per split, oldest first -- the lines "Fill from book" puts in
+    the shared advance-tax-paid list.
+
+    The amount is each split's OWN signed value as booked: a debit to the
+    advance-tax account (money paid) is plus, a credit (a refund or a
+    reversal) is minus. The account type is deliberately NOT used to flip the
+    sign (normalize_value does that for expense, income and liability
+    accounts, which would turn a payment into a minus line when the account
+    is typed as an expense). Unlike build_advance_tax_cumulative, nothing is
+    taken as an absolute value, so a reversal can never look like a payment.
+    """
+    if book is None or year_key is None:
+        return []
+    guids = {
+        leaf.guid for leaf in resolved.values()
+        if leaf.tag == "TAXPAID_ADV" and leaf.guid
+    }
+    if not guids:
+        return []
+    start, end = fy_window(year_key)
+    lines: list[tuple[date, float]] = []
+    for txn in book.transactions:
+        if not (start <= txn.date_posted <= end):
+            continue
+        for sp in txn.splits:
+            if sp.account_guid in guids:
+                lines.append((txn.date_posted, round(float(sp.value), 2)))
+    lines.sort(key=lambda x: (x[0], x[1]))
+    return lines
+
+
 _SECTION_RE = re.compile(r"\b(19\d[A-Z]{0,2}|206C[A-Z]{0,2})\b", re.IGNORECASE)
 
 
