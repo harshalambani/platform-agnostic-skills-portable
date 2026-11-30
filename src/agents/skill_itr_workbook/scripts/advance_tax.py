@@ -18,11 +18,12 @@ Two populators build the same `EstimateInput` contract:
     the populator does no additional resolution of its own.
 
 Projection is explicit, never silent: each recurring head (salary,
-remuneration, rent, interest) is a `ProjectedHead` with `actual_to_date` and
-an optional `projected_remainder` that starts BLANK (None) and stays blank
---  and loudly flagged via `EstimateInput.unprojected_heads()` -- until the
-caller fills it in, either by hand or via `annualise()` (a visible,
-straight-line helper; never a silent extrapolation baked into a total).
+remuneration, rent, interest) and TDS is a `ProjectedHead` with three boxes:
+`actual_to_date`, `one_off` (the part of the actual that will not repeat) and
+`change` (a plain addition or subtraction for the rest of the year). The rest
+of the year is (actual - one_off) x days_remaining / days_elapsed + change and
+the full year is actual + rest. Nothing is blank and nothing is flagged: a head
+with no boxes touched simply runs straight on at its own pace.
 
 Capital gains are NEVER projected -- `CapitalGainItem` carries only actuals
 to date. An item with no `sale_date` is flagged (see
@@ -65,7 +66,19 @@ _INSTALMENT_MONTH_DAY = ((6, 15), (9, 15), (12, 15), (3, 15))
 # Input contract
 # ---------------------------------------------------------------------------
 
-FLAG, STRAIGHT_LINE = "flag", "straight_line"     # EstimateInput.blank_remainders
+#: Version of the saved-estimate file. A file without this exact value was saved by
+#: an older version of the app and is never converted, opened or touched.
+SAVE_VERSION = 2
+
+
+OLDER_FORMAT_MESSAGE = (
+    "This estimate was saved by an older version of the app. It cannot be opened; "
+    "enter it again."
+)
+
+
+class OlderFormatError(ValueError):
+    """A saved estimate that was written by an older version of the app."""
 
 
 @dataclass
@@ -83,21 +96,18 @@ class CapitalGainItem:
 
 @dataclass
 class ProjectedHead:
-    """One recurring income head. `actual_to_date` is the figure booked so
-    far this FY; `projected_remainder` is the estimate for the rest of the
-    year and starts blank (None) -- it is NEVER silently defaulted to 0 or
-    guessed. Use `annualise()` to fill it visibly via straight-line
-    extrapolation, or set it by hand."""
+    """One recurring figure with three boxes. `actual_to_date` is what is
+    booked so far this FY; `one_off` is the part of it that will not repeat;
+    `change` is added (or, if negative, taken off) for the rest of the year."""
     actual_to_date: float = 0.0
-    projected_remainder: float | None = None
+    one_off: float = 0.0
+    change: float = 0.0
 
-    @property
-    def unprojected(self) -> bool:
-        return self.projected_remainder is None
+    def rest_of_year(self, factor: float) -> float:
+        return (self.actual_to_date - self.one_off) * factor + self.change
 
-    @property
-    def full_year(self) -> float:
-        return self.actual_to_date + (self.projected_remainder or 0.0)
+    def full_year(self, factor: float) -> float:
+        return self.actual_to_date + self.rest_of_year(factor)
 
 
 @dataclass
@@ -118,70 +128,27 @@ class EstimateInput:
                                    # net income (post s.24 deductions) -- see
                                    # design note in from_book()
     interest: ProjectedHead = field(default_factory=ProjectedHead)       # other-sources interest
+    tds: ProjectedHead = field(default_factory=ProjectedHead)            # TDS/TCS credit; the
+                                   # FULL-YEAR figure is what comes off the tax
 
     other_sources_other: float = 0.0   # dividend etc. -- actual-to-date only,
                                    # not one of the projected recurring heads
     capital_gains: list[CapitalGainItem] = field(default_factory=list)
 
     deductions_via: float = 0.0
-    tds_to_date: float = 0.0
-    advance_tax_paid: list[tuple] = field(default_factory=list)  # [(date, amount), ...]
+    # Advance tax paid: (date, signed amount) lines from the shared per-entity,
+    # per-year paid list (advance_tax_paid.py). Never saved with the estimate.
+    advance_tax_paid: list[tuple] = field(default_factory=list)
 
-    # LEG-04: what Compute does with a blank remainder. "flag" (default) leaves
-    # it blank and flags it; "straight_line" fills it with annualise()'s figure,
-    # marked as an estimate wherever it shows. A typed figure (even 0) always wins.
-    blank_remainders: str = "flag"
-
-    def unprojected_heads(self) -> list[str]:
-        """Names of recurring heads still missing a projected remainder --
-        surfaced as a loud flag, never silently treated as zero."""
-        heads = {
-            "salary": self.salary, "remuneration": self.remuneration,
-            "rent": self.rent, "interest": self.interest,
-        }
-        return [name for name, head in heads.items() if head.unprojected]
+    def day_factor(self) -> float:
+        """days_remaining / days_elapsed for `as_of` within the FY."""
+        fy_start, fy_end = fy_window(self.fy)
+        days_elapsed = max(1, (self.as_of - fy_start).days + 1)
+        days_remaining = max(0, (fy_end - self.as_of).days)
+        return days_remaining / days_elapsed
 
     def undated_capital_gains(self) -> list[CapitalGainItem]:
         return [item for item in self.capital_gains if item.undated]
-
-
-def annualise(input_data: EstimateInput) -> EstimateInput:
-    """Visible straight-line "annualise" helper: for every recurring head
-    still unprojected, fill `projected_remainder` as
-    actual_to_date * (days_remaining / days_elapsed) -- a simple, explicit
-    extrapolation the caller can see and override, never a hidden default.
-    Heads that already carry a projected_remainder (including an explicit
-    0.0) are left untouched. Returns a NEW EstimateInput; does not mutate
-    the one passed in."""
-    fy_start, fy_end = fy_window(input_data.fy)
-    as_of = input_data.as_of
-    days_elapsed = max(1, (as_of - fy_start).days + 1)
-    days_remaining = max(0, (fy_end - as_of).days)
-    factor = days_remaining / days_elapsed
-
-    def _annualised(head: ProjectedHead) -> ProjectedHead:
-        if not head.unprojected:
-            return head
-        return ProjectedHead(
-            actual_to_date=head.actual_to_date,
-            projected_remainder=head.actual_to_date * factor,
-        )
-
-    return EstimateInput(
-        entity_name=input_data.entity_name, fy=input_data.fy, regime=input_data.regime,
-        status=input_data.status, dob=input_data.dob, residency=input_data.residency,
-        as_of=input_data.as_of,
-        salary=_annualised(input_data.salary),
-        remuneration=_annualised(input_data.remuneration),
-        rent=_annualised(input_data.rent),
-        interest=_annualised(input_data.interest),
-        other_sources_other=input_data.other_sources_other,
-        capital_gains=list(input_data.capital_gains),
-        deductions_via=input_data.deductions_via,
-        tds_to_date=input_data.tds_to_date,
-        advance_tax_paid=list(input_data.advance_tax_paid),
-        blank_remainders=input_data.blank_remainders,
-    )
 
 
 # ---------------------------------------------------------------------------
@@ -197,7 +164,7 @@ def from_book(
 ) -> EstimateInput:
     """Pre-fill an EstimateInput from a registered book's FY-to-date actuals,
     reusing the existing schedule builders -- fully editable afterwards, and
-    every projected_remainder is left blank (None), same as the manual path.
+    the one-off and change boxes start at 0, same as the manual path.
 
     DESIGN NOTE (brief silent on mechanism): `rent` maps to the house-property
     schedule's already-net `income` figure (GAV - municipal tax - std
@@ -246,8 +213,10 @@ def from_book(
             other_sources.refund_interest + other_sources.dividend_gross + other_sources.slbs
         ),
         capital_gains=capital_gains,
-        tds_to_date=taxes_paid.tds_salary + taxes_paid.tds_interest + taxes_paid.tds_dividend
-        + taxes_paid.tds_partner + taxes_paid.tds_other + taxes_paid.tcs,
+        tds=ProjectedHead(
+            actual_to_date=taxes_paid.tds_salary + taxes_paid.tds_interest + taxes_paid.tds_dividend
+            + taxes_paid.tds_partner + taxes_paid.tds_other + taxes_paid.tcs
+        ),
     )
 
 
@@ -347,15 +316,18 @@ def _cg_proviso_exclusions_by_item(
 # Per-regime estimate + instalment schedule
 # ---------------------------------------------------------------------------
 
+def _due_dates(fy: str) -> list:
+    fy_start = int(fy[:4])
+    return [date(fy_start if m != 3 else fy_start + 1, m, d) for (m, d) in _INSTALMENT_MONTH_DAY]
+
+
 def _cumulative_advance_tax_paid(advance_tax_paid: list, fy: str) -> list:
     """Cumulative advance tax actually paid, as at each of the four
-    instalment due dates -- built directly from the caller-supplied
-    (date, amount) list (advance tax paid is ALWAYS manual input, never
-    scraped/inferred -- see module docstring / brief)."""
-    fy_start = int(fy[:4])
-    due_dates = [date(fy_start if m != 3 else fy_start + 1, m, d) for (m, d) in _INSTALMENT_MONTH_DAY]
+    instalment due dates -- built directly from the (date, signed amount)
+    list of the shared paid list (advance tax paid is ALWAYS entered or
+    filled from dated book entries, never inferred). A credit is a minus line."""
     cumulative = []
-    for due_date in due_dates:
+    for due_date in _due_dates(fy):
         cumulative.append(sum(amt for (d, amt) in advance_tax_paid if d <= due_date))
     return cumulative
 
@@ -368,7 +340,11 @@ class RegimeEstimate:
     tax_block: "tax_core.TaxBlock"
     tax_liability: float
     interest_234c: "interest_234.Interest234C"
-    next_due_instalment: dict | None   # {"label", "due_date", "pay_by"} or None if none upcoming
+    # Next instalment: {"none_left": False, "label", "due_date", "due_so_far",
+    # "paid_so_far", "to_pay"}; after the last due date (15 March) the same
+    # keys with "none_left": True and label/due_date/figures None.
+    next_due_instalment: dict
+    tax_due: float = 0.0             # tax liability less the FULL-YEAR TDS (never below 0)
 
 
 @dataclass
@@ -376,20 +352,40 @@ class AdvanceTaxEstimate:
     input_data: EstimateInput
     old_regime: RegimeEstimate
     new_regime: RegimeEstimate
-    unprojected_heads: list          # head names still blank
     undated_capital_gains: list      # CapitalGainItem entries with no sale_date
     undated_cg_amount: float
     advance_tax_cumulative_paid: list
-    # LEG-04: head name -> the straight-line remainder Compute filled in (never typed).
-    straight_line_heads: dict = field(default_factory=dict)
+    factor: float = 0.0              # days_remaining / days_elapsed
+    tds_full_year: float = 0.0
+
+    def full_year(self, head: str) -> float:
+        """Full-year figure of one head: salary, remuneration, rent or interest."""
+        return getattr(self.input_data, head).full_year(self.factor)
+
+
+def _next_instalment(input_data: EstimateInput, interest_result) -> dict:
+    due_dates = _due_dates(input_data.fy)
+    for i, due_date in enumerate(due_dates):
+        if due_date >= input_data.as_of:
+            inst = interest_result.instalments[i]
+            due_so_far = inst.required_amount
+            paid_so_far = inst.cumulative_paid
+            return {
+                "none_left": False, "label": inst.label, "due_date": due_date,
+                "due_so_far": due_so_far, "paid_so_far": paid_so_far,
+                "to_pay": max(0.0, due_so_far - paid_so_far),
+            }
+    return {"none_left": True, "label": None, "due_date": None,
+            "due_so_far": None, "paid_so_far": None, "to_pay": None}
 
 
 def _estimate_regime(input_data: EstimateInput, regime: str, rules: rules_engine.RulesConfig) -> RegimeEstimate:
     cg_tax = _capital_gains_tax(input_data.capital_gains, rules)
+    factor = input_data.day_factor()
 
     normal_income = (
-        input_data.salary.full_year + input_data.remuneration.full_year
-        + input_data.rent.full_year + input_data.interest.full_year
+        input_data.salary.full_year(factor) + input_data.remuneration.full_year(factor)
+        + input_data.rent.full_year(factor) + input_data.interest.full_year(factor)
         + input_data.other_sources_other + cg_tax.other_taxable
     )
     # New regime disallows most Chapter VI-A deductions (schedules.py's own
@@ -409,7 +405,9 @@ def _estimate_regime(input_data: EstimateInput, regime: str, rules: rules_engine
         fy_end=fy_end, residency=input_data.residency,
     )
 
-    tax_due_on_returned_income = max(0.0, tax_block.tax_liability - input_data.tds_to_date)
+    # The credit for the whole year's TDS comes off the tax, not only the TDS
+    # booked so far -- the tax is for the full year, so the credit must be too.
+    tax_due_on_returned_income = max(0.0, tax_block.tax_liability - input_data.tds.full_year(factor))
     cumulative_paid = _cumulative_advance_tax_paid(input_data.advance_tax_paid, input_data.fy)
     excluded_by_instalment, _any_undated = _cg_proviso_exclusions_by_item(
         input_data.capital_gains, rules, input_data.fy,
@@ -418,23 +416,12 @@ def _estimate_regime(input_data: EstimateInput, regime: str, rules: rules_engine
         tax_due_on_returned_income, cumulative_paid, excluded_by_instalment,
     )
 
-    next_due = None
-    fy_start = int(input_data.fy[:4])
-    for i, (m, d) in enumerate(_INSTALMENT_MONTH_DAY):
-        due_date = date(fy_start if m != 3 else fy_start + 1, m, d)
-        if due_date >= input_data.as_of:
-            inst = interest_result.instalments[i]
-            shortfall = max(0.0, inst.required_amount - inst.cumulative_paid)
-            next_due = {
-                "label": inst.label, "due_date": due_date,
-                "pay_by": shortfall,
-            }
-            break
-
     return RegimeEstimate(
         regime=regime, normal_income=normal_income_after_via, cg_tax=cg_tax,
         tax_block=tax_block, tax_liability=tax_block.tax_liability,
-        interest_234c=interest_result, next_due_instalment=next_due,
+        interest_234c=interest_result,
+        next_due_instalment=_next_instalment(input_data, interest_result),
+        tax_due=tax_due_on_returned_income,
     )
 
 
@@ -442,21 +429,16 @@ def build_estimate(input_data: EstimateInput, rules: rules_engine.RulesConfig) -
     """Build both regimes side by side, per the brief -- the estimate output
     always shows old and new regardless of `input_data.regime` (which is
     only a display default)."""
-    straight_line: dict = {}
-    if input_data.blank_remainders == STRAIGHT_LINE:
-        blank = input_data.unprojected_heads()
-        input_data = annualise(input_data)      # only the still-blank remainders
-        straight_line = {name: getattr(input_data, name).projected_remainder for name in blank}
     old = _estimate_regime(input_data, "old", rules)
     new = _estimate_regime(input_data, "new", rules)
     undated = input_data.undated_capital_gains()
+    factor = input_data.day_factor()
     return AdvanceTaxEstimate(
         input_data=input_data, old_regime=old, new_regime=new,
-        straight_line_heads=straight_line,
-        unprojected_heads=input_data.unprojected_heads(),
         undated_capital_gains=undated,
         undated_cg_amount=sum(i.amount for i in undated),
         advance_tax_cumulative_paid=_cumulative_advance_tax_paid(input_data.advance_tax_paid, input_data.fy),
+        factor=factor, tds_full_year=input_data.tds.full_year(factor),
     )
 
 
@@ -478,14 +460,16 @@ def _estimate_dir(data_root: str | Path | None = None) -> Path:
 
 def _estimate_input_to_dict(input_data: EstimateInput) -> dict:
     def _head(h: ProjectedHead) -> dict:
-        return {"actual_to_date": h.actual_to_date, "projected_remainder": h.projected_remainder}
+        return {"actual_to_date": h.actual_to_date, "one_off": h.one_off, "change": h.change}
 
     return {
+        "v": SAVE_VERSION,
         "entity_name": input_data.entity_name, "fy": input_data.fy, "regime": input_data.regime,
         "status": input_data.status, "dob": input_data.dob, "residency": input_data.residency,
         "as_of": input_data.as_of.isoformat(),
         "salary": _head(input_data.salary), "remuneration": _head(input_data.remuneration),
         "rent": _head(input_data.rent), "interest": _head(input_data.interest),
+        "tds": _head(input_data.tds),
         "other_sources_other": input_data.other_sources_other,
         "capital_gains": [
             {
@@ -495,15 +479,16 @@ def _estimate_input_to_dict(input_data: EstimateInput) -> dict:
             }
             for i in input_data.capital_gains
         ],
-        "deductions_via": input_data.deductions_via, "tds_to_date": input_data.tds_to_date,
-        "advance_tax_paid": [[d.isoformat(), amt] for (d, amt) in input_data.advance_tax_paid],
-        "blank_remainders": input_data.blank_remainders,
+        "deductions_via": input_data.deductions_via,
     }
 
 
 def _estimate_input_from_dict(d: dict) -> EstimateInput:
     def _head(h: dict) -> ProjectedHead:
-        return ProjectedHead(actual_to_date=h["actual_to_date"], projected_remainder=h["projected_remainder"])
+        return ProjectedHead(
+            actual_to_date=h.get("actual_to_date", 0.0), one_off=h.get("one_off", 0.0),
+            change=h.get("change", 0.0),
+        )
 
     return EstimateInput(
         entity_name=d["entity_name"], fy=d["fy"], regime=d["regime"],
@@ -511,6 +496,7 @@ def _estimate_input_from_dict(d: dict) -> EstimateInput:
         as_of=date.fromisoformat(d["as_of"]),
         salary=_head(d["salary"]), remuneration=_head(d["remuneration"]),
         rent=_head(d["rent"]), interest=_head(d["interest"]),
+        tds=_head(d["tds"]),
         other_sources_other=d.get("other_sources_other", 0.0),
         capital_gains=[
             CapitalGainItem(
@@ -520,10 +506,7 @@ def _estimate_input_from_dict(d: dict) -> EstimateInput:
             )
             for item in d.get("capital_gains", [])
         ],
-        deductions_via=d.get("deductions_via", 0.0), tds_to_date=d.get("tds_to_date", 0.0),
-        advance_tax_paid=[(date.fromisoformat(x[0]), x[1]) for x in d.get("advance_tax_paid", [])],
-        # an older saved estimate has no such field: it loads as "leave blank and flag"
-        blank_remainders=STRAIGHT_LINE if d.get("blank_remainders") == STRAIGHT_LINE else FLAG,
+        deductions_via=d.get("deductions_via", 0.0),
     )
 
 
@@ -542,6 +525,10 @@ def load_estimate(name: str, data_root: str | Path | None = None) -> EstimateInp
     est_dir = _estimate_dir(data_root)
     in_path = est_dir / f"{name}.json"
     raw = json.loads(in_path.read_text(encoding="utf-8"))
+    # A file without "v": 2 was saved by an older version of the app. It is not
+    # converted and not opened -- and nothing here ever writes to it.
+    if not isinstance(raw, dict) or raw.get("v") != SAVE_VERSION:
+        raise OlderFormatError(OLDER_FORMAT_MESSAGE)
     return _estimate_input_from_dict(raw)
 
 

@@ -56,12 +56,9 @@ class _SW:
             _flag(c)
         return c
 
-    def label_value(self, label: str, value=None, *, number_format: str | None = INR_FORMAT,
-                    estimate: bool = False):
-        # LEG-04: a figure that includes a straight-line remainder is marked in the
-        # label and on the cell, so it cannot be read as typed.
-        self.cell(1, label + (" [includes straight-line estimate]" if estimate else ""))
-        c = self.cell(2, value, number_format=number_format, flag=estimate)
+    def label_value(self, label: str, value=None, *, number_format: str | None = INR_FORMAT):
+        self.cell(1, label)
+        c = self.cell(2, value, number_format=number_format)
         self.row += 1
         return c
 
@@ -80,14 +77,32 @@ def _write_computation_sheet(ws, estimate: "adv.AdvanceTaxEstimate", regime_esti
     sw = _SW(ws)
     sw.header(f"Computation -- {label} regime")
     sw.blank()
-    est = estimate.straight_line_heads
-    sw.label_value("Salary (full year, incl. projection)", estimate.input_data.salary.full_year,
-                   estimate="salary" in est)
-    sw.label_value("Remuneration + interest on capital (PGBP)", estimate.input_data.remuneration.full_year,
-                   estimate="remuneration" in est)
-    sw.label_value("House property income", estimate.input_data.rent.full_year, estimate="rent" in est)
-    sw.label_value("Other-sources interest", estimate.input_data.interest.full_year,
-                   estimate="interest" in est)
+    inp = estimate.input_data
+    factor = estimate.factor
+    sw.cell(1, "Rest of year = (actual - one-off) x days remaining / days elapsed + change", bold=True)
+    sw.row += 1
+    sw.label_value("Days remaining / days elapsed", factor, number_format="0.0000")
+    sw.cell(1, "Head", bold=True)
+    sw.cell(2, "Full year", bold=True)
+    sw.cell(3, "Actual to date", bold=True)
+    sw.cell(4, "One-off", bold=True)
+    sw.cell(5, "Change", bold=True)
+    sw.cell(6, "Rest of year", bold=True)
+    sw.row += 1
+
+    def head_row(label: str, head) -> None:
+        sw.cell(1, label)
+        sw.cell(2, head.full_year(factor), number_format=INR_FORMAT)
+        sw.cell(3, head.actual_to_date, number_format=INR_FORMAT)
+        sw.cell(4, head.one_off, number_format=INR_FORMAT)
+        sw.cell(5, head.change, number_format=INR_FORMAT)
+        sw.cell(6, head.rest_of_year(factor), number_format=INR_FORMAT)
+        sw.row += 1
+
+    head_row("Salary", inp.salary)
+    head_row("Remuneration + interest on capital (PGBP)", inp.remuneration)
+    head_row("House property income", inp.rent)
+    head_row("Other-sources interest", inp.interest)
     sw.label_value("Other sources (dividend etc., actual to date only)", estimate.input_data.other_sources_other)
     sw.blank()
     sw.label_value("Normal income (after VIA deductions)", regime_estimate.normal_income)
@@ -105,7 +120,7 @@ def _write_computation_sheet(ws, estimate: "adv.AdvanceTaxEstimate", regime_esti
     _bold(ws.cell(row=liability_row, column=1))
     _bold(ws.cell(row=liability_row, column=2))
     tds_row = sw.row
-    sw.label_value("TDS credited to date", estimate.input_data.tds_to_date)
+    head_row("TDS credited (full year; this is what comes off the tax)", inp.tds)
     sw.blank()
 
     sheet_name = ws.title
@@ -120,7 +135,7 @@ def _write_instalment_sheet(ws, estimate: "adv.AdvanceTaxEstimate", regime_estim
     sw.header(f"Advance Tax Instalment Schedule -- {label} regime")
     sw.blank()
 
-    sw.cell(1, "Tax due on returned income (= Tax liability - TDS to date)", bold=True)
+    sw.cell(1, "Tax due on returned income (= Tax liability - full-year TDS)", bold=True)
     due_row = sw.row
     sw.cell(2, f"=MAX(0,{refs['tax_liability']}-{refs['tds']})", number_format=INR_FORMAT)
     sw.row += 2
@@ -141,6 +156,7 @@ def _write_instalment_sheet(ws, estimate: "adv.AdvanceTaxEstimate", regime_estim
         f"{fy_start if m != 3 else fy_start + 1}-{m:02d}-{d:02d}"
         for (m, d) in ((6, 15), (9, 15), (12, 15), (3, 15))
     ]
+    table_rows: list[int] = []
     for i, (inst_label, pct, due_date) in enumerate(zip(_INSTALMENT_LABELS, _INSTALMENT_PCT, due_dates)):
         inst = regime_estimate.interest_234c.instalments[i]
         row = sw.row
@@ -153,6 +169,34 @@ def _write_instalment_sheet(ws, estimate: "adv.AdvanceTaxEstimate", regime_estim
         sw.cell(7, f"=MAX(0,E{row}-F{row})", number_format=INR_FORMAT)
         sw.cell(8, inst.amount, number_format=INR_FORMAT)
         sw.row += 1
+        table_rows.append(row)
+
+    sw.blank()
+    sw.cell(1, "Next instalment", bold=True)
+    sw.row += 1
+    nxt = regime_estimate.next_due_instalment
+    if nxt["none_left"]:
+        sw.cell(1, "No instalment left: the last one fell due on 15 March.")
+        sw.row += 1
+    else:
+        idx = due_dates.index(nxt["due_date"].isoformat())
+        trow = table_rows[idx]
+        sw.cell(1, "Instalment")
+        sw.cell(2, _INSTALMENT_LABELS[idx])
+        sw.row += 1
+        sw.cell(1, "Due date")
+        sw.cell(2, due_dates[idx])
+        sw.row += 1
+        sw.cell(1, "Due so far (cumulative)")
+        sw.cell(2, f"=E{trow}", number_format=INR_FORMAT)
+        due_so_far_row = sw.row
+        sw.row += 1
+        sw.cell(1, "Paid so far (cumulative)")
+        sw.cell(2, f"=F{trow}", number_format=INR_FORMAT)
+        sw.row += 1
+        sw.cell(1, "To pay", bold=True)
+        sw.cell(2, f"=MAX(0,B{due_so_far_row}-B{due_so_far_row + 1})", number_format=INR_FORMAT, bold=True)
+        sw.row += 1
 
 
 def _excluded_amount(estimate, regime_estimate, index: int) -> float:
@@ -160,7 +204,7 @@ def _excluded_amount(estimate, regime_estimate, index: int) -> float:
     # from the already-built Interest234C result: required_amount at safe_pct
     # scaling isn't the exclusion itself, so instead read it back from the
     # instalment's own considered-vs-full base.
-    full_base = max(0.0, regime_estimate.tax_block.tax_liability - estimate.input_data.tds_to_date)
+    full_base = max(0.0, regime_estimate.tax_block.tax_liability - estimate.tds_full_year)
     considered = regime_estimate.interest_234c.instalments[index].tax_due_considered
     return max(0.0, full_base - considered)
 
@@ -169,29 +213,6 @@ def _write_flags_sheet(ws, estimate: "adv.AdvanceTaxEstimate") -> None:
     sw = _SW(ws)
     sw.header("Flags")
     sw.blank()
-
-    if estimate.unprojected_heads:
-        c = sw.cell(1, "UNPROJECTED HEADS (blank remainder-of-year, treated as NOT estimated -- fill in, or choose Fill straight-line):")
-        _flag(c)
-        sw.row += 1
-        for name in estimate.unprojected_heads:
-            sw.cell(1, f"  - {name}")
-            sw.row += 1
-        sw.blank()
-    else:
-        sw.cell(1, "All recurring heads have a projected remainder.")
-        sw.row += 1
-        sw.blank()
-
-    if estimate.straight_line_heads:
-        c = sw.cell(1, "STRAIGHT-LINE ESTIMATES (remainder NOT entered by you; filled by Compute "
-                       "as actual to date x days remaining / days elapsed):")
-        _flag(c)
-        sw.row += 1
-        for name, figure in estimate.straight_line_heads.items():
-            sw.cell(1, f"  - {name}: remainder {figure:,.2f} (estimate, not entered)")
-            sw.row += 1
-        sw.blank()
 
     if estimate.undated_capital_gains:
         c = sw.cell(

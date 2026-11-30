@@ -28,7 +28,13 @@ Persistence: named estimates are saved via advance_tax.save_estimate() to
 Data/advance_tax/<name>.json, ALWAYS with an explicit
 data_root=str(_config_mod.data_root_dir()) (never CWD-relative -- see
 advance_tax.py's _estimate_dir() docstring, which calls this UI out by name
-as the intended caller of that override).
+as the intended caller of that override). Saved files carry "v": 2; a file
+without it was saved by an older version and is never opened or changed.
+
+Advance tax paid is NOT part of a saved estimate: it is one shared list per
+entity and year (advance_tax_paid.py, Data/advance_tax/paid/), read by every
+estimate. It is changed only by the "Save manual payments" and "Fill from
+book" buttons -- never by Load, Save estimate or Compute.
 """
 from __future__ import annotations
 
@@ -54,16 +60,23 @@ def _adv_mod():
     return advance_tax
 
 
+def _paid_mod():
+    _paths.ensure_scripts("skill_itr_workbook")
+    import advance_tax_paid  # noqa: PLC0415
+    return advance_tax_paid
+
+
 _STATUS_CHOICES = ("Individual", "HUF")
 _REGIME_CHOICES = ("old", "new")
 _GAIN_TYPES = ("STCG_111A", "LTCG_112A", "OTHER")
 
-_HEAD_NAMES = ("salary", "remuneration", "rent", "interest")
+_HEAD_NAMES = ("salary", "remuneration", "rent", "interest", "tds")
 _HEAD_LABELS = {
     "salary": "Salary",
     "remuneration": "Remuneration + interest on capital (PGBP)",
     "rent": "House property (net)",
     "interest": "Other-sources interest",
+    "tds": "TDS credited",
 }
 
 
@@ -178,10 +191,6 @@ def _estimate_choices() -> list[tuple[str, str]]:
 # "one item per line" text editors for the list-shaped fields.
 # ---------------------------------------------------------------------------
 
-def _format_paid_lines(paid: list) -> str:
-    return "\n".join(f"{d.isoformat()} = {amt}" for (d, amt) in (paid or []))
-
-
 def _parse_paid_lines(text: str) -> tuple[list, list[str]]:
     """Parse "YYYY-MM-DD = amount" lines -> [(date, float), ...]. Returns
     (items, errors); blank lines and '#' comments are ignored."""
@@ -209,6 +218,25 @@ def _parse_paid_lines(text: str) -> tuple[list, list[str]]:
             continue
         out.append((d, amt))
     return out, errors
+
+
+def _format_manual_lines(lines: list) -> str:
+    """The manual lines of the shared list, in the editor's 'date = amount' form."""
+    return "\n".join(f"{x['date']} = {x['amount']}" for x in lines if x["source"] == "manual")
+
+
+def _paid_view_md(entity_name: str, fy: str, lines: list) -> str:
+    head = f"**Advance tax paid -- {(entity_name or '').strip()} {fy}** (shared by every estimate for this entity and year)"
+    if not lines:
+        return head + "\n\nNo payments in the list yet."
+    rows = ["| Date | Amount | Source |", "|---|---:|---|"]
+    for x in lines:
+        rows.append(f"| {x['date']} | {x['amount']:,.2f} | {x['source']} |")
+    total = sum(x["amount"] for x in lines)
+    return (
+        head + "\n\n" + "\n".join(rows)
+        + f"\n\n**Total paid: {total:,.2f}.** A minus line is a refund or reversal and takes the total down."
+    )
 
 
 def _format_cg_lines(items: list) -> str:
@@ -269,39 +297,30 @@ def _parse_cg_lines(text: str) -> tuple[list, list[str]]:
 # tuple, so render()'s wiring and these helpers can't drift apart silently.
 _FORM_FIELDS = (
     "entity_name", "fy", "regime", "status", "dob", "residency", "as_of",
-    "salary_actual", "salary_remainder",
-    "remuneration_actual", "remuneration_remainder",
-    "rent_actual", "rent_remainder",
-    "interest_actual", "interest_remainder",
-    "other_sources_other", "deductions_via", "tds_to_date",
-    "advance_tax_paid_text", "capital_gains_text",
-    "blank_remainders",
+    *(f"{h}_{box}" for h in _HEAD_NAMES for box in ("actual", "one_off", "change")),
+    "other_sources_other", "deductions_via", "capital_gains_text",
 )
-
-_BLANK_CHOICES = [("Leave blank and flag", "flag"), ("Fill straight-line", "straight_line")]
 
 
 def _blank_form() -> tuple:
     return (
         "", "", "new", "Individual", "", "", datetime.date.today().isoformat(),
-        0.0, None, 0.0, None, 0.0, None, 0.0, None,
-        0.0, 0.0, 0.0, "", "",
-        "flag",
+        *([0.0] * (3 * len(_HEAD_NAMES))),
+        0.0, 0.0, "",
     )
 
 
 def _input_to_form(input_data) -> tuple:
+    head_values: list = []
+    for h in _HEAD_NAMES:
+        head = getattr(input_data, h)
+        head_values.extend([head.actual_to_date, head.one_off, head.change])
     return (
         input_data.entity_name, input_data.fy, input_data.regime, input_data.status,
         input_data.dob or "", input_data.residency or "", input_data.as_of.isoformat(),
-        input_data.salary.actual_to_date, input_data.salary.projected_remainder,
-        input_data.remuneration.actual_to_date, input_data.remuneration.projected_remainder,
-        input_data.rent.actual_to_date, input_data.rent.projected_remainder,
-        input_data.interest.actual_to_date, input_data.interest.projected_remainder,
-        input_data.other_sources_other, input_data.deductions_via, input_data.tds_to_date,
-        _format_paid_lines(input_data.advance_tax_paid),
+        *head_values,
+        input_data.other_sources_other, input_data.deductions_via,
         _format_cg_lines(input_data.capital_gains),
-        input_data.blank_remainders,
     )
 
 
@@ -325,35 +344,28 @@ def _form_to_input(*values) -> tuple:
         errors.append(f"'As of' date {d['as_of']!r} is not a valid YYYY-MM-DD date.")
         as_of = datetime.date.today()
 
-    paid, paid_errors = _parse_paid_lines(d["advance_tax_paid_text"])
-    errors.extend(f"Advance tax paid: {e}" for e in paid_errors)
-
     cg_items, cg_errors = _parse_cg_lines(d["capital_gains_text"])
     errors.extend(f"Capital gains: {e}" for e in cg_errors)
 
     if errors:
         return None, errors
 
-    def _head(actual_key: str, remainder_key: str):
+    def _head(name: str):
         return adv.ProjectedHead(
-            actual_to_date=float(d[actual_key] or 0.0),
-            projected_remainder=(None if d[remainder_key] in (None, "") else float(d[remainder_key])),
+            actual_to_date=float(d[f"{name}_actual"] or 0.0),
+            one_off=float(d[f"{name}_one_off"] or 0.0),
+            change=float(d[f"{name}_change"] or 0.0),
         )
 
     input_data = adv.EstimateInput(
         entity_name=entity_name, fy=fy, regime=d["regime"], status=d["status"],
         dob=(d["dob"] or "").strip() or None, residency=(d["residency"] or "").strip() or None,
         as_of=as_of,
-        salary=_head("salary_actual", "salary_remainder"),
-        remuneration=_head("remuneration_actual", "remuneration_remainder"),
-        rent=_head("rent_actual", "rent_remainder"),
-        interest=_head("interest_actual", "interest_remainder"),
+        salary=_head("salary"), remuneration=_head("remuneration"),
+        rent=_head("rent"), interest=_head("interest"), tds=_head("tds"),
         other_sources_other=float(d["other_sources_other"] or 0.0),
         capital_gains=cg_items,
         deductions_via=float(d["deductions_via"] or 0.0),
-        tds_to_date=float(d["tds_to_date"] or 0.0),
-        advance_tax_paid=paid,
-        blank_remainders="straight_line" if d["blank_remainders"] == "straight_line" else "flag",
     )
     return input_data, []
 
@@ -372,6 +384,10 @@ def _handle_load(name: str):
     adv = _adv_mod()
     try:
         input_data = adv.load_estimate(name, data_root=str(_config_mod.data_root_dir()))
+    except adv.OlderFormatError:
+        # Saved by an older version: nothing is filled in, nothing is converted
+        # and the file is left exactly as it is.
+        return (*[gr.update() for _ in _FORM_FIELDS], adv.OLDER_FORMAT_MESSAGE)
     except Exception as e:
         return (*_blank_form(), f"Error loading {name!r}: {e}")
     return (*_input_to_form(input_data), f"Loaded estimate **{name}**.")
@@ -416,6 +432,22 @@ def _handle_delete(name: str):
     return f"Archived to `{dest}` (not permanently deleted).", gr.update(choices=_estimate_choices())
 
 
+def _next_instalment_md(estimate) -> str:
+    """The next instalment for both regimes, or a plain line when none is left."""
+    parts = []
+    for label, reg in (("New regime", estimate.new_regime), ("Old regime", estimate.old_regime)):
+        nxt = reg.next_due_instalment
+        if nxt["none_left"]:
+            parts.append(f"- {label}: no instalment left -- the last one fell due on 15 March.")
+        else:
+            parts.append(
+                f"- {label}: **{nxt['label']}**, due {nxt['due_date'].strftime('%d %b %Y')}; "
+                f"due so far {nxt['due_so_far']:,.2f}, paid so far {nxt['paid_so_far']:,.2f}, "
+                f"**to pay {nxt['to_pay']:,.2f}**"
+            )
+    return "**Next instalment**\n" + "\n".join(parts)
+
+
 def _handle_compute(*values):
     """Compute both regimes and write the .xlsx workbook. Returns
     (status_markdown, download_update, open_folder_path).
@@ -436,6 +468,16 @@ def _handle_compute(*values):
     _paths.ensure_scripts("skill_itr_workbook")
     import rules as rules_engine  # noqa: PLC0415
     import write_advance_tax_workbook as writer  # noqa: PLC0415
+
+    # Advance tax paid comes from the shared list for this entity and year. A
+    # list that cannot be read stops the run: treating it as "nothing paid"
+    # would silently overstate the s.234C interest.
+    try:
+        input_data.advance_tax_paid = _paid_mod().payments(
+            input_data.entity_name, input_data.fy, data_root=str(_config_mod.data_root_dir()),
+        )
+    except ValueError as e:
+        return f"Error: {e}", gr.update(interactive=False, value=None), ""
 
     overlay_dir = _config_mod.data_root_dir() / "itr" / "rules"
     try:
@@ -473,19 +515,11 @@ def _handle_compute(*values):
         "### Done\n",
         f"**New regime tax liability:** {estimate.new_regime.tax_liability:,.2f}",
         f"**Old regime tax liability:** {estimate.old_regime.tax_liability:,.2f}",
+        f"**Full-year TDS taken off:** {estimate.tds_full_year:,.2f}",
+        f"**Advance tax paid so far (shared list):** {sum(a for (_d, a) in input_data.advance_tax_paid):,.2f}",
+        _next_instalment_md(estimate),
         f"**Saved to:** {out_path.resolve()}",
     ]
-    if estimate.straight_line_heads:
-        lines.append(
-            "\n**Straight-line estimates (not entered by you):** "
-            + ", ".join(f"{_HEAD_LABELS.get(h, h)} remainder {v:,.2f} (estimate)"
-                        for h, v in estimate.straight_line_heads.items())
-        )
-    if estimate.unprojected_heads:
-        lines.append(
-            "\n**Flag -- unprojected heads (treated as NOT estimated):** "
-            + ", ".join(_HEAD_LABELS.get(h, h) for h in estimate.unprojected_heads)
-        )
     if estimate.undated_capital_gains:
         lines.append(
             f"\n**Flag -- {len(estimate.undated_capital_gains)} undated capital-gains item(s)** "
@@ -539,6 +573,121 @@ def _open_output_folder(target_path: str):
     if resolved is not None:
         _config_mod.open_in_file_manager(resolved)
     return None
+
+
+# ---------------------------------------------------------------------------
+# The shared advance-tax-paid list (one per entity and year).
+# ---------------------------------------------------------------------------
+
+def _paid_outputs(entity_name: str, fy: str, lines: list, note: str = ""):
+    md = _paid_view_md(entity_name, fy, lines)
+    return (md + ("\n\n" + note if note else ""), _format_manual_lines(lines))
+
+
+def _handle_show_paid(entity_name: str, fy: str):
+    """Show the shared list for this entity and year. Read-only."""
+    try:
+        lines = _paid_mod().load_paid(entity_name, (fy or "").strip(), data_root=str(_config_mod.data_root_dir()))
+    except ValueError as e:
+        return f"Error: {e}", gr.update()
+    return _paid_outputs(entity_name, (fy or "").strip(), lines)
+
+
+def _handle_show_paid_if_loaded(entity_name: str, fy: str):
+    """After a Load, show the shared list for the loaded entity and year; when
+    nothing was loaded (blank entity or year) leave the view as it is."""
+    if not (entity_name or "").strip() or not (fy or "").strip():
+        return gr.update(), gr.update()
+    return _handle_show_paid(entity_name, fy)
+
+
+def _handle_save_manual(entity_name: str, fy: str, manual_text: str):
+    """Replace the manual lines of the shared list with the editor's text; the
+    lines filled from the book are left exactly as they are."""
+    fy = (fy or "").strip()
+    items, errors = _parse_paid_lines(manual_text)
+    if errors:
+        return "Error(s):\n" + "\n".join(f"- {e}" for e in errors), gr.update()
+    paid = _paid_mod()
+    root = str(_config_mod.data_root_dir())
+    try:
+        paid.save_manual(entity_name, fy, items, data_root=root)
+        lines = paid.load_paid(entity_name, fy, data_root=root)
+    except ValueError as e:
+        return f"Error: {e}", gr.update()
+    return _paid_outputs(entity_name, fy, lines, "Manual payments saved.")
+
+
+def _handle_fill_from_book(bs_html, entity_name: str, fy: str):
+    """Fill the shared list from the dated advance-tax entries of the entity's
+    registered book. Replaces only the lines filled from the book earlier;
+    manual lines are never touched, and a book entry with the same date and
+    amount as a manual line is skipped and reported."""
+    fy = (fy or "").strip()
+    no_change = (gr.update(), gr.update())
+    if bs_html is None:
+        return ("Pick a balance-sheet HTML export first.", *no_change[1:])
+    if not fy:
+        return ("Enter the financial year (YYYY-YY) first.", *no_change[1:])
+    paid = _paid_mod()
+    root = str(_config_mod.data_root_dir())
+    try:
+        paid.paid_key(entity_name, fy)           # fail early on a name that cannot be a key
+        entity_key = _sanitize_name(entity_name, what="Entity name")
+    except ValueError as e:
+        return (f"Error: {e}", gr.update())
+
+    bs_path = _find_in_upload_folder(bs_html.name if hasattr(bs_html, "name") else bs_html)
+    if bs_path is None:
+        return ("Could not locate the uploaded balance-sheet file -- try re-uploading.", gr.update())
+
+    _paths.ensure_scripts("skill_itr_workbook")
+    try:
+        import configs
+        import mapping as mapping_engine
+        import parse_gnucash as pg
+        import schedules as sch
+        from parse_eguile import parse_file
+
+        from .. import _book_registry  # noqa: PLC0415
+
+        book_path = _book_registry.resolve_book(entity_key, fy)
+        if book_path is None or not book_path.is_file():
+            return (
+                "No registered book for this entity and year, so there is nothing to fill from. "
+                "Register one on the Entities tab, or enter the payments by hand.",
+                gr.update(),
+            )
+        book = pg.parse_book(str(book_path))
+        tree = parse_file(str(bs_path))
+        mapping_path = _find_by_name(
+            _config_mod.data_root_dir() / "itr" / "mappings", f"{entity_key}.mapping.yaml",
+        )
+        known_paths = {n.guid: n.path for n in tree.all_nodes() if n.guid}
+        if mapping_path is not None:
+            loaded = configs.load_mapping(mapping_path, known_paths=known_paths)
+        else:
+            loaded = configs.MappingLoadResult(entries={}, warnings=[])
+        result = mapping_engine.resolve_tree(tree, loaded)
+        book_lines = sch.build_advance_tax_payments(result.resolved, book, fy)
+        fill = paid.fill_from_book(entity_name, fy, book_lines, data_root=root)
+        lines = paid.load_paid(entity_name, fy, data_root=root)
+    except Exception as e:
+        return (f"Error filling from book: {e}", gr.update())
+
+    note = (
+        f"Filled from book: {len(fill.added)} line(s) now in the list"
+        + (f", replacing {fill.replaced} earlier book line(s)" if fill.replaced else "")
+        + "."
+    )
+    if not book_lines:
+        note += " The book has no dated advance-tax entry for this year."
+    if fill.skipped:
+        note += (
+            " Skipped, because a manual line already has the same date and amount: "
+            + ", ".join(f"{d.isoformat()} = {a:,.2f}" for (d, a) in fill.skipped) + "."
+        )
+    return _paid_outputs(entity_name, fy, lines, note)
 
 
 # ---------------------------------------------------------------------------
@@ -728,8 +877,7 @@ def _handle_prefill_from_book(
             )
     if foreign_lines:
         msg += "\n\n" + "\n".join(foreign_lines)
-    # the Blank remainders switch is the user's choice: a prefill never changes it
-    return (*_input_to_form(input_data)[:-1], gr.update(), msg)
+    return (*_input_to_form(input_data), msg)
 
 
 # ---------------------------------------------------------------------------
@@ -741,8 +889,8 @@ def render(container_tab=None) -> None:
         "## Advance Tax Estimator\n"
         "Manual entry works fully standalone -- no GnuCash book or mapping "
         "required. Both old and new regime are always computed side by side. "
-        "**Advance tax paid** and **capital gains** are always manual input; "
-        "capital gains are never projected."
+        "**Capital gains** are always manual input and never projected; "
+        "**advance tax paid** is one shared list per entity and year."
     )
 
     with gr.Row():
@@ -768,38 +916,45 @@ def render(container_tab=None) -> None:
             residency = gr.Textbox(label="Residency (optional)")
             as_of = gr.Textbox(label="As of (YYYY-MM-DD)", value=datetime.date.today().isoformat())
 
-    gr.Markdown("### Recurring heads (actual to date + projected remainder)")
-    head_actual_boxes: dict[str, gr.Number] = {}
-    head_remainder_boxes: dict[str, gr.Number] = {}
+    gr.Markdown(
+        "### Recurring heads and TDS (actual to date, one-off, change)\n"
+        "Each head runs on at its own pace: rest of year = (actual - one-off) x days remaining / "
+        "days elapsed + change. **One-off** is the part of the actual that will not repeat; "
+        "**change** is added (or, if negative, taken off) for the rest of the year. Leave both at 0 "
+        "to run the head straight on. The full year is the actual plus the rest of the year, and the "
+        "**full-year TDS** is what comes off the tax."
+    )
+    head_boxes: dict[str, gr.Number] = {}
     for head in _HEAD_NAMES:
         with gr.Row():
-            head_actual_boxes[head] = gr.Number(label=f"{_HEAD_LABELS[head]} -- actual to date", value=0.0)
-            head_remainder_boxes[head] = gr.Number(
-                label=f"{_HEAD_LABELS[head]} -- projected remainder (blank = not projected)",
-                value=None,
-                placeholder="not projected",
-            )
-    blank_remainders = gr.Radio(
-        choices=_BLANK_CHOICES, value="flag", label="Blank remainders", interactive=True,
-        info="Applies when you press Compute. The boxes above stay as you typed them; "
-             "a figure you typed, including 0, is never replaced.",
-    )
+            head_boxes[f"{head}_actual"] = gr.Number(label=f"{_HEAD_LABELS[head]} -- actual to date", value=0.0)
+            head_boxes[f"{head}_one_off"] = gr.Number(label=f"{_HEAD_LABELS[head]} -- one-off", value=0.0)
+            head_boxes[f"{head}_change"] = gr.Number(label=f"{_HEAD_LABELS[head]} -- change", value=0.0)
 
     with gr.Row():
         other_sources_other = gr.Number(label="Other sources (dividend etc., actual to date only)", value=0.0)
         deductions_via = gr.Number(label="Chapter VI-A deductions (old regime only)", value=0.0)
-        tds_to_date = gr.Number(label="TDS credited to date", value=0.0)
 
-    advance_tax_paid_text = gr.Textbox(
-        label="Advance tax paid (one 'YYYY-MM-DD = amount' per line)", lines=3,
-        placeholder="2025-09-10 = 25000",
-    )
     capital_gains_text = gr.Textbox(
         label="Capital gains -- actuals only, never projected "
         "(one 'amount, gain_type, sale_date, note' per line; gain_type is "
         "STCG_111A / LTCG_112A / OTHER; sale_date and note are optional)",
         lines=3, placeholder="150000, LTCG_112A, 2025-11-02, Infosys sale",
     )
+
+    gr.Markdown(
+        "### Advance tax paid (shared list for this entity and year)\n"
+        "Every estimate for this entity and year reads this one list. It changes only when you press "
+        "**Save manual payments** or **Fill from book** -- never on Load, Save estimate or Compute."
+    )
+    paid_view_md = gr.Markdown()
+    advance_tax_paid_text = gr.Textbox(
+        label="Manual payments (one 'YYYY-MM-DD = amount' per line; a minus amount is a refund or reversal)",
+        lines=3, placeholder="2025-09-10 = 25000",
+    )
+    with gr.Row():
+        show_paid_btn = gr.Button("Show paid list")
+        save_paid_btn = gr.Button("Save manual payments")
 
     status_md = gr.Markdown()
 
@@ -826,13 +981,8 @@ def render(container_tab=None) -> None:
 
     form_components = [
         entity_name, fy, regime, status, dob, residency, as_of,
-        head_actual_boxes["salary"], head_remainder_boxes["salary"],
-        head_actual_boxes["remuneration"], head_remainder_boxes["remuneration"],
-        head_actual_boxes["rent"], head_remainder_boxes["rent"],
-        head_actual_boxes["interest"], head_remainder_boxes["interest"],
-        other_sources_other, deductions_via, tds_to_date,
-        advance_tax_paid_text, capital_gains_text,
-        blank_remainders,
+        *(head_boxes[f"{h}_{box}"] for h in _HEAD_NAMES for box in ("actual", "one_off", "change")),
+        other_sources_other, deductions_via, capital_gains_text,
     ]
     assert len(form_components) == len(_FORM_FIELDS)
 
@@ -846,7 +996,9 @@ def render(container_tab=None) -> None:
             "GnuCash book for other-sources/TDS/capital-gains actuals -- "
             "register a book for this entity+FY once on the **Entities** "
             "tab to have it picked up here automatically; there is no "
-            "separate book upload on this tab."
+            "separate book upload on this tab. **Fill from book** uses the "
+            "same inputs to fill the shared advance-tax-paid list from the "
+            "book's dated advance-tax entries (a credit shows as a minus line)."
         )
         bs_html_file = gr.File(label="Balance sheet HTML export", file_types=[".html", ".htm"])
         foreign_report_file = gr.File(
@@ -854,21 +1006,17 @@ def render(container_tab=None) -> None:
             "holds foreign broker investments)",
             file_types=[".xlsx"],
         )
-        prefill_btn = gr.Button("Prefill from book")
-
-    # Gradio 6.32's Number frontend turns an initial None into 0 on mount (`props.value ??= 0`),
-    # whatever `placeholder` says, so the four remainder boxes would post 0 and nothing would
-    # ever be "blank". An update after mount is not subject to that, so blank them once on page load.
-    gr.on(
-        triggers=None, fn=lambda: (None, None, None, None), inputs=[],
-        outputs=[head_remainder_boxes[h] for h in _HEAD_NAMES],
-    )
+        with gr.Row():
+            prefill_btn = gr.Button("Prefill from book")
+            fill_paid_btn = gr.Button("Fill from book")
 
     if container_tab is not None:
         container_tab.select(fn=lambda: gr.update(choices=_estimate_choices()), inputs=[], outputs=[estimate_dd])
 
     refresh_btn.click(fn=lambda: gr.update(choices=_estimate_choices()), inputs=[], outputs=[estimate_dd])
-    load_btn.click(fn=_handle_load, inputs=[estimate_dd], outputs=[*form_components, status_md])
+    load_btn.click(
+        fn=_handle_load, inputs=[estimate_dd], outputs=[*form_components, status_md],
+    ).then(fn=_handle_show_paid_if_loaded, inputs=[entity_name, fy], outputs=[paid_view_md, advance_tax_paid_text])
 
     save_btn.click(fn=_handle_save, inputs=[save_name, *form_components], outputs=[status_md])
     delete_btn.click(fn=_handle_delete, inputs=[estimate_dd], outputs=[status_md, estimate_dd])
@@ -883,4 +1031,14 @@ def render(container_tab=None) -> None:
         fn=_handle_prefill_from_book,
         inputs=[bs_html_file, fy, regime, status, entity_name, foreign_report_file],
         outputs=[*form_components, status_md],
+    )
+
+    show_paid_btn.click(fn=_handle_show_paid, inputs=[entity_name, fy], outputs=[paid_view_md, advance_tax_paid_text])
+    save_paid_btn.click(
+        fn=_handle_save_manual, inputs=[entity_name, fy, advance_tax_paid_text],
+        outputs=[paid_view_md, advance_tax_paid_text],
+    )
+    fill_paid_btn.click(
+        fn=_handle_fill_from_book, inputs=[bs_html_file, entity_name, fy],
+        outputs=[paid_view_md, advance_tax_paid_text],
     )

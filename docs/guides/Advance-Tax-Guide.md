@@ -12,7 +12,9 @@ For one entity and one financial year it gives you:
 - the **instalment schedule** (15 Jun, 15 Sep, 15 Dec, 15 Mar) with what was
   required, what you have paid and the shortfall at each date;
 - the **s.234C interest** that has accrued so far on any shortfall;
-- **flags** that tell you which figures were not typed by you.
+- **the next instalment**: its due date, what is due so far, what you have paid and
+  what is left to pay;
+- **flags** for capital gains that have no sale date.
 
 Manual entry works on its own. You do not need a GnuCash book or a mapping file.
 The figures in this guide are round, made-up examples.
@@ -39,47 +41,38 @@ The figures in this guide are round, made-up examples.
 | **Status** | `Individual` or `HUF`. |
 | **Date of birth (YYYY-MM-DD, optional)** | Optional. |
 | **Residency (optional)** | Optional. |
-| **As of (YYYY-MM-DD)** | The date your "actual to date" figures run up to. It starts as today's date. The next-instalment working and the straight-line fill both use it. |
+| **As of (YYYY-MM-DD)** | The date your "actual to date" figures run up to. It starts as today's date. The next-instalment working and the rest-of-year working both use it. |
 
-### Recurring heads: actual to date and projected remainder
+### Recurring heads and TDS: actual to date, one-off and change
 
-There are four heads, each with a pair of boxes:
+There are four income heads and TDS, each with three boxes:
 
 - **Salary**
 - **Remuneration + interest on capital (PGBP)**
 - **House property (net)**
 - **Other-sources interest**
+- **TDS credited**
 
-For each head:
+For each one:
 
-- **... -- actual to date** is what has been earned up to the **As of** date.
-- **... -- projected remainder (blank = not projected)** is what you expect for the
-  rest of the year. It starts **empty** (the box shows "not projected").
+- **... -- actual to date** is what has been earned (or, for TDS, credited) up to the
+  **As of** date.
+- **... -- one-off** is the part of the actual that will not repeat in the rest of
+  the year. It starts at 0.
+- **... -- change** is added to the rest of the year (or taken off, if it is a minus
+  figure). It starts at 0.
 
-The full-year figure for a head is actual to date plus projected remainder.
+The rest of the year is worked out like this:
 
-**Blank means not projected, and a typed 0 is a figure.** A box you leave empty is
-"not projected". A box where you typed `0` is "I expect nothing more". These are
-treated differently, as the next section explains.
+`rest of year = (actual to date - one-off) x days remaining / days elapsed + change`
 
-### Blank remainders
+and the **full year** is the actual to date plus the rest of the year. The days are
+counted up to the **As of** date, as before. With both extra boxes left at 0, a head
+simply carries on at the pace it has run so far. Nothing is left blank and nothing is
+flagged for being blank.
 
-The **Blank remainders** switch says what **Compute + build workbook** does with
-the remainder boxes you left empty. It is saved with each estimate.
-
-| Choice | What happens to an empty remainder box |
-|--------|----------------------------------------|
-| **Leave blank and flag** (the default) | The head is treated as **not estimated** (its remainder counts as nothing) and is listed as an unprojected head in the result and in the workbook. |
-| **Fill straight-line** | Compute fills the empty remainder as `actual to date x days remaining / days elapsed` up to the **As of** date, and marks the figure as an estimate. |
-
-What does not change with either choice:
-
-- **A figure you typed is never replaced, including a typed 0.** Straight-line
-  fills only the boxes still empty.
-- **The boxes on screen stay exactly as you typed them.** The straight-line figure
-  appears only in the result and the workbook, never in the boxes.
-- An estimate saved before this switch existed loads as **Leave blank and flag**.
-- **Start from book** never changes the switch.
+The full-year TDS is what is taken off the tax liability to give the tax due, so the
+credit covers the whole year, the same as the tax does.
 
 ### Other amounts
 
@@ -87,25 +80,43 @@ What does not change with either choice:
 |-----------|---------------|
 | **Other sources (dividend etc., actual to date only)** | Actual to date. This one is never projected. |
 | **Chapter VI-A deductions (old regime only)** | Total deductions. They are applied in the old regime computation only. |
-| **TDS credited to date** | TDS credited so far. It is deducted from the tax liability to give the tax due. |
 
 ### Advance tax paid
 
-**Advance tax paid (one 'YYYY-MM-DD = amount' per line)**: one payment per line.
-For example:
+Advance tax paid is **one list for each entity and financial year**. Every estimate
+for that entity and year reads the same list, so you enter a payment once. It is
+kept in `Data/advance_tax/paid/`, and it is not part of a saved estimate.
+
+The list is shown under **Advance tax paid (shared list for this entity and year)**.
+It changes only when you press one of its buttons; **Load**, **Save estimate** and
+**Compute + build workbook** never change it.
+
+- **Show paid list** shows the list for the entity and year in the boxes above.
+- **Manual payments (one 'YYYY-MM-DD = amount' per line ...)** holds the lines you
+  type, for example:
 
 ```
 2025-06-14 = 20000
 2025-09-10 = 25000
 ```
 
+  Press **Save manual payments** to keep them. This replaces your manual lines and
+  leaves the lines filled from the book as they are.
+- A minus amount is a refund or a reversal. It takes the total down; it is never
+  counted as a payment.
 - A payment counts towards an instalment if its date is **on or before** that
   instalment's due date. So a payment made on 10 Sep counts for 15 Sep and for the
   later instalments too.
 - Blank lines and lines starting with `#` are ignored.
-- A line without `=`, a bad date or a bad amount stops Compute and Save with an
-  error naming the line.
-- Advance tax paid is always typed by you. It is never read from a book.
+- A line without `=`, a bad date or a bad amount stops **Save manual payments** with
+  an error naming the line.
+- The entity name can use letters, digits, spaces, `.`, `_` and `-` only, so that the
+  list can be saved under it.
+- **Fill from book** (in the **Start from book** section) fills the list from the
+  dated advance-tax entries in the entity's registered book. It replaces only the
+  lines it filled earlier, never your manual lines. If a book entry has the same date
+  and amount as one of your manual lines, it is left out and the message says so.
+  Each entry counts with its own sign: a credit shows as a minus line.
 
 ### Capital gains
 
@@ -115,8 +126,7 @@ For example:
 - `gain_type` must be one of `STCG_111A`, `LTCG_112A` or `OTHER`.
 - `sale_date` and `note` are optional.
 - Example: `150000, LTCG_112A, 2025-11-02, example sale`.
-- Capital gains are actuals only. They are never projected, and the Blank
-  remainders switch does not touch them.
+- Capital gains are actuals only. They are never projected.
 - A gain **with a sale date** can be excluded from the instalments due before that
   date (the s.234C first proviso). A gain **without a sale date** gets no such
   relief, and is flagged (see section 3).
@@ -130,8 +140,10 @@ For example:
 - Type a name in **Save as** and press **Save estimate**. The message shows where it
   was saved: a file under `Data/advance_tax/`. The name may use letters, digits,
   spaces, `.`, `_` and `-` only.
-- The saved estimate holds every box on the screen, including the **Blank
-  remainders** choice.
+- The saved estimate holds every box on the screen except the advance tax paid, which
+  is in the shared list. An estimate saved by an older version of the app cannot be
+  opened: **Load** says so, fills nothing and leaves the file as it is. Enter it
+  again.
 - To come back to it: press **Refresh**, pick the name in **Saved estimate**, then
   press **Load**.
 - **Delete (archive)** does not delete. It moves the picked estimate into
@@ -149,8 +161,8 @@ GnuCash book for that year, from the book as well.
   foreign broker holdings.
 - Every box stays editable afterwards. If prefill cannot run, it says why and
   leaves your boxes alone.
-- Advance tax paid is not prefilled. Type it.
-- It never changes the **Blank remainders** switch.
+- **Prefill from book** does not change the advance tax paid list. Use **Fill from
+  book** for that; it takes the same balance-sheet export and the same registered book.
 
 ---
 
@@ -173,20 +185,20 @@ is not a figure you typed:
 
 | Line | Meaning | What to do |
 |------|---------|------------|
-| **Flag -- unprojected heads (treated as NOT estimated)** (screen) and **UNPROJECTED HEADS (blank remainder-of-year, treated as NOT estimated -- fill in, or choose Fill straight-line)** (workbook) | The listed heads had an empty remainder and the switch was **Leave blank and flag**. Their remainder counts as nothing, so the estimate may be low. | Type a remainder (0 if you expect nothing more), or choose **Fill straight-line**. |
-| **Straight-line estimates (not entered by you)** (screen), with each head shown as `remainder ... (estimate)`, and **STRAIGHT-LINE ESTIMATES (remainder NOT entered by you ...)** (workbook) | The switch was **Fill straight-line** and these heads had an empty remainder. The figure was calculated, not typed. | Replace it with your own figure if you have a better one. |
 | **Flag -- N undated capital-gains item(s)** (screen) and **UNDATED CAPITAL GAINS ITEMS** (workbook) | Capital-gains lines with no sale date. They get no s.234C first-proviso relief. | Add the sale dates if you know them. |
 
-Where a computation figure includes a straight-line remainder, the workbook marks
-its label with **[includes straight-line estimate]** and colours the cell. A head
-you typed a figure for, including 0, is never marked. If every head has a typed
-remainder, nothing is marked. When there is nothing to flag, the Flags sheet says
-**All recurring heads have a projected remainder.**
+The result also shows the full-year TDS that was taken off, the advance tax paid so
+far from the shared list, and a **Next instalment** line for each regime: the
+instalment, its due date, **due so far**, **paid so far** and **to pay**. After 15
+March it says that no instalment is left.
+
+On the computation sheets each head shows its full year, actual to date, one-off,
+change and rest of year.
 
 ### Reading the instalment sheets
 
 Each **Instalments** sheet starts with **Tax due on returned income (= Tax
-liability - TDS to date)** and then one row per instalment, with these columns:
+liability - full-year TDS)** and then one row per instalment, with these columns:
 
 **Instalment**, **Due date**, **Required %**, **Excluded (s.234C 1st proviso)**,
 **Required (cumulative)**, **Paid (cumulative)**, **Shortfall** and **Interest u/s
@@ -194,8 +206,9 @@ liability - TDS to date)** and then one row per instalment, with these columns:
 
 The instalments are due on 15 June, 15 September, 15 December and 15 March
 (15 March falls in the following calendar year). **Shortfall** is the required
-cumulative amount less the cumulative amount paid. The screen's result text does
-not show the shortfall or the interest; read them in the workbook.
+cumulative amount less the cumulative amount paid. The screen's result text shows the next instalment but not
+the shortfall or the interest of each one; read them in the workbook, which also has a
+**Next instalment** block under the table.
 
 ---
 
@@ -206,15 +219,16 @@ Each time an instalment comes round:
 1. Open **GnuCash > ITR > Advance Tax**, press **Refresh**, pick last time's
    estimate in **Saved estimate** and press **Load**.
 2. Set **As of** to today's date.
-3. Update every **actual to date** box, **TDS credited to date**, **Other sources**
-   and the capital gains lines. Revisit each remainder: type a new figure, or leave
-   it empty and use the **Blank remainders** switch.
-4. Add the payment you have just made to **Advance tax paid**, as a new line
-   `YYYY-MM-DD = amount`. Keep the earlier lines.
-5. Press **Compute + build workbook**. Check the flag lines in the result.
-6. Open the workbook's **Instalments** sheet for the regime you are following. On
-   the row of the next instalment, **Shortfall** is the amount still needed to be
-   paid by its **Due date**.
+3. Update every **actual to date** box (including **TDS credited**), **Other
+   sources** and the capital gains lines. Revisit the **one-off** and **change** boxes.
+4. Add the payment you have just made to the shared advance tax paid list: as a new
+   manual line `YYYY-MM-DD = amount` and **Save manual payments**, or press **Fill
+   from book**. Keep the earlier lines.
+5. Press **Compute + build workbook**. Check the flag lines and the **Next
+   instalment** line in the result.
+6. The **to pay** figure in the **Next instalment** line is the amount still needed
+   to be paid by its due date. The workbook's **Instalments** sheet shows the same
+   figure in its **Next instalment** block.
 7. Press **Save estimate** with the same name in **Save as**, so that next round
    starts from these figures. Use a new name instead if you want to keep this
    round's version as well.
