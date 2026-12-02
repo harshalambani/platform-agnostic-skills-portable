@@ -992,6 +992,9 @@ class TaxesPaidSchedule:
     #: computed as if nothing was paid until year end -- the workbook says so
     #: rather than presenting an overstated charge as determined.
     advance_tax_dates_available: bool = False
+    #: SIGNED net of the advance-tax entries in each of the four s.234C windows (None when
+    #: there is no book or no TAXPAID_ADV account). Carries the credit-window warning details.
+    advance_tax_window_nets: list | None = None
     #: Form16<->26AS cross-check (GAP B, verify.cross_check_form16_26as_salary):
     #: populated by agent.py AFTER build_all_schedules returns -- it needs
     #: form16_data + as26_data + rules.common["tds_sections"], all already in
@@ -1008,40 +1011,97 @@ class TaxesPaidSchedule:
 _TIE_OUT_TOLERANCE = 1.0   # rupee-rounding tolerance between book and 26AS TDS totals
 
 
+#: The four s.234C instalment windows, as "up to <due date>" labels used in warnings.
+_ADV_WINDOW_LABELS = ("up to 15 Jun", "16 Jun to 15 Sep", "16 Sep to 15 Dec", "16 Dec to 15 Mar")
+_ADV_DUE_LABELS = ("15 Jun", "15 Sep", "15 Dec", "15 Mar")
+
+
+def advance_tax_window_nets(
+    resolved: dict, book: Book | None, year_key: str | None,
+) -> list[float] | None:
+    """The SIGNED net of the advance-tax entries in each of the four s.234C
+    windows (<=15 Jun, 16 Jun-15 Sep, 16 Sep-15 Dec, 16 Dec-15 Mar), or None
+    when there is no book, no year or no TAXPAID_ADV account.
+
+    Built from build_advance_tax_payments, so each split keeps its own sign
+    (a debit, money paid, is plus; a credit is minus) whatever the account is
+    typed as. The fifth window (16-31 Mar) is dropped: money paid after 15
+    March cannot cure the March instalment, and neither can a credit then
+    lower it."""
+    if book is None or year_key is None:
+        return None
+    guids = {
+        leaf.guid for leaf in resolved.values()
+        if leaf.tag == "TAXPAID_ADV" and leaf.guid
+    }
+    if not guids:
+        return None
+    fy_start_year = fy_window(year_key)[0].year
+    nets = [0.0] * 5
+    for d, amount in build_advance_tax_payments(resolved, book, year_key):
+        nets[quarters_engine.bucket_index(d, fy_start_year)] += amount
+    return [round(x, 2) for x in nets[:4]]
+
+
 def build_advance_tax_cumulative(
     resolved: dict, book: Book | None, year_key: str | None,
 ) -> tuple[list[float], bool]:
     """Cumulative advance tax as at each of the four s.234C instalment due
     dates, from the TAXPAID_ADV accounts' own posting dates.
 
-    quarters.bucket_receipts returns five windows (<=15 Jun, 16 Jun-15 Sep,
-    16 Sep-15 Dec, 16 Dec-15 Mar, 16-31 Mar); the running sum of the first
-    four is exactly "paid by" each instalment date. The fifth window is
-    deliberately dropped -- money paid after 15 March cannot cure the March
-    instalment.
+    Each entry keeps its own sign (see advance_tax_window_nets). The running
+    sum of the four windows' signed nets is "paid by" each instalment date,
+    but a paid-by figure is never below zero: where the running sum is
+    negative the figure is 0, and the running sum itself carries on signed so
+    a later payment is still netted against the earlier credit.
 
     Returns ([0,0,0,0], False) when there is no book or no dated advance-tax
     posting, so the caller can flag the gap instead of silently treating it
-    as "nothing was paid on time".
+    as "nothing was paid on time". "Dated posting" means any of the four
+    windows has a non-zero net.
     """
-    zero = [0.0] * 4
-    if book is None or year_key is None:
-        return zero, False
-
-    guids = {
-        leaf.guid for leaf in resolved.values()
-        if leaf.tag == "TAXPAID_ADV" and leaf.guid
-    }
-    if not guids:
-        return zero, False
-
-    buckets = quarters_engine.bucket_receipts(book, guids, year_key).buckets
+    nets = advance_tax_window_nets(resolved, book, year_key)
+    if nets is None:
+        return [0.0] * 4, False
     running = 0.0
     cumulative = []
-    for b in buckets[:4]:
-        running += abs(b)
-        cumulative.append(running)
-    return cumulative, running > 0
+    for n in nets:
+        running += n
+        cumulative.append(max(0.0, round(running, 2)))
+    return cumulative, any(n != 0 for n in nets)
+
+
+def advance_tax_credit_warnings(nets: list[float] | None) -> list[str]:
+    """One warning for each of the four windows whose advance-tax entries net
+    to a credit (a refund, a reversal or a correction). Empty when none does.
+    The warning names the window, says paid-by is lower from that instalment
+    on, says when an instalment's paid-by is shown as 0, and asks for the
+    entries to be checked in the book."""
+    if not nets:
+        return []
+    out: list[str] = []
+    running = 0.0
+    shown_zero: list[str] = []
+    for i, n in enumerate(nets[:4]):
+        running += n
+        if running < -0.005:
+            shown_zero.append(_ADV_DUE_LABELS[i])
+    for i, n in enumerate(nets[:4]):
+        if n < -0.005:
+            msg = (
+                f"Advance-tax entries {_ADV_WINDOW_LABELS[i]} net to a credit of Rs {-n:,.2f} "
+                "(a refund, a reversal or a correction). The amount paid by that instalment, "
+                "and by every later one, is lower by it."
+            )
+            if shown_zero:
+                msg += (
+                    f" The paid-by figure for the {', '.join(shown_zero)} instalment"
+                    f"{'s' if len(shown_zero) > 1 else ''} is shown as 0 because the entries up to "
+                    "then net to a credit."
+                )
+            msg += " Check those entries in the book."
+            out.append(msg)
+    return out
 
 
 def build_advance_tax_payments(
@@ -1194,6 +1254,7 @@ def build_taxes_paid(
                 "behind it. If this is really another kind of TDS (for example s.194T), it is mis-tagged.")
 
     adv_cumulative, adv_dated = build_advance_tax_cumulative(resolved, book, year_key)
+    adv_nets = advance_tax_window_nets(resolved, book, year_key)
 
     return TaxesPaidSchedule(
         advance_tax=adv, self_assessment_tax=sat, tds_salary=tds_sal,
@@ -1204,6 +1265,7 @@ def build_taxes_paid(
         as26_available=as26_available, as26_tds_interest=as26_tds_int, as26_tds_dividend=as26_tds_div,
         tie_out_ok=not conflicts, tie_out_conflicts=conflicts,
         advance_tax_cumulative=adv_cumulative, advance_tax_dates_available=adv_dated,
+        advance_tax_window_nets=adv_nets,
         unclassified_sections=unclassified_sections,
     )
 
@@ -1384,6 +1446,7 @@ def build_interest_234(
     )
 
     warnings = list(result.warnings)
+    warnings.extend(advance_tax_credit_warnings(taxes_paid.advance_tax_window_nets))
     if not taxes_paid.advance_tax_dates_available and taxes_paid.advance_tax > 0:
         warnings.append(
             f"Advance tax of {taxes_paid.advance_tax:,.2f} is in the book but carries no "
