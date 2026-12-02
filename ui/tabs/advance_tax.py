@@ -48,6 +48,7 @@ import gradio as gr
 
 from agents import _paths
 from .. import _config as _config_mod
+from .. import _help
 
 # ---------------------------------------------------------------------------
 # Import the ITR Workbook skill's flat (non-package) scripts/ modules, same
@@ -993,6 +994,8 @@ def _handle_prefill_from_book(
 # ---------------------------------------------------------------------------
 
 def render(container_tab=None) -> None:
+    # The usage guide (docs/guides/Advance-Tax-Guide.md), collapsed, as on every skill tab.
+    _help.render_guide_panel(_help.ADVANCE_TAX_GUIDE)
     gr.Markdown(
         "## Advance Tax Estimator\n"
         "Manual entry works fully standalone -- no GnuCash book or mapping "
