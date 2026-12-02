@@ -242,19 +242,24 @@ class TestInPageZoom:
         assert isinstance(head, str)
         assert len(head.strip()) > 0, "_ZOOM_HEAD must not be empty"
 
-    def test_zoom_head_wired_into_main_blocks(self):
-        """head=_ZOOM_HEAD must be passed to the main app's gr.Blocks(...) call,
-        not just defined and left unused."""
+    def test_zoom_head_wired_into_main_launch(self):
+        """head=_ZOOM_HEAD must be passed to the app's launch(...) call (Gradio 6
+        takes head there, not in gr.Blocks), not just defined and left unused."""
         source = self._source()
-        idx = source.index("with gr.Blocks(")
-        line_end = source.index(")", idx)
-        blocks_call = source[idx:line_end + 1]
-        assert "head=_ZOOM_HEAD" in blocks_call, (
-            "the main gr.Blocks(...) call must pass head=_ZOOM_HEAD, or the zoom "
+        idx = source.index("app.launch(")
+        end = source.index("allowed_paths=allowed", idx)
+        launch_call = source[idx:end]
+        assert "head=_ZOOM_HEAD" in launch_call, (
+            "the main launch(...) call must pass head=_ZOOM_HEAD, or the zoom "
             "script is never injected into the served page"
         )
-        assert 'title=APP_TITLE' in blocks_call, (
-            "sanity check: expected this to be the main app Blocks() call"
+        assert 'server_name="127.0.0.1"' in launch_call, (
+            "sanity check: expected this to be the main app launch() call"
+        )
+        blocks_idx = source.index("with gr.Blocks(")
+        blocks_call = source[blocks_idx:source.index(")", blocks_idx) + 1]
+        assert "head=" not in blocks_call and "title=APP_TITLE" in blocks_call, (
+            "head belongs to launch(), not the Blocks constructor"
         )
 
     def test_zoom_head_has_wheel_handler_guarded_by_ctrl_key(self):

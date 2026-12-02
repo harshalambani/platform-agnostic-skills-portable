@@ -8,11 +8,18 @@ opts out (it tests the guard itself).
 """
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
 
 _ROOT = Path(__file__).resolve().parent.parent
+
+# DBT-04: importing ui/webui.py starts a background endpoint probe (ui/_health.py
+# prime_async). Under test it must probe nothing, or it can reach the network in
+# the middle of a test that guards against exactly that. Set here, before any test
+# module imports the web UI. Tests of the probe itself clear it with monkeypatch.
+os.environ["PASK_NO_BACKGROUND_PROBE"] = "1"
 
 
 @pytest.fixture(autouse=True)

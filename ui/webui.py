@@ -883,7 +883,8 @@ def build_app(launch: bool = False, lazy: bool | None = None) -> gr.Blocks:
                 if _startup_fast is not None else None)
     if _skip_cm is not None:
         _skip_cm.__enter__()
-    with gr.Blocks(title=APP_TITLE, analytics_enabled=False, head=_ZOOM_HEAD) as app:
+    # The zoom script is passed to launch() (Gradio 6 warns when head is given here).
+    with gr.Blocks(title=APP_TITLE, analytics_enabled=False) as app:
         # Header. In browser/headless mode we add an always-visible Exit button
         # (the deterministic way to stop the windowless server — see shutdown
         # coordinator above) plus the tab-close shutdown wiring. In native-window
@@ -1113,6 +1114,7 @@ def build_app(launch: bool = False, lazy: bool | None = None) -> gr.Blocks:
             quiet=False,
             theme=_theme.make_theme(),
             css=APP_CSS,
+            head=_ZOOM_HEAD,
             allowed_paths=allowed,
         )
         if window_mode:

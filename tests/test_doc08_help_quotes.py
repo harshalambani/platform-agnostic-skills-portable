@@ -72,11 +72,11 @@ def test_one_statement_does_not_trigger_the_multi_statement_stop():
     assert pipe._multi_file_stop("Other Bank (CSV)", ["a.csv"]) is None
 
 
-def test_wrong_book_message_matches_the_help():
+def test_wrong_book_message_matches_the_help(tmp_path):
     import test_bnk10_account_number_guard as b10
     from agents.skill_gnucash_pipeline import agent as pipe
 
-    tmp = Path(__import__("tempfile").mkdtemp(prefix="doc08-"))
+    tmp = tmp_path
     a_dir = tmp / "AlphaFolder"
     a_dir.mkdir()
     alpha = b10._book(a_dir / "alpha.gnucash",
