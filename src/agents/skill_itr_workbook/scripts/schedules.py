@@ -42,6 +42,29 @@ def _node_by_guid(tree: pe.ParsedBalanceSheet) -> dict:
     return {n.guid: n for n in tree.all_nodes() if n.guid}
 
 
+def _paid_sign(node) -> float:
+    """+1 or -1: turns the report total of a node into "money paid is plus".
+
+    The sign rule is parse_gnucash.py:12-15 and :50 (FLIP_TYPES): the eguile HTML
+    presents INCOME, LIABILITY, EQUITY and EXPENSE flipped and never ASSET. So an
+    Assets account shows a payment as plus; every other section shows it as minus
+    (an advance-tax payment on an Expense leaf is a negative number in the report).
+    TAXPAID_ADV is allowed only in the retained-earnings sections today (tags.py,
+    SECTION_ALLOWED_TAGS), so the Assets branch is a guard that is not reached.
+    node.section is read directly: if the field is renamed this fails loudly."""
+    return 1.0 if node.section == "Assets" else -1.0
+
+
+def _signed_paid_tag(resolved: dict, node_by_guid: dict, tag: str) -> float:
+    """The signed total of the leaves under `tag`, money paid is plus (see
+    _paid_sign). A net credit comes out minus."""
+    return sum(
+        _paid_sign(node_by_guid[leaf.guid]) * (node_by_guid[leaf.guid].total or 0.0)
+        for leaf in resolved.values()
+        if leaf.tag == tag and leaf.guid in node_by_guid
+    )
+
+
 def _sum_tag(resolved: dict, node_by_guid: dict, tag: str) -> float:
     return sum(
         (node_by_guid[leaf.guid].total or 0.0)
@@ -995,6 +1018,10 @@ class TaxesPaidSchedule:
     #: SIGNED net of the advance-tax entries in each of the four s.234C windows (None when
     #: there is no book or no TAXPAID_ADV account). Carries the credit-window warning details.
     advance_tax_window_nets: list | None = None
+    #: The amount by which the year's advance-tax accounts net to a credit (a refund, a
+    #: reversal or a correction), as a positive number; 0.0 when they net to a payment or
+    #: to nothing. `advance_tax` is then 0, never a negative figure.
+    advance_tax_year_credit: float = 0.0
     #: Form16<->26AS cross-check (GAP B, verify.cross_check_form16_26as_salary):
     #: populated by agent.py AFTER build_all_schedules returns -- it needs
     #: form16_data + as26_data + rules.common["tds_sections"], all already in
@@ -1104,6 +1131,32 @@ def advance_tax_credit_warnings(nets: list[float] | None) -> list[str]:
     return out
 
 
+def advance_tax_year_credit_warning(credit: float) -> list[str]:
+    """The warning for a year whose advance-tax accounts net to a credit: empty when
+    they do not. The year's advance tax paid is then shown as 0."""
+    if not credit or credit < 0.005:
+        return []
+    return [
+        f"Advance-tax entries for the year net to a credit of Rs {credit:,.2f} (a refund, a "
+        "reversal or a correction). The advance tax paid for the year is shown as 0, not as "
+        "a minus figure. Check those entries in the book."
+    ]
+
+
+def _is_closing_entry(txn, book: Book, fy_end: date) -> bool:
+    """True for a year-end closing entry: the same rule the Year-End Close skill checks
+    (closing_check.py): dated 31 March of the year, posting to an Income or Expense
+    account, with the other side in Equity. A payment dated 31 March from a bank account
+    has no Equity side, so it is not one."""
+    if txn.date_posted != fy_end:
+        return False
+    kinds = {
+        book.accounts[sp.account_guid].type
+        for sp in txn.splits if sp.account_guid in book.accounts
+    }
+    return bool(kinds & {"INCOME", "EXPENSE"}) and "EQUITY" in kinds
+
+
 def build_advance_tax_payments(
     resolved: dict, book: Book | None, year_key: str | None,
 ) -> list[tuple[date, float]]:
@@ -1131,6 +1184,8 @@ def build_advance_tax_payments(
     lines: list[tuple[date, float]] = []
     for txn in book.transactions:
         if not (start <= txn.date_posted <= end):
+            continue
+        if _is_closing_entry(txn, book, end):
             continue
         for sp in txn.splits:
             if sp.account_guid in guids:
@@ -1165,7 +1220,9 @@ def build_taxes_paid(
     rules: rules_engine.RulesConfig | None = None, as26_data=None,
     book: Book | None = None, year_key: str | None = None,
 ) -> TaxesPaidSchedule:
-    adv = abs(_sum_tag(resolved, node_by_guid, "TAXPAID_ADV"))
+    adv_signed = round(_signed_paid_tag(resolved, node_by_guid, "TAXPAID_ADV"), 2)
+    adv = max(0.0, adv_signed)
+    adv_year_credit = -adv_signed if adv_signed < -0.005 else 0.0
     sat = abs(_sum_tag(resolved, node_by_guid, "TAXPAID_SAT"))
     tds_sal = abs(_sum_tag(resolved, node_by_guid, "TAXPAID_TDS_SALARY"))
     tds_int = abs(_sum_tag(resolved, node_by_guid, "TAXPAID_TDS_INTEREST"))
@@ -1265,7 +1322,7 @@ def build_taxes_paid(
         as26_available=as26_available, as26_tds_interest=as26_tds_int, as26_tds_dividend=as26_tds_div,
         tie_out_ok=not conflicts, tie_out_conflicts=conflicts,
         advance_tax_cumulative=adv_cumulative, advance_tax_dates_available=adv_dated,
-        advance_tax_window_nets=adv_nets,
+        advance_tax_window_nets=adv_nets, advance_tax_year_credit=adv_year_credit,
         unclassified_sections=unclassified_sections,
     )
 
@@ -1447,6 +1504,7 @@ def build_interest_234(
 
     warnings = list(result.warnings)
     warnings.extend(advance_tax_credit_warnings(taxes_paid.advance_tax_window_nets))
+    warnings.extend(advance_tax_year_credit_warning(taxes_paid.advance_tax_year_credit))
     if not taxes_paid.advance_tax_dates_available and taxes_paid.advance_tax > 0:
         warnings.append(
             f"Advance tax of {taxes_paid.advance_tax:,.2f} is in the book but carries no "

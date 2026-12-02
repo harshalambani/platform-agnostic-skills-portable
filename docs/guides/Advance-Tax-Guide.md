@@ -132,7 +132,9 @@ If the name or year is blank or cannot be used, the view and the box are cleared
   filled and the message says so. **Prefill from book** also uses only a book
   registered for that exact year; with none, it still prefills from the balance-sheet
   export and says that the book figures were not prefilled.
-  Each entry counts with its own sign: a credit shows as a minus line.
+  Each entry counts with its own sign: a credit shows as a minus line. The year-end
+  closing entry (dated 31 March, moving the account to Equity) is not listed; a
+  payment made on 31 March from a bank account still is.
 
 ### Capital gains
 
@@ -208,7 +210,9 @@ is not a figure you typed:
 The result also shows the full-year TDS that was taken off, the advance tax paid so
 far from the shared list (with the entity, year and number of lines it read), and a **Next instalment** line for each regime: the
 instalment, its due date, **due so far**, **paid so far** and **to pay**. After 15
-March it says that no instalment is left.
+March it says that no instalment is left. If the entries up to an instalment add up
+to a credit, **paid so far** shows 0 (never a minus figure), and a warning under the paid
+line names the window; a later payment still counts against that credit.
 
 Compute always uses the **saved** list. If the box under **Manual payments** holds
 changes you have not saved, the result says: "The paid box has changes that are not

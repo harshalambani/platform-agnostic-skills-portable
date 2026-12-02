@@ -201,7 +201,8 @@ def test_dates_available_is_true_when_any_of_the_first_four_windows_has_a_postin
 # --- end to end: compute_234c, the workbook's paid cells, the warning list --
 
 def _taxes_paid_for(resolved, book, adv_guid, entries):
-    nodes = {adv_guid: SimpleNamespace(total=sum(v for _d, v in entries))}
+    # an Expense leaf in the report: a payment is shown as a minus figure
+    nodes = {adv_guid: SimpleNamespace(section="RetainedEarnings-Expense", total=-sum(v for _d, v in entries))}
     return sch.build_taxes_paid(resolved, nodes, None, None, book, FY)
 
 

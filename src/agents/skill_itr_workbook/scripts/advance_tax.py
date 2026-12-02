@@ -328,8 +328,23 @@ def _cumulative_advance_tax_paid(advance_tax_paid: list, fy: str) -> list:
     filled from dated book entries, never inferred). A credit is a minus line."""
     cumulative = []
     for due_date in _due_dates(fy):
-        cumulative.append(sum(amt for (d, amt) in advance_tax_paid if d <= due_date))
+        # The running sum stays signed (a later payment still nets against an earlier
+        # credit); the figure shown as paid is never below 0.
+        cumulative.append(max(0.0, round(sum(amt for (d, amt) in advance_tax_paid if d <= due_date), 2)))
     return cumulative
+
+
+def _credit_window_warnings(advance_tax_paid: list, fy: str) -> list:
+    """One plain-words warning for each instalment window whose entries net to a
+    credit (a refund, a reversal or a correction), the same words the ITR workbook
+    uses. Empty when no window does."""
+    running_before = 0.0
+    nets = []
+    for due_date in _due_dates(fy):
+        running = sum(amt for (d, amt) in advance_tax_paid if d <= due_date)
+        nets.append(round(running - running_before, 2))
+        running_before = running
+    return sch.advance_tax_credit_warnings(nets)
 
 
 @dataclass
@@ -357,6 +372,7 @@ class AdvanceTaxEstimate:
     advance_tax_cumulative_paid: list
     factor: float = 0.0              # days_remaining / days_elapsed
     tds_full_year: float = 0.0
+    credit_warnings: list = field(default_factory=list)   # plain-words lines, one per credit window
 
     def full_year(self, head: str) -> float:
         """Full-year figure of one head: salary, remuneration, rent or interest."""
@@ -439,6 +455,7 @@ def build_estimate(input_data: EstimateInput, rules: rules_engine.RulesConfig) -
         undated_cg_amount=sum(i.amount for i in undated),
         advance_tax_cumulative_paid=_cumulative_advance_tax_paid(input_data.advance_tax_paid, input_data.fy),
         factor=factor, tds_full_year=input_data.tds.full_year(factor),
+        credit_warnings=_credit_window_warnings(input_data.advance_tax_paid, input_data.fy),
     )
 
 
