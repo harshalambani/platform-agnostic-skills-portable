@@ -1642,7 +1642,7 @@ def build_schedule_al(resolved: dict, node_by_guid: dict, rules: rules_engine.Ru
                       firm_pan: str = "") -> ScheduleALSchedule:
     import tags as tag_vocab
 
-    buckets = {tag: _sum_tag(resolved, node_by_guid, tag) for tag in tag_vocab.AL_ASSET_TAGS}
+    buckets = {tag: _sum_tag(resolved, node_by_guid, tag) for tag in tag_vocab.AL_ASSET_ORDER}
     liabilities = _sum_tag(resolved, node_by_guid, "AL_LIABILITY")
     total_assets = sum(buckets.values())
     threshold = rules.common["schedule_al"]["total_income_threshold"]

@@ -682,8 +682,9 @@ def write_schedule_al_sheet(wb: Workbook, al: sch.ScheduleALSchedule) -> dict:
     sw = _SheetWriter(ws)
     layout = {}
     sw.header(f"Schedule AL (required if Total Income > {al.threshold:,.2f}: {al.required})")
-    for tag, total in al.buckets.items():
-        sw.label_value(tag, total)
+    for tag in tag_vocab.AL_ASSET_ORDER:      # one fixed order, never the order of a set
+        if tag in al.buckets:
+            sw.label_value(tag, al.buckets[tag])
     if al.firm_interest or al.firm_pan:
         sw.header("Interest in firm / AOP (own line; never part of shares and securities)")
         sw.label_value("Interest in firm / AOP (at cost)", al.firm_interest)
