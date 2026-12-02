@@ -113,10 +113,17 @@ RE_TAGS = frozenset(name for name, meta in TAGS.items() if meta.sheet in (RE, EI
 BS_TAGS = frozenset(name for name, meta in TAGS.items() if meta.sheet in (BS, EITHER))
 
 # Schedule-AL asset buckets (Assets-section leaves only).
-AL_ASSET_TAGS = frozenset({
-    "AL_IMMOVABLE", "AL_JEWELLERY", "AL_VEHICLE", "AL_SECURITIES",
-    "AL_INSURANCE_POLICY", "AL_LOANS_GIVEN", "AL_CASH_BANK", "AL_FIRM_INTEREST",
-})
+# The one order the asset rows are built and written in (the return's Schedule AL
+# order as the app's rows map to it; cash and bank stay one row, in the bank row's
+# place). A set has no stable order from one run to the next, so every place that
+# builds or writes the rows uses this tuple.
+AL_ASSET_ORDER = (
+    "AL_IMMOVABLE", "AL_JEWELLERY", "AL_VEHICLE", "AL_CASH_BANK",
+    "AL_SECURITIES", "AL_INSURANCE_POLICY", "AL_LOANS_GIVEN", "AL_FIRM_INTEREST",
+)
+
+# Membership checks use this set, derived from the tuple.
+AL_ASSET_TAGS = frozenset(AL_ASSET_ORDER)
 
 # Schedule-AL liability bucket (Liability-section leaves only).
 AL_LIABILITY_TAGS = frozenset({"AL_LIABILITY"})
