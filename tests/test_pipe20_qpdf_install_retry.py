@@ -127,14 +127,79 @@ def test_removing_the_final_exit_is_flagged():                                  
 
 # ---- behaviour: run the real script with stubs ---------------------------------
 
-BASH = shutil.which("bash")
+def _is_wsl_launcher(path) -> bool:
+    """On Windows, a bash.exe under System32 or under a WindowsApps folder is the
+    launcher for WSL, not a bash that can run the step's script."""
+    p = str(path).replace("/", "\\").lower()
+    return p.endswith(("bash.exe", "bash")) and ("\\windows\\system32\\" in p or "\\windowsapps\\" in p)
+
+
+def _choose_bash(path=None, git=None):
+    """A bash that is never the WSL launcher: Git's own bash (found from where git is
+    installed) first, then any other bash on PATH. None when only the launcher exists."""
+    git = git if git is not None else shutil.which("git", path=path)
+    if git:
+        g = Path(git).resolve()
+        for root in (g.parent.parent, g.parent.parent.parent):
+            for rel in (("bin", "bash.exe"), ("usr", "bin", "bash.exe"), ("bin", "bash")):
+                cand = root.joinpath(*rel)
+                if cand.is_file() and not _is_wsl_launcher(cand):
+                    return str(cand)
+    for d in (path if path is not None else os.environ.get("PATH", "")).split(os.pathsep):
+        if not d:
+            continue
+        found = shutil.which("bash", path=d)
+        if found and not _is_wsl_launcher(found):
+            return found
+    return None
+
+
+BASH = _choose_bash()
 
 
 def _need_bash():
     if BASH is None:
         if os.environ.get("CI"):
             pytest.fail("bash is missing on CI")
-        pytest.skip("bash not available")
+        pytest.skip("bash not available (only the WSL launcher, if any, was found)")
+
+
+_BASH_NAME = "bash.exe" if os.name == "nt" else "bash"
+
+
+def _fake_exe(path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("stand-in", encoding="utf-8")
+    path.chmod(path.stat().st_mode | stat.S_IEXEC)
+    return path
+
+
+def test_the_chooser_never_returns_a_wsl_launcher(tmp_path):                    # NEGATIVE
+    sys32 = _fake_exe(tmp_path / "Windows" / "System32" / _BASH_NAME)
+    apps = _fake_exe(tmp_path / "WindowsApps" / _BASH_NAME)
+    path = os.pathsep.join([str(sys32.parent), str(apps.parent)])
+    assert _is_wsl_launcher(sys32) and _is_wsl_launcher(apps)
+    assert _choose_bash(path=path, git="") is None
+
+
+def test_the_chooser_skips_a_launcher_that_comes_first_and_takes_the_real_bash(tmp_path):
+    sys32 = _fake_exe(tmp_path / "Windows" / "System32" / _BASH_NAME)
+    real = _fake_exe(tmp_path / "Other" / _BASH_NAME)
+    path = os.pathsep.join([str(sys32.parent), str(real.parent)])
+    assert _choose_bash(path=path, git="") == shutil.which("bash", path=str(real.parent))
+
+
+def test_the_chooser_takes_the_bash_beside_git_before_anything_on_path(tmp_path):
+    git = _fake_exe(tmp_path / "Git" / "cmd" / "git.exe")
+    gitbash = _fake_exe(tmp_path / "Git" / "bin" / _BASH_NAME)
+    sys32 = _fake_exe(tmp_path / "Windows" / "System32" / _BASH_NAME)
+    got = _choose_bash(path=str(sys32.parent), git=str(git))
+    assert Path(got).resolve() == gitbash.resolve()
+
+
+def test_the_bash_used_here_is_not_a_wsl_launcher():
+    _need_bash()
+    assert not _is_wsl_launcher(BASH)
 
 
 # The stand-ins are shell FUNCTIONS in a preamble placed before the step's script, not

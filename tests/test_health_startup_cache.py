@@ -40,7 +40,9 @@ EP_B = {"provider": "ollama", "base_url": "http://127.0.0.1:19998"}
 
 
 @pytest.fixture(autouse=True)
-def _clean_cache():
+def _clean_cache(monkeypatch):
+    # these tests are about the probe itself: DBT-04's test-only switch is off here
+    monkeypatch.delenv("PASK_NO_BACKGROUND_PROBE", raising=False)
     _health.clear_result_cache()
     _health.clear_capability_cache()
     yield

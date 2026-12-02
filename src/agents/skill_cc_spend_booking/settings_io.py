@@ -3,7 +3,7 @@
 cc_large_spend_threshold (rupees, default 20000): a card spend of this amount or
 more is flagged "Possible asset" in the run result. The flag never changes the
 account a spend is mapped to. Stored as a top-level key of the portable
-config.yaml (Data\settings\config.yaml).
+config.yaml (Data/settings/config.yaml).
 """
 from __future__ import annotations
 

@@ -10,6 +10,7 @@ template). Results are cached to avoid repeated queries.
 from __future__ import annotations
 
 import logging
+import os
 import threading
 from dataclasses import dataclass, field
 from typing import Any
@@ -17,6 +18,9 @@ from urllib import error, request
 import json
 
 _log = logging.getLogger(__name__)
+
+# Set by the test suite only: the background prime probes nothing while it is "1".
+NO_BACKGROUND_PROBE_ENV = "PASK_NO_BACKGROUND_PROBE"
 
 # ---------------------------------------------------------------------------
 # Data classes
@@ -148,8 +152,17 @@ def prime_async(endpoints: list[dict[str, Any]]) -> threading.Thread:
     Errors are swallowed by check() itself, which turns every failure into a
     HealthResult, so this can never take the app down from a background
     thread. Daemon so a probe against a hung host cannot delay quitting.
+
+    Tests set PASK_NO_BACKGROUND_PROBE=1 (tests/conftest.py): the thread still
+    starts and is returned, but it probes nothing, so a probe left running from
+    an earlier import cannot reach the network during a no-network test. The
+    app never sets it.
     """
+    skip = os.environ.get(NO_BACKGROUND_PROBE_ENV) == "1"
+
     def _work() -> None:
+        if skip:
+            return
         for ep in endpoints:
             try:
                 check_cached(ep)
