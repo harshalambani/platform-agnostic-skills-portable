@@ -1210,3 +1210,21 @@ def test_c_the_registry_fallback_itself_is_unchanged(tmp_path, upload_folder):
     from ui import _book_registry
     with patch("ui._config.data_root_dir", return_value=data_root):
         assert _book_registry.resolve_book("Synthetic Individual", "2026-27") == book
+
+
+def test_itr24_a_credit_before_any_payment_shows_zero_and_the_warning_on_the_screen(isolated_data_root, monkeypatch):
+    data_root, _ = _patch_config(isolated_data_root, monkeypatch)
+    ui_mod._paid_mod().save_manual(
+        ENT_A, FY_X, [(adv_script.date(2024, 6, 10), -3000.0), (adv_script.date(2024, 10, 10), 10000.0)],
+        data_root=str(data_root))
+    msg = _compute_with_box(isolated_data_root, monkeypatch, None, None, as_of="2024-06-20")
+    assert "Advance-tax entries up to 15 Jun net to a credit of Rs 3,000.00" in msg
+    assert "paid so far 0.00" in msg and "paid so far -" not in msg      # NEGATIVE: never a minus figure
+
+
+def test_itr24_no_credit_warning_when_nothing_nets_to_a_credit(isolated_data_root, monkeypatch):
+    data_root, _ = _patch_config(isolated_data_root, monkeypatch)
+    ui_mod._paid_mod().save_manual(
+        ENT_A, FY_X, [(adv_script.date(2024, 6, 10), 10000.0), (adv_script.date(2024, 6, 12), -10000.0)],
+        data_root=str(data_root))
+    assert "net to a credit" not in _compute_with_box(isolated_data_root, monkeypatch, None, None)

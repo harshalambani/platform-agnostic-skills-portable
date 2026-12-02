@@ -562,6 +562,7 @@ def _handle_compute(*values):
         f"**Full-year TDS taken off:** {estimate.tds_full_year:,.2f}",
         _paid_so_far_md(input_data, paid_lines),
         *_unsaved_box_warning(box_text, loaded, pair_key, paid_lines),
+        *estimate.credit_warnings,
         _next_instalment_md(estimate),
         f"**Saved to:** {out_path.resolve()}",
     ]
