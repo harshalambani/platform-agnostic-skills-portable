@@ -2,7 +2,7 @@
 """
 GnuCash Reconciler Agent (Phase 4 lite).
 Read-only comparison of CSV vs GnuCash.
-Flags: duplicates, balance gaps, missing transactions.
+Flags: duplicates and missing transactions. Balance gaps are not checked in this step.
 """
 
 import json
@@ -350,7 +350,10 @@ def reconcile(csv_rows: List[Dict], gnucash_data: Dict) -> Tuple[List[Dict], Dic
         'duplicates': duplicate_count,
         'new': new_count,
         'missing': len(gnucash_txns) - consumed_count,  # Approximate
-        'balance_gaps': 0,  # TODO: implement if CSV has Balance column
+        # DBT-05: this step runs no balance check, so the field is None (not 0, which
+        # would read as "checked, none found"). The pipeline runs its own opening-balance
+        # check. TODO: implement here if the CSV carries a Balance column.
+        'balance_gaps': None,
         'actions': []
     }
 
@@ -358,8 +361,8 @@ def reconcile(csv_rows: List[Dict], gnucash_data: Dict) -> Tuple[List[Dict], Dic
         summary['actions'].append(f"Review {duplicate_count} potential duplicates before import")
     if new_count > 0:
         summary['actions'].append(f"{new_count} new transactions ready to import")
-    if summary['balance_gaps'] == 0:
-        summary['actions'].append("No balance gaps detected")
+    if summary['balance_gaps'] is None:
+        summary['actions'].append("Balance gaps are not checked in this step")
 
     return report, summary
 

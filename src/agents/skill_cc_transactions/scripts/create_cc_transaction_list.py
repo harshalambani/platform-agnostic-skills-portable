@@ -134,10 +134,14 @@ REDEMPTION_RX = re.compile(r"\bREDEMPTION\b", re.I)
 
 
 # EMI wording (J). UNVALIDATED against a real statement: no real EMI specimen
-# was available when these were written. TODO(CC-04 follow-up): confirm each
-# pattern against a real EMI statement before relying on it. Only EXPLICIT
-# wording is matched; anything else that mentions EMI becomes
-# "emi_unclassified" and is listed loudly, never treated as a spend.
+# was available when these were written. TODO(CC-04 follow-up, DBT-05): a real
+# EMI statement must confirm each pattern below before anyone relies on it; flip
+# EMI_WORDING_VALIDATED only after that, and update tests/test_dbt05_emi_wording_guard.py
+# in the same change. Only EXPLICIT wording is matched; anything else that mentions
+# EMI becomes "emi_unclassified" and is listed loudly, never treated as a spend.
+EMI_WORDING_VALIDATED = False
+EMI_WORDING_STATUS = ("UNVALIDATED: the EMI wording patterns have not been checked against a "
+                      "real EMI statement; TODO a real EMI statement must confirm them.")
 EMI_WORD_RX = re.compile(r"\bEMI\b", re.I)
 EMI_PATTERNS = [
     ("gst_on_emi", re.compile(r"\b[ICS]?GST\b.*\bEMI\b|\bEMI\b.*\b[ICS]?GST\b", re.I)),
@@ -1535,7 +1539,7 @@ def fee_block(fees: list[FeeLine]) -> str:
 
 # Bump this whenever a parser or the tie-out inputs change what a statement reads as:
 # every kept result from another version is then ignored and read fresh.
-PARSER_VERSION = 1
+PARSER_VERSION = 2
 # 2: each kept read also records the file's path (for pruning). A version-1 file is ignored once.
 _READS_FILE_VERSION = 2
 

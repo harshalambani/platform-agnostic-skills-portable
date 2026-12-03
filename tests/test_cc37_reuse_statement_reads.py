@@ -472,6 +472,7 @@ def parser_fingerprint(source: str) -> str:
 # Append-only: one entry per parser state. Never edit an old entry; a new parser state gets a new version.
 KNOWN_PARSER_FINGERPRINTS = {
     1: "3e4576689854c447ff8e4260ca78a24ec6ebfdc7ba5730a8feca6d21a39c2970",
+    2: "80053446c9b371171cc3ed8b8c3e72ac18784461151199021f894696e6cfaeeb",
 }
 
 
