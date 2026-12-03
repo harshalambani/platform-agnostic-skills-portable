@@ -5,7 +5,8 @@ Phase 1 scope: steps 1–4 of spec §10.2.
     1. Resolve version (from latest Git tag).
     2. Wipe staging/ and recreate the PortableApps.com folder skeleton.
     3. Create a clean Python venv in build_pyinstaller/venv/, pip-install
-       requirements.txt (plus pyinstaller).
+       requirements-lock.txt with --require-hashes --no-deps (plus pyinstaller).
+       No lock file: the build stops (exit 1); run scripts/regen_lock.py.
     4. Run PyInstaller against ui/webui.py via bundling/paskills.spec.
        Output lands in staging/App/PASkills/.
 
@@ -36,7 +37,7 @@ Invocation (from repo root):
 
 Exit codes:
     0  success
-    1  precondition failed (dirty tree, missing tool, etc.)
+    1  precondition failed (dirty tree, missing tool, missing requirements-lock.txt, etc.)
     2  subprocess (venv / pip / pyinstaller / agents-pull) failed
 """
 from __future__ import annotations
@@ -307,6 +308,13 @@ def step3_create_venv(args: argparse.Namespace, log: _Log) -> Path:
         log.info(f"reusing existing venv: {BUILD_VENV}")
         return py
 
+    # DBT-05: the build installs the lock and nothing else. A missing lock stops the
+    # build here, before the venv is wiped or created, instead of installing loose pins.
+    if not REQUIREMENTS_LOCK.is_file():
+        log.err(f"{REQUIREMENTS_LOCK.name} not found. The build installs the lock, never loose pins.")
+        log.err("  Run: python scripts/regen_lock.py   (it compiles the lock from requirements.txt)")
+        sys.exit(1)
+
     _rmtree(BUILD_VENV)
     BUILD_VENV_DIR.mkdir(parents=True, exist_ok=True)
     _run([sys.executable, "-m", "venv", BUILD_VENV], log=log)
@@ -322,7 +330,7 @@ def step3_create_venv(args: argparse.Namespace, log: _Log) -> Path:
     #
     #   Lock file present + hashes  → --require-hashes --no-deps  (secure, reproducible)
     #   Lock file present, no hashes → warn loudly, install unhashed  (transition state)
-    #   No lock file                 → warn, use loose requirements.txt  (dev only)
+    #   No lock file                 → stop (checked above; never loose requirements.txt)
     #
     # To move from transition to secure: run `python scripts\regen_lock.py`
     # which regenerates requirements-lock.txt with full SHA-256 hashes.
@@ -342,10 +350,6 @@ def step3_create_venv(args: argparse.Namespace, log: _Log) -> Path:
             log.warn("  Regenerate with: python scripts\\regen_lock.py")
             log.warn("=" * 60)
             _run([py, "-m", "pip", "install", "-r", REQUIREMENTS_LOCK], log=log)
-    else:
-        log.warn("requirements-lock.txt not found — using loose pins from requirements.txt")
-        log.warn("  Run `python scripts\\regen_lock.py` to create a hashed lock file.")
-        _run([py, "-m", "pip", "install", "-r", REQUIREMENTS], log=log)
 
     _run([py, "-m", "pip", "install", "pyinstaller>=6.10"], log=log)
     log.ok(f"venv ready at {_display_path(BUILD_VENV)}")

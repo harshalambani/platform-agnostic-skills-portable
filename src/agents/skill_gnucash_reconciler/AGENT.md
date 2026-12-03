@@ -1,7 +1,7 @@
 # GnuCash Reconciler Agent (Phase 4 lite)
 
 ## Role
-Compare normalized CSV (from Phase 1) against GnuCash file. Flag duplicates, balance gaps, missing transactions. Read-only — no writes.
+Compare normalized CSV (from Phase 1) against GnuCash file. Flag duplicates and missing transactions (balance gaps are not checked in this step). Read-only — no writes.
 
 ## Inputs
 1. **normalized_csv** — 8-column canonical CSV (Date, TxnID, Description, Account, Deposit, Withdrawal, Balance, Currency)
@@ -58,11 +58,11 @@ Row,Date,Description,Status,Details
   "duplicates": 2,
   "new": 4,
   "missing": 0,
-  "balance_gaps": 0,
+  "balance_gaps": null,
   "actions": [
     "Review 2 potential duplicates before import",
     "4 new transactions ready to import",
-    "No balance gaps detected"
+    "Balance gaps are not checked in this step"
   ]
 }
 ```
