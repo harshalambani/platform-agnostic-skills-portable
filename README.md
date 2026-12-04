@@ -11,8 +11,11 @@ its own window (or in your browser if the WebView2 window is not available).
 
 The package bundles Python, the pip dependencies, Tesseract OCR, Poppler and
 qpdf. The language model is not bundled. Skills that use one talk to
-[Ollama](https://ollama.com) or any OpenAI-compatible endpoint that you run
-yourself, so you choose the model and your data stays on your machine.
+[Ollama](https://ollama.com) or any OpenAI-compatible endpoint that you
+choose: a model on this machine, on your network, or a hosted one. Where
+your data goes depends on the endpoint you pick.
+
+Working on the code? Read [AGENTS.md](AGENTS.md) first.
 
 ## Skills
 
@@ -81,23 +84,30 @@ cd platform-agnostic-skills-portable
 git lfs pull
 py -3.13 -m venv .venv
 .venv\Scripts\Activate.ps1
-pip install -r requirements.txt
+pip install --require-hashes -r requirements-lock.txt
 python -m ui.webui
 ```
 
-Requirements: Python 3.13 or newer, Git LFS (the native binaries under
+requirements.txt is only the input for regenerating the lock (AGENTS.md, C6).
+
+Requirements: Python 3.13 or newer (the tests and the build run on 3.13, see
+AGENTS.md A5), Git LFS (the native binaries under
 `vendor/` are LFS files), and an LLM endpoint for the skills that use one.
 In source mode Tesseract, Poppler and qpdf must be installed and on PATH for
 the skills that need them; each skill's guide lists what it needs.
 
 ## Tests
 
+Run the tests with the Python of the environment set up from the lock (see above and
+[BUILDING.md](BUILDING.md)), after adding the test-only packages:
+
 ```powershell
+pip install pytest reportlab xlwt aiohttp
 cd src
 python -m pytest ..\tests\ -q
 ```
 
-CI runs the same suite from the dependency lock.
+CI runs the same suite from the dependency lock. Before every push, see AGENTS.md (A5).
 
 ## Build
 
