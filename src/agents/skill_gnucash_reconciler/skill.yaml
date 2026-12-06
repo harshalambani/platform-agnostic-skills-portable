@@ -5,7 +5,7 @@ name: "gnucash_reconciler"
 # display_name: "Reconcile Statement"
 description: >
   Compare a canonical CSV against your GnuCash book before importing.
-  Flags: duplicates (date+amount match), balance gaps, and missing transactions.
+  Flags: duplicates (date+amount match) and missing transactions. Balance gaps are not checked in this step.
   Read-only — never modifies your .gnucash file.
   Run this after mapping accounts and before GnuCash import to catch issues early.
 category: "gnucash"
