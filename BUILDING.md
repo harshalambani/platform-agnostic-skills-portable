@@ -3,6 +3,8 @@
 This is the canonical build guide. It covers prerequisites, source-mode
 development, the frozen build pipeline, and CI.
 
+Rules for working on the code: [AGENTS.md](AGENTS.md).
+
 ## Prerequisites
 
 **Required:**
@@ -10,7 +12,8 @@ development, the frozen build pipeline, and CI.
 - **Windows 10/11** — the build pipeline, PyInstaller spec, and PortableApps
   tooling are Windows-only. Source-mode development of the Python code works
   on any OS, but the frozen build must run on Windows.
-- **Python 3.13+** on PATH (`py -3.13 --version`).
+- **Python 3.13** (`py -3.13 --version`). The build and the tests run in an
+  environment installed from the lock, not whichever Python is first on PATH.
 - **Git** on PATH, with **Git LFS** installed (`git lfs install`).
   The `vendor/` directory uses LFS for native binaries (~115 MB).
 
@@ -22,6 +25,25 @@ development, the frozen build pipeline, and CI.
 - The PortableApps.com Launcher Generator v2.2.4 is self-hosted at
   `bundling/launcher-gen/2.2.4/` — no separate download needed.
 
+## Set up a development environment
+
+Windows, with Python 3.13 and Git LFS installed. This installs the full lock
+plus the test-only packages:
+
+```powershell
+git lfs install
+git clone https://github.com/harshalambani/platform-agnostic-skills-portable.git
+cd platform-agnostic-skills-portable
+py -3.13 -m venv .venv
+.venv\Scripts\python.exe -m pip install --upgrade pip
+.venv\Scripts\python.exe -m pip install --require-hashes -r requirements-lock.txt
+.venv\Scripts\python.exe -m pip install pytest reportlab xlwt aiohttp
+```
+
+CI does the same on Linux, minus pywebview and pythonnet, which need a
+desktop (`scripts/ci_lock_subset.py`). Run the tests with this environment's
+python: `cd src`, then `..\.venv\Scripts\python.exe -m pytest ..\tests\`.
+
 ## Source-mode development
 
 This is the fastest feedback loop — no freeze step, changes take effect
@@ -31,7 +53,7 @@ immediately.
 cd platform-agnostic-skills-portable
 py -3.13 -m venv .venv
 .venv\Scripts\Activate.ps1
-pip install -r requirements.txt
+pip install --require-hashes -r requirements-lock.txt
 
 # Run the UI (opens browser automatically)
 cd src
@@ -85,6 +107,7 @@ python bundling\build.py
 | 9 | Copy `DefaultData/` into staging | Default config for first-run |
 | 10 | Invoke PortableApps.com Launcher Generator | `staging/PASkillsPortable.exe` |
 | 11 | Zip `staging/` into `dist/PASkillsPortable_<version>.zip` | Release archive |
+| 12 | Build the `.paf.exe` installer (`step12_installer` in `bundling/build.py`) | `dist/PASkillsPortable_<version>.paf.exe` |
 
 ### Useful flags
 
@@ -94,7 +117,8 @@ python bundling\build.py
 | `--allow-dirty` | Proceed with uncommitted changes |
 | `--skip-venv` | Reuse existing build venv (saves ~3-5 min) |
 | `--skip-pull` | Don't re-pull agents from upstream (use in-tree `src/agents/`) |
-| `--skip-launcher` | Skip steps 10-11 (no wrapper exe or zip) |
+| `--skip-launcher` | Skip steps 10-11 (no wrapper exe or zip); step 12 is skipped too |
+| `--skip-installer` | Skip step 12 (no `.paf.exe`) |
 | `--launcher-gen <path>` | Point to a specific Launcher Generator exe |
 | `--clean` | Delete `build_pyinstaller/.agents_cache/` and exit |
 | `--no-color` | Strip ANSI codes from output |
@@ -121,9 +145,9 @@ The GitHub Actions workflow (`.github/workflows/release.yml`) triggers on
 2. Sets up Python 3.13
 3. Runs `python bundling/build.py --version <tag> --skip-pull --allow-dirty`
 4. Smoke-tests the frozen exe (launches, waits for port file, GETs root URL,
-   verifies HTTP 200, kills)
-5. Uploads the zip as a build artifact
-6. Creates a GitHub Release with the zip attached
+   verifies HTTP 200, then force-stops the process on the throwaway runner)
+5. Uploads the zip and the `.paf.exe` as a build artifact
+6. Creates a GitHub Release with the zip and the `.paf.exe` attached
 
 The build uses `--skip-pull` because CI has no sibling `platform-agnostic-skills`
 folder — `src/agents/` is committed in-tree.
@@ -137,6 +161,16 @@ git push origin v0.5.0
 
 This triggers the CI pipeline. If the tag contains a hyphen (e.g., `v0.5.0-rc1`),
 the release is marked as a prerelease.
+
+## Weekly CI runs
+
+Two scheduled workflows run besides the release pipeline:
+
+- `compat-check.yml` (Sundays, Windows) installs the loose pins from
+  `requirements.txt`, runs the full test suite, builds the packaged app and
+  smoke-tests it.
+- `check-native-binaries.yml` (Tuesdays) opens one issue when Tesseract,
+  Poppler or qpdf has a newer release. The pins are in `bundling/binaries.toml`.
 
 ## Dependency lock file
 
@@ -165,7 +199,8 @@ python scripts\regen_lock.py
 
 The script detects `uv` on your PATH and uses it if available (~10x faster
 resolver); otherwise it falls back to `pip-compile` (pip-tools). Either way,
-it verifies the output has hashes and reports a summary. Then commit both files:
+it checks that the output is UTF-8 and fully hashed and reports a summary.
+This script is the only way to regenerate the lock. Then commit both files:
 
 ```powershell
 git add requirements.txt requirements-lock.txt
@@ -177,14 +212,6 @@ git commit -m "chore: regenerate dependency lock"
 ```powershell
 pipx install uv
 python scripts\regen_lock.py  # will now use uv pip compile (1–3 min instead of 5–15 min)
-```
-
-### Manual equivalent
-
-```powershell
-pip install pip-tools
-pip-compile --generate-hashes --resolver backtracking --no-header --annotate `
-    --output-file requirements-lock.txt requirements.txt
 ```
 
 ### Lock file encoding
@@ -227,8 +254,3 @@ redirect for the `None`-stream pitfall.
 
 **Launcher Generator not found:** It's self-hosted at
 `bundling/launcher-gen/2.2.4/`. If this path is missing, run `git lfs pull`.
-
-## Historical notes
-
-The date-stamped build notes from earlier phases are archived in
-`docs/history/` for reference. This document supersedes all of them.
