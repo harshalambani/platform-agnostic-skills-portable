@@ -149,6 +149,15 @@ def test_neg7_same_amount_twice_in_the_window_is_ambiguous(tmp_path):
     assert {p.guid for p in res.ambiguous[0][1]} == {"p1", "p2"}
 
 
+def test_a_no_break_space_reads_exactly_like_a_plain_space():
+    plain = body()
+    nbsp = plain.replace(" ", "\u00a0")
+    assert nbsp != plain and "\u00a0" in nbsp
+    assert CE.parse_body(nbsp) == CE.parse_body(plain)
+    em, why = CE.parse_body(nbsp)
+    assert em is not None and em.amount == 1900.0 and em.last4 == "1111" and em.pay_date == date(2025, 5, 11)
+
+
 def test_neg8_the_bill_amount_is_never_taken_as_the_paid_amount(tmp_path):
     put(tmp_path / "e", "a.msg", paid="1,900.00", bill="3,456.00")
     res = run_tie(tmp_path / "e", [pay("p1", 3456.0, date(2025, 5, 12))], {"p1": {REGALIA}})

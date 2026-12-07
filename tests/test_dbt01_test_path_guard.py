@@ -63,7 +63,7 @@ def path_edits(source: str) -> list:
     monkeypatch.setattr(sys, "path", ...) / monkeypatch.syspath_prepend(...)."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", SyntaxWarning)
-        tree = ast.parse(source.lstrip("﻿"))
+        tree = ast.parse(source.lstrip("\ufeff"))
     al = _sys_aliases(tree)
     hits = []
     for n in ast.walk(tree):

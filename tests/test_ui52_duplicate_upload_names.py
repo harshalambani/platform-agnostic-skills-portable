@@ -1,4 +1,4 @@
-﻿"""UI-52: two uploads with the same file name must never stage as one."""
+"""UI-52: two uploads with the same file name must never stage as one."""
 from __future__ import annotations
 
 from pathlib import Path
