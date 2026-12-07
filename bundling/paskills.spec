@@ -72,6 +72,10 @@ hiddenimports = [
     "olefile",           # msoffcrypto runtime dependency; also agents/msg_reader.py (skill_cc_sort, skill_msg_parser)
     "bs4",               # skill_itr_workbook (parse_eguile); declared directly, no longer via extract-msg
     "xlrd",              # skill_hdfc / ICICI BIFF .xls reader
+    # skill_ais_reconcile/decrypt.py imports this submodule directly. Nothing outside
+    # agents/ imports it, so it was missing from the bundle; the packaged import check
+    # (bundling/build.py step 4c) is what found it.
+    "cryptography.hazmat.primitives.padding",
     # Native window (v2, #40). ui/webui.py imports these LAZILY (inside
     # _run_native_window / _native_window_available), so PyInstaller's static
     # analysis never sees them and their bundled hooks (collect the WebView2
@@ -129,6 +133,7 @@ for _pkg in (
 hiddenimports += _extra_hiddenimports
 
 
+
 # ---------------------------------------------------------------------------
 # Data files — bundled into _internal\ at runtime.
 # ---------------------------------------------------------------------------
@@ -161,6 +166,44 @@ datas = [(src, dst) for (src, dst) in datas if Path(src).exists()]
 datas += _extra_datas
 
 
+# ---------------------------------------------------------------------------
+# Standard-library modules that skill agents import (YE-03).
+# agents/ is excluded from Analysis, so a stdlib module that only an agent
+# imports (filecmp, in the Year-End Close skill) is never bundled and the
+# packaged app fails with ModuleNotFoundError. bundling/agent_stdlib.py walks
+# src/agents with ast and lists every such module; tests/test_ye03_agent_stdlib.py
+# reads what this spec computes and fails if one is missing.
+# ---------------------------------------------------------------------------
+EXCLUDES = [
+    # Heavy optional deps we never call but PyInstaller may pull in.
+    "tkinter",
+    "matplotlib.tests",
+    "numpy.tests",
+    "pandas.tests",
+    "scipy",
+    # --- agents/ is shipped as raw .py data files (datas line above),
+    # NOT as compiled modules.  Excluding the package from Analysis
+    # prevents PyInstaller's FrozenImporter from claiming ownership
+    # of the 'agents' namespace; at runtime PathFinder discovers
+    # the .py files from _MEIPASS/agents/ instead.
+    "agents",
+]
+
+import sys as _sys  # noqa: E402
+if str(PROJECT_ROOT) not in _sys.path:
+    _sys.path.insert(0, str(PROJECT_ROOT))
+from bundling.agent_stdlib import collect_agent_stdlib_imports  # noqa: E402
+
+AGENT_STDLIB_IMPORTS = collect_agent_stdlib_imports(SRC_AGENTS)
+_blocked = [m for m in AGENT_STDLIB_IMPORTS
+            if any(m == x or m.startswith(x + ".") for x in EXCLUDES)]
+if _blocked:
+    # An agent really imports a module this spec excludes: a design call, not
+    # something to resolve quietly here.
+    raise SystemExit(f"[paskills.spec] agents import excluded modules: {_blocked}")
+hiddenimports += AGENT_STDLIB_IMPORTS
+
+
 block_cipher = None
 
 a = Analysis(
@@ -172,20 +215,7 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[str(PROJECT_ROOT / "bundling" / "rthook_agents.py")],
-    excludes=[
-        # Heavy optional deps we never call but PyInstaller may pull in.
-        "tkinter",
-        "matplotlib.tests",
-        "numpy.tests",
-        "pandas.tests",
-        "scipy",
-        # --- agents/ is shipped as raw .py data files (datas line above),
-        # NOT as compiled modules.  Excluding the package from Analysis
-        # prevents PyInstaller's FrozenImporter from claiming ownership
-        # of the 'agents' namespace; at runtime PathFinder discovers
-        # the .py files from _MEIPASS/agents/ instead.
-        "agents",
-    ],
+    excludes=EXCLUDES,
     win_no_prefer_redirects=False,
     win_private_assemblies=False,
     cipher=block_cipher,
