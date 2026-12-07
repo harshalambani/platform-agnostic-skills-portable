@@ -1,0 +1,182 @@
+# =============================================================================
+# tax_rules_TY2026-27.yaml - versioned tax-rules config, ITR Workbook skill
+# Tax Year 2026-27 (1 Apr 2026 to 31 Mar 2027), the first year under the
+# Income-tax Act 2025. The income year is the same FY 2026-27 that the
+# 1961-Act files above call "AY 2027-28".
+#
+# STATUS: DRAFT - the rates below await the maintainer's confirmation.
+# Every figure carries a source tag; see the sources: block at the end.
+#
+# Modelled on tax_rules_AY2026-27.yaml (same keys, because the code reads
+# them). Every rate, slab, cap and threshold here is the same as for FY 2025-26;
+# the one real change is the return due dates (common.filing_due_dates).
+#
+# The app finds this file by meta.fy ("2026-27"). Entity per-year settings
+# (regime_by_ay, audit_case_by_ay, ...) stay keyed one year ahead, so tax year
+# 2026-27 reads the "2027-28" entry.
+# =============================================================================
+meta:
+  fy: "2026-27"
+  version: "0.1-draft"
+  status: "pending-review-owner"
+  role: "current-tax-year"
+  act: "2025"                            # Income-tax Act 2025 (Act No. 30 of 2025)
+  year_label: "Tax Year 2026-27"
+
+regimes:
+  new:                                   # Act s.202(1) - default regime
+    slabs:                               # [src-1]
+      - {upto: 400000,  rate: 0.00}
+      - {upto: 800000,  rate: 0.05}
+      - {upto: 1200000, rate: 0.10}
+      - {upto: 1600000, rate: 0.15}
+      - {upto: 2000000, rate: 0.20}
+      - {upto: 2400000, rate: 0.25}
+      - {upto: null,    rate: 0.30}
+    rebate_87a:                          # key name kept: the code reads it. Act s.156(2) [src-2]
+      eligibility: "resident-individual" # NOT HUF
+      max_total_income: 1200000          # measured on income EXCLUDING special-rate income
+      max_rebate: 60000                  # the tax, capped at 60,000
+      excludes_special_rate_income: true # no rebate against special-rate capital-gains tax (s.156(3)) [src-2]
+      marginal_relief: true              # above 12,00,000; on normal-rate income only
+    std_deduction_salary: 75000          # Act s.19(1) Table item 2 [src-3]
+    family_pension_deduction: 25000      # one-third, capped at 25,000 [src-3]
+    surcharge:                           # Finance Act 2026 s.3(4), Table row 10 [src-4]
+      bands:
+        - {above: 5000000,  rate: 0.10}
+        - {above: 10000000, rate: 0.15}
+        - {above: 20000000, rate: 0.25}  # overall cap 25% in the new regime
+      cap_on_cg_dividend: 0.15
+      marginal_relief: true
+    deductions_allowed: ["80CCD(2)", "80CCH(2)", "80JJAA"]   # labels the app reads; kept as named in the workbook
+    deductions_na_note: "Deductions sheet renders 'N/A under New regime' but stays visible for regime comparison (OQ-6)."
+
+  old:                                   # Finance Act 2026, First Schedule Part I-B Para A and Part III Para A [src-5]
+    slabs_by_age:
+      general: &old_general
+        - {upto: 250000,  rate: 0.00}
+        - {upto: 500000,  rate: 0.05}
+        - {upto: 1000000, rate: 0.20}
+        - {upto: null,    rate: 0.30}
+      senior:                            # age 60 to 79
+        - {upto: 300000,  rate: 0.00}
+        - {upto: 500000,  rate: 0.05}
+        - {upto: 1000000, rate: 0.20}
+        - {upto: null,    rate: 0.30}
+      super_senior:                      # age 80 and over
+        - {upto: 500000,  rate: 0.00}
+        - {upto: 1000000, rate: 0.20}
+        - {upto: null,    rate: 0.30}
+    huf_slabs: *old_general              # HUF: the below-60 slabs [src-5]
+    rebate_87a: {eligibility: "resident-individual", max_total_income: 500000, max_rebate: 12500, marginal_relief: false}   # Act s.156(1): the tax, capped at 12,500; no marginal relief [src-2]
+    std_deduction_salary: 50000          # [src-3]
+    surcharge:                           # Finance Act 2026 First Schedule Part I-B / Part III Para F [src-6]
+      bands:
+        - {above: 5000000,   rate: 0.10}
+        - {above: 10000000,  rate: 0.15}
+        - {above: 20000000,  rate: 0.25}
+        - {above: 50000000,  rate: 0.37}
+      cap_on_cg_dividend: 0.15
+      marginal_relief: true
+    vi_a_caps:                           # Act Chapter VIII; all unchanged [src-7]. Keys keep the familiar labels
+      "80C_combined": 150000             #   (the old 80C) because the app reads them by these names.
+      "80CCD(1B)": 50000                 # NPS self-contribution
+      "80D_self": 25000                  # health insurance: self and family
+      "80D_self_senior": 50000           #   if senior
+      "80D_parents": 25000               #   parents
+      "80D_parents_senior": 50000        #   parents, if senior
+      "80D_preventive_sublimit": 5000    # preventive check-up, within the limits above
+      "80TTA": 10000                     # savings-account interest
+      "80TTB": 50000                     # deposit interest, seniors
+      "80G_qualifying_cap_pct_of_agti": 0.10   # donations: 10% of adjusted income
+
+common:
+  cess_rate: 0.04                        # Health and Education Cess on tax plus surcharge; Finance Act 2026 s.3 [src-8]
+  rounding:                              # UNVERIFIED for the 2025 Act: the rounding rule and its section number are
+    total_income: {section: "288A", nearest: 10}        #   carried from the 1961 Act; the rate table does not cover them
+    tax_payable_refund: {section: "288B", nearest: 10}  #   (the 1961-Act section numbers, kept as a label)
+
+  filing_due_dates:                      # return furnishing due date, "MM-DD" [src-9]
+    non_audit: "07-31"                   # everyone else, e.g. salary and interest only (the app reads this key)
+    audit: "10-31"                       # audit cases; partner of an audited firm; companies (the app reads this key)
+    # The two keys below are recorded for the record only. The app does not use
+    # them yet: wiring them in is a separate item awaiting the maintainer's decision.
+    non_audit_business: "08-31"          # NEW from tax year 2026-27: business or profession income, accounts not
+                                         #   audited; partner of a non-audited firm [src-9]
+    transfer_pricing: "11-30"            # transfer-pricing cases [src-9]
+
+  capital_gains:                         # no split year; same rates as FY 2025-26 [src-10]
+    split_date: null
+    s111a_stcg_equity_stt: {rate: 0.20}  # listed equity short-term gains: Act s.196
+    s112a_ltcg_equity_stt:               # listed equity long-term gains: 12.5% above 1,25,000; Act s.198
+      rate: 0.125
+      exemption_limit: 125000
+      grandfathering:
+        cutoff: "2018-01-31"
+        formula: "taxable = proceeds - MAX(cost, MIN(proceeds, FMV_31Jan2018))"
+        fmv_sources: ["bundled NSE bhavcopy 31-01-2018 (HIGH)", "bundled AMFI NAV 31-01-2018"]
+    s112_ltcg_other:                     # other long-term gains, no indexation: Act s.197
+      rate: 0.125
+      indexation: false
+      land_building_option_note: >
+        Land/building acquired before 23-07-2024: resident individuals/HUF may opt
+        20% with indexation if beneficial -- CA decision cell, not automated.
+    holding_periods: {listed_securities_months: 12, all_other_assets_months: 24}   # carried from FY 2025-26; not re-checked for the 2025 Act
+
+  other_sources:
+    nbfc_hfc_interest_separate: true     # carried from FY 2025-26; UNVERIFIED for tax year 2026-27 until the
+                                         #   ITR form instructions are issued
+    partner_194t:                        # carried from FY 2025-26; UNVERIFIED for tax year 2026-27 (the
+      note: >                            #   2025 Act renumbers the TDS sections)
+        Firm deducts 10% TDS on partner remuneration/interest above 20,000/yr.
+        The remuneration arrives net of TDS -- expect a 'TDS on Remuneration'
+        expense-account or 26AS Part I entries; TaxesPaid sheet must pick these up
+        and the 26AS tie-out will show the firm's TAN.
+      rate: 0.10
+      threshold: 20000
+
+  house_property:                        # carried from FY 2025-26: 30% standard deduction on net annual value,
+                                         # self-occupied interest cap 2,00,000. The rate table gives no section
+                                         # for these, so none is cited here.
+    order: "GAV - municipal_taxes_paid_by_owner = NAV; less 30% of NAV; less interest on borrowed capital"
+    std_deduction_pct_of_nav: 0.30
+    letout_interest_cap: null
+    self_occupied_interest_cap: 200000
+
+  interest_234:                          # advance-tax instalments and interest: Act s.425 (the old 234C) [src-11]
+    rate_per_month: 0.01                 # 1% a month; 3 months on the first three instalments, 1 month on the last
+    c_installments:
+      - {due: "06-15", pct: 0.15}        # no interest if at least 12% paid by 15 Jun
+      - {due: "09-15", pct: 0.45}        # no interest if at least 36% paid by 15 Sep
+      - {due: "12-15", pct: 0.75}
+      - {due: "03-15", pct: 1.00}
+    c_dividend_cg_carveout: >
+      No shortfall interest on dividend/CG arising after an installment date if
+      tax thereon is paid in remaining installments (Act s.425(4); receipt-date
+      buckets from 26AS workbook + book cross-check, D17).
+
+  tds_sections:                          # 26AS Part I section-code classification.
+                                         # UNVERIFIED for tax year 2026-27: carried from FY 2025-26. The 2025 Act
+                                         # renumbers the TDS sections; the codes can only be confirmed from a real
+                                         # 2026-27 Form 26AS. Advance Tax does not use this block.
+    dividend: ["194", "194K"]
+    interest: ["193", "194A"]
+    salary: ["192", "192A"]
+    partner: ["194T"]                    # partner remuneration / interest TDS; its own category
+
+  schedule_al:                           # UNVERIFIED for tax year 2026-27: carried from FY 2025-26; the threshold
+    total_income_threshold: 10000000     #   comes from the ITR form instructions, which are not yet issued.
+    basis: "cost"                        #   Advance Tax does not use this block.
+
+sources:
+  src-1: "New-regime slabs: Income-tax Act 2025 s.202(1) (Act No. 30 of 2025, Gazette Issue No. 35 of 21 Aug 2025; corrigenda of 30 Jan 2026 fix typos only)"
+  src-2: "Rebate: Act s.156(2) new regime (no relief against special-rate capital-gains tax, s.156(3)); s.156(1) old regime"
+  src-3: "Standard deduction on salary: Act s.19(1) Table item 2; family-pension deduction as in the rate table"
+  src-4: "New-regime surcharge: Finance Act 2026 (No. 4 of 2026, assented 30 Mar 2026) s.3(4), Table row 10"
+  src-5: "Old-regime slabs by age: Finance Act 2026, First Schedule Part I-B Para A and Part III Para A (Part III is the one used for advance tax)"
+  src-6: "Old-regime surcharge: Finance Act 2026, First Schedule Part I-B / Part III Para F"
+  src-7: "Deduction caps: Income-tax Act 2025 Chapter VIII, unchanged"
+  src-8: "Health and Education Cess 4%: Finance Act 2026 s.3"
+  src-9: "Return due dates: Finance Act 2026 s.66 amending Act s.263 (business or profession, not audited: 31 Aug; audit and companies: 31 Oct; transfer pricing: 30 Nov; others: 31 Jul)"
+  src-10: "Capital-gains rates: Act s.196 (listed equity short-term), s.198 (listed equity long-term), s.197 (other long-term)"
+  src-11: "Advance-tax instalments and interest: Act s.425 (s.425(4) for capital gains arising late in the year)"
