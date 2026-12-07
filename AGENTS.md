@@ -51,10 +51,15 @@ brief.
   or return.
   *Why:* the repo is public and its history is permanent, so whatever is in a fixture is
   published for good.
+- **A8. A guard is never weakened to get a change through.** No skip, xfail, deletion or loosened
+  assertion in a guard test, and no new entry in an allow, ignore or exception list, without the
+  maintainer's go.
+  *Why:* a guard that gives way when it fails guards nothing. On 6 Dec a lock update failed a CI
+  check; the fix was a newer pin in its own PR, not an exception that let it pass.
 - **R-1. Test files do not edit sys.path;** pytest's pythonpath setting in pyproject.toml does.
   *Why:* an edit carries over into other tests and hides module-name clashes.
   *Checked:* tests/test_dbt01_test_path_guard.py. Its ALLOWED table lists the edits that remain,
-  each with its reason.
+  each with its reason. A new entry needs the maintainer's go (A8).
 - **R-2. Importing the web UI starts no background network probe under test.**
   *Why:* the probe would reach the network from inside the test run.
   *Checked:* tests/conftest.py sets PASK_NO_BACKGROUND_PROBE=1.
@@ -166,6 +171,12 @@ brief.
   newer upstream release** (check-native-binaries.yml). Pins and sha256 sums live in
   bundling/binaries.toml; the workflow compares versions and never runs a downloaded file.
   *Why:* these programs do not come through pip, so nothing else says when they fall behind.
+- **R-17. Tracked files hold no invisible characters and no byte-order mark;** write such a
+  character as an escape (\u00a0, \ufeff) instead.
+  *Why:* an invisible character looks like its neighbour in an editor and in a diff, so a change
+  to one cannot be reviewed. Three files carried one unnoticed until this rule was written.
+  *Checked:* tests/test_source_hygiene.py. *Exception:* the third-party trees
+  bundling/launcher-gen/, bundling/installer/ and vendor/, kept as shipped upstream.
 
 ## 4. Changes, merges and releases
 
@@ -201,6 +212,18 @@ brief.
   *Why:* history and tags are what a regression is traced back to, and every clone and link
   depends on them. On record: the tags below v2.23.1 were deleted on 31 Jul with the
   maintainer's word.
+- **C8. No comment, close, reopen, label or review on a PR or an issue without the maintainer's
+  go.** A command to a bot, such as `@dependabot rebase`, is a comment.
+  *Why:* the repo is public, so each of these is published the moment it is made, and a bot
+  command acts at once: a rebase rewrites the PR's branch and restarts its checks.
+- **C9. Never push to main.** Branch off origin/main and open a PR (C1).
+  *Why:* every change reaches main as the squash of one reviewed PR, so main reads one line per
+  item and each line can be reverted on its own. A direct push skips the review and the PR's
+  checks.
+- **C10. Stage files by explicit path** (git add followed by the paths); never git add -A, git
+  add . or git commit -a.
+  *Why:* the repo is public and its history is permanent (A7), so a stray file staged by a sweep
+  (a scratch copy, a log, a local settings file) is published when the branch is pushed.
 
 ## 5. How we work
 
@@ -227,7 +250,9 @@ brief.
   *Why:* the maintainer lives with the result, and shown sketches they have chosen against the
   recommendation. The choice is made before the build, not after it.
 - **D5. The maintainer's approved order is the order of work.** A rank or status on the board is
-  intent, not authorisation: nothing is built until that item is approved.
+  intent, not authorisation: nothing is built until that item is approved. An answer to a
+  decision settles that decision only: it is not a go to build, merge, release or delete,
+  unless the question said that picking an option is one.
   *Why:* the board is re-ranked as priorities change, and approval is given item by item;
   building ahead spends work on items that may yet be parked or dropped.
 - **D6. Never work around a permission denial;** stop and say what was refused.

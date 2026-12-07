@@ -100,7 +100,7 @@ def parse_body(text, name=""):
     issuer = last4 = ""
     paid_seen = 0
     for raw in (text or "").splitlines():
-        line = raw.replace(" ", " ")
+        line = raw.replace("\u00a0", " ")
         m = _PAID_RX.match(line)
         if m:
             paid_seen += 1
