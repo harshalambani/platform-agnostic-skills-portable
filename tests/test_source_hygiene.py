@@ -59,9 +59,9 @@ def is_excluded(path: str) -> bool:
 def find_hits(text: str):
     """Return (line, col, code point) for each flagged character, 1-based."""
     hits = []
-    if text.startswith("﻿"):
+    if text.startswith("\ufeff"):
         hits.append((1, 1, 0xFEFF))
-    start = 1 if text.startswith("﻿") else 0
+    start = 1 if text.startswith("\ufeff") else 0
     for m in _PATTERN.finditer(text, start):
         line = text.count("\n", 0, m.start()) + 1
         col = m.start() - (text.rfind("\n", 0, m.start()) + 1) + 1
@@ -98,21 +98,21 @@ def test_tracked_files_hold_no_invisible_characters():
 # ---- the checker itself (A1) ------------------------------------------------
 
 @pytest.mark.parametrize("text, cp", [
-    ("﻿abc", 0xFEFF),
-    ("ab﻿c", 0xFEFF),
-    ("a b", 0x00A0),
-    ("a​b", 0x200B),
-    ("a‮b", 0x202E),
+    ("\ufeffabc", 0xFEFF),
+    ("ab\ufeffc", 0xFEFF),
+    ("a\u00a0b", 0x00A0),
+    ("a\u200bb", 0x200B),
+    ("a\u202eb", 0x202E),
     ("a\u0007b", 0x0007),
-    ("aㅤb", 0x3164),
+    ("a\u3164b", 0x3164),
 ])
 def test_checker_flags_invisible_characters(text, cp):
     assert [h[2] for h in find_hits(text)] == [cp]
 
 
 def test_checker_reports_line_and_column():
-    assert find_hits("ab\ncd e") == [(2, 3, 0xA0)]
-    assert find_hits("﻿abc") == [(1, 1, 0xFEFF)]
+    assert find_hits("ab\ncd\u00a0e") == [(2, 3, 0xA0)]
+    assert find_hits("\ufeffabc") == [(1, 1, 0xFEFF)]
 
 
 @pytest.mark.parametrize("text", [
