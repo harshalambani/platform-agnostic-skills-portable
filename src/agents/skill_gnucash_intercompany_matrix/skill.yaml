@@ -37,15 +37,8 @@ inputs:
     type: "select"
     label: "Reconciliation period (Indian FY = 1 Apr to 31 Mar)"
     required: true
-    options:
-      - "Auto (detect FY from filenames)"
-      - "FY 2025-26"
-      - "FY 2024-25"
-      - "FY 2023-24"
-      - "FY 2026-27"
-      - "Calendar Year 2025"
-      - "Calendar Year 2026"
-      - "Custom date range (use dates below)"
+    # UI-58: Auto first, then the shared year list ("FY 2025-26" form), the calendar years, Custom.
+    options_from: "intercompany_periods"
   - name: "custom_start"
     type: "text"
     label: "Custom start date (YYYY-MM-DD) -- only for 'Custom date range'"
@@ -101,7 +94,7 @@ help:
       gotchas: "Close them in GnuCash first. Browse ADDS to the list rather than replacing it, so books can be gathered a few at a time. Pairs with no mutual contra account show as 'n/a', not an error; a pair whose book could not be read shows UNREADABLE and is named in the reply. 'X HUF' is a separate entity from 'X', so Bob vs Bob-HUF is its own pair."
     - name: "period"
       tooltip: "Which period to reconcile across all pairs. Indian FY runs 1 Apr to 31 Mar."
-      accepts: "A FY, a calendar year, Auto, or a custom date range."
+      accepts: "Auto, a FY from the list (the current year, 3 before, 2 after; Other lets you type one as YYYY-YY), a calendar year, or a custom date range."
       gotchas: "'Auto' reads the FY from the file names; use a fixed FY if the names disagree."
     - name: "custom_start"
       tooltip: "Start date, only used when 'Custom date range' is selected."

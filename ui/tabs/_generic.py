@@ -54,6 +54,7 @@ from .. import _runner
 from .. import _runhistory
 from .. import _runlog
 from . import _entity_book
+from . import _year_pick
 
 if TYPE_CHECKING:
     from agents.registry import SkillInfo
@@ -298,6 +299,8 @@ def _select_initial_value(skill, name):
     (its first choice), or None."""
     for i in skill.inputs:
         if i.name == name and i.type == "select" and i.options_from:
+            if i.options_from in _year_pick.FY_SOURCES:
+                return _year_pick.source_default(i.options_from)
             ch = _resolve_options_from(i.options_from)
             return ch[0][1] if ch else None
     return None
@@ -321,7 +324,7 @@ def _entity_initial_value(skill, entity_name):
 # They may lead a form (UI-15: Entity first) but must never name the output
 # file, or every output would be called after the taxpayer / the year instead
 # of after the statement or document.
-_NAME_SKIP_OPTION_SOURCES = frozenset({"itr_entities", "itr_ay_years", "report_periods", "bank_parsers"})
+_NAME_SKIP_OPTION_SOURCES = frozenset({"itr_entities", "itr_ay_years", "fy_years", "report_periods", "bank_parsers"})
 
 
 def _cc_sort_runs() -> list[tuple[str, str]]:
@@ -451,7 +454,7 @@ def _options_from_itr_ay_years() -> list[tuple[str, str]]:
 # They may lead a form (UI-15: Entity first) but must never name the output
 # file, or every output would be called after the taxpayer / the year instead
 # of after the statement or document.
-_NAME_SKIP_OPTION_SOURCES = frozenset({"itr_entities", "itr_ay_years", "report_periods", "bank_parsers"})
+_NAME_SKIP_OPTION_SOURCES = frozenset({"itr_entities", "itr_ay_years", "fy_years", "report_periods", "bank_parsers"})
 
 
 def _output_name_source(skill, input_map: dict[str, str]) -> str:
@@ -553,6 +556,10 @@ _OPTIONS_FROM_RESOLVERS = {
     "banks": _options_from_banks,
     "bank_parsers": _options_from_bank_parsers,
     "report_periods": lambda: [(o, o) for o in _report_period_options()],
+    # UI-58: the one shared year list (agents.period_picker.fy_choices), see ui/tabs/_year_pick.py.
+    "fy_years": lambda: _year_pick.source_pairs("fy_years"),
+    "fy_years_closed": lambda: _year_pick.source_pairs("fy_years_closed"),
+    "intercompany_periods": lambda: _year_pick.source_pairs("intercompany_periods"),
 }
 
 
@@ -1359,6 +1366,10 @@ def _make_run_handler(skill: SkillInfo):
                         return False
                     input_map[inp_def.name] = _folder
             elif inp_def.type in ("select", "parser_file"):
+                _other_err = _year_pick.check_chosen(val) if inp_def.options_from in _year_pick.FY_SOURCES else None
+                if _other_err:
+                    yield add(f"Warning: {inp_def.label} - {_other_err}."), gr.update(interactive=False, value=None), gr.update()
+                    return False
                 # A multiselect dropdown hands back a list. Everything downstream
                 # -- run_args substitution, the output filename -- is str.replace()
                 # on strings, so join the keys rather than letting a list's repr
@@ -2128,6 +2139,12 @@ def render(skill: SkillInfo, container_tab=None) -> None:
                             **_help.maybe_info(gr.Dropdown, _info.get(inp.name)),
                         )
                         dependent_pickers.append((comp, inp))
+                    elif inp.options_from in _year_pick.FY_SOURCES:
+                        # UI-58: the shared year list; "Other (type a year)" reveals a checked box.
+                        comp = _year_pick.year_dropdown(
+                            inp.label, inp.options_from,
+                            **_help.maybe_info(gr.Dropdown, _info.get(inp.name)),
+                        )
                     elif inp.options_from:
                         _dchoices = _resolve_options_from(inp.options_from)
                         with gr.Row():
@@ -2596,6 +2613,8 @@ def render(skill: SkillInfo, container_tab=None) -> None:
         choices = _resolve_options_from(k)
         if blank:
             return gr.update(choices=choices, value=([] if multi else None))
+        if k in _year_pick.FY_SOURCES:      # UI-58: the year lists open on their own default
+            return gr.update(choices=choices, value=_year_pick.source_default(k))
         return gr.update(choices=choices, value=(choices[0][1] if choices else None))
 
     # One reset spec per input, in the same order as input_components, so the

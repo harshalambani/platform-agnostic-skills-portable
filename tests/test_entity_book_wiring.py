@@ -98,7 +98,7 @@ def test_itr_entities_select_does_not_hijack_output_filename():
         entity_inputs = [i for i in skill.inputs if i.options_from == "itr_entities"]
         others = [
             i for i in skill.inputs
-            if i.options_from not in ("itr_entities", "itr_ay_years")
+            if i.options_from not in ("itr_entities", "itr_ay_years", "fy_years")
             and any(f"{{inputs.{i.name}}}" in t for t in skill.run_args.values())
         ]
         if not entity_inputs or not others:

@@ -787,7 +787,7 @@ def test_manifest_shape():
     assert sk["category"] == "gnucash" and sk["entry_point"] == "agent:run"
     names = {i["name"]: i for i in sk["inputs"]}
     assert names["gnucash_path"]["book_from"] == "entity" and names["gnucash_path"]["fy_from"] == "fy"
-    assert names["fy"]["options_from"] == "itr_ay_years" and names["period"]["options_from"] == "report_periods"
+    assert names["fy"]["options_from"] == "fy_years" and names["period"]["options_from"] == "report_periods"
     assert sk["run_args"]["settings_path"] == "{data_root}/settings/config.yaml"
     assert sk["output"]["extension"] == ".csv" and "GnuCash_import_ready" in sk["output"]["suffix"]
     assert [e["key"] for e in sk["output"]["extra_outputs"]] == ["workbook"]

@@ -14,9 +14,9 @@ At the end of a financial year, once the last entries are in the final book and 
 - **Entity -- one entity per run; its registered book for the closing year is the one carried forward** (required) — accepts: One entity from the Entities tab.
   - The entity to close the year for.
   - ⚠️ It needs a registered book for the closing year, sitting in the folder named by its Folder name (or by the entity key when that is blank). An entity that keeps no books has no registered book and is skipped.
-- **Closing financial year (YYYY-YY, e.g. 2025-26)** (required) — accepts: Text like 2025-26.
+- **Closing financial year (the one before the current year is pre-selected)** (required) — accepts: One of the years around today: the current Indian financial year, the 3 before it and the 2 after it, newest first. Pick Other (type a year) to type another as YYYY-YY with consecutive years (2027-28). The list moves on every 1 April.
   - The year being closed.
-  - ⚠️ This is the financial year, not the assessment year.
+  - ⚠️ This is the financial year, not the assessment year. It opens on the year before the current one, because that is the year you close.
 - **Step to run (in order: 1, 2, then 3 in GnuCash, then 4, then 5)** (required) — accepts: One of the listed steps.
   - Which step to run now.
   - ⚠️ Steps run in order. A step that stops changes nothing it was not asked to.

@@ -49,6 +49,7 @@ import gradio as gr
 from agents import _paths
 from .. import _config as _config_mod
 from .. import _help
+from . import _year_pick
 
 # ---------------------------------------------------------------------------
 # Import the ITR Workbook skill's flat (non-package) scripts/ modules, same
@@ -406,6 +407,10 @@ def _form_to_input(*values) -> tuple:
         errors.append("Entity is required -- pick one from the list.")
     if not fy:
         errors.append("Financial year (YYYY-YY) is required.")
+    else:
+        other_err = _year_pick.check_chosen(fy)
+        if other_err:
+            errors.append(f"Financial year - {other_err}.")
 
     try:
         as_of = datetime.date.fromisoformat((d["as_of"] or "").strip())
@@ -460,15 +465,41 @@ def _handle_load(name: str):
     except Exception as e:
         return (*_blank_form(), f"Error loading {name!r}: {e}")
     form = list(_input_to_form(input_data))
+    year_update, year_note = _year_for_load(input_data.fy)
+    form[_FORM_FIELDS.index("fy")] = year_update
+    msg = f"Loaded estimate **{name}**."
+    if year_note:
+        msg += " " + year_note
     stored = (form[0] or "").strip()
     if stored not in {key for _label, key in _entity_choices()}:
         # The saved entity is not in the Entities list now. The box refuses a value that is not a
         # choice, so leave it empty, load the rest, and say which entity was stored. The paid list
         # step that follows sees a blank entity and reads nothing.
         form[0] = None
-        return (*form, f"Loaded estimate **{name}**. Its entity {stored!r} is not in the Entities list; "
-                       "pick one from the list before saving.")
-    return (*form, f"Loaded estimate **{name}**.")
+        msg += (f" Its entity {stored!r} is not in the Entities list; "
+                "pick one from the list before saving.")
+    return (*form, msg)
+
+
+def _year_for_load(stored):
+    """The year box's value for a loaded estimate: (update_or_value, note).
+
+    The box only accepts what is in its list, so a saved year outside the list is added to it
+    (just before "Other (type a year)", as a typed year is). A stored year that is not YYYY-YY
+    at all (older saves took any text) cannot be added: the box is left on "Other (type a
+    year)" and the note says so. Neither case raises."""
+    stored = (stored or "").strip()
+    choices = _year_pick.source_choices("fy_years")
+    if stored in choices:
+        return stored, ""
+    try:
+        year = _year_pick._pp.validate_other_fy(stored)
+    except ValueError:
+        return _year_pick.OTHER, (
+            f"The saved year {stored!r} is not a financial year (YYYY-YY), so the year box is "
+            "left on Other (type a year). Pick a year from the list or type one under Other.")
+    choices.insert(choices.index(_year_pick.OTHER), year)
+    return gr.update(choices=choices, value=year), ""
 
 
 def _handle_save(name: str, *values):
@@ -1109,7 +1140,7 @@ def render(container_tab=None) -> None:
             entity_note_md = gr.Markdown(
                 value=_NO_ENTITIES_NOTE if _no_entities_now else "", visible=_no_entities_now,
             )
-            fy = gr.Textbox(label="Financial year (YYYY-YY)", placeholder="2025-26")
+            fy = _year_pick.year_dropdown("Financial year (YYYY-YY)", "fy_years", scale=1)
             regime = gr.Dropdown(choices=_REGIME_CHOICES, value="new", label="Display regime default")
             status = gr.Dropdown(choices=_STATUS_CHOICES, value="Individual", label="Status")
         with gr.Column():
@@ -1259,7 +1290,7 @@ def render(container_tab=None) -> None:
     ).then(
         fn=_handle_refresh_paid, inputs=[entity_name, fy, paid_loaded_state], outputs=paid_outputs,
     )
-    # The free-text year box: reload the paid view and box when it is left or submitted
-    # (not on every keystroke), so the box never holds another pair's lines.
-    fy.blur(fn=_handle_refresh_paid, inputs=[entity_name, fy, paid_loaded_state], outputs=paid_outputs)
-    fy.submit(fn=_handle_refresh_paid, inputs=[entity_name, fy, paid_loaded_state], outputs=paid_outputs)
+    # The year is a drop-down (UI-58): reload the paid view and box after a pick and after a typed
+    # "Other" year (not on every change), so the box never holds another pair's lines.
+    for _ev in fy.year_events:
+        _ev.then(fn=_handle_refresh_paid, inputs=[entity_name, fy, paid_loaded_state], outputs=paid_outputs)

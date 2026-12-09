@@ -17,7 +17,7 @@ Run at year-end to see, at a glance, which family members' books agree and which
 - **GnuCash books (.gnucash) -- pick 2 or more; all must be closed in GnuCash** (required) — accepts: Paths to GnuCash files (.gnucash) -- filled from the entity picker above, or added with Browse.
   - Two or more people's GnuCash books, one path per line.
   - ⚠️ Close them in GnuCash first. Browse ADDS to the list rather than replacing it, so books can be gathered a few at a time. Pairs with no mutual contra account show as 'n/a', not an error; a pair whose book could not be read shows UNREADABLE and is named in the reply. 'X HUF' is a separate entity from 'X', so Bob vs Bob-HUF is its own pair.
-- **Reconciliation period (Indian FY = 1 Apr to 31 Mar)** (required) — accepts: A FY, a calendar year, Auto, or a custom date range.
+- **Reconciliation period (Indian FY = 1 Apr to 31 Mar)** (required) — accepts: Auto, a FY from the list (the current year, 3 before, 2 after; Other lets you type one as YYYY-YY), a calendar year, or a custom date range.
   - Which period to reconcile across all pairs. Indian FY runs 1 Apr to 31 Mar.
   - ⚠️ 'Auto' reads the FY from the file names; use a fixed FY if the names disagree.
 - **Custom start date (YYYY-MM-DD) -- only for 'Custom date range'** (optional) — accepts: YYYY-MM-DD.

@@ -14,9 +14,9 @@ After the bank statements are imported and the card statements are sorted, when 
 - **Entity -- fills in the GnuCash book below and names the Bank Service Charge and Drawings accounts** (required) — accepts: One of the entities in entities.yaml.
   - The entity whose book this is. Its Bank Service Charge, Drawings and card default accounts come from entities.yaml.
   - ⚠️ A run with card fees stops with a named error if the entity has no bank_service_charge_account.
-- **Financial year -- picks the entity's book for that year** (required) — accepts: One of the years the tax rules cover.
+- **Financial year -- picks the entity's book for that year** (required) — accepts: One of the years around today: the current Indian financial year, the 3 before it and the 2 after it, newest first. Pick Other (type a year) to type another as YYYY-YY with consecutive years (2027-28). The list moves on every 1 April.
   - The financial year of the book.
-  - ⚠️ Pick the year of the book you want the payments read from.
+  - ⚠️ Pick the year of the book you want the payments read from. It opens on the current year.
 - **GnuCash book (read-only; its card payments are matched to the statements)** (required) — accepts: A .gnucash file.
   - The book. It is only read.
   - ⚠️ A book that cannot be read stops the run; nothing is booked.

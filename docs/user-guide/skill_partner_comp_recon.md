@@ -15,7 +15,7 @@ Use this once a financial year's partner-compensation documents are in hand and 
 - **Entity** (required) — accepts: One of the entities defined in entities.yaml, via dropdown.
   - The partner/entity this reconciliation is for.
   - ⚠️ Required -- also selects the GnuCash book below when one is registered for this entity.
-- **Financial year** (required) — accepts: One of the years the tax rules cover, via dropdown (newest first).
+- **Financial year** (required) — accepts: One of the years around today: the current Indian financial year, the 3 before it and the 2 after it, newest first. Pick Other (type a year) to type another as YYYY-YY with consecutive years (2027-28). The list moves on every 1 April.
   - The financial year this reconciliation is for, e.g. 2025-26.
   - ⚠️ Required. Narrows the 26AS workbook list to this year, and the run is refused if the advisory, payout documents or the 26AS workbook belong to a different year.
 - **All of the firm's documents (folder or zip) -- the pickers below are only for overriding** (optional) — accepts: PDF files, .eml e-mails (the LLP statement) or a .zip of those. A zip is checked for unsafe paths, links, file count and total size; nested archives and other file types are listed as skipped.

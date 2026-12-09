@@ -58,12 +58,12 @@ inputs:
     required: true
   # UI-18: the financial year the run is for. It narrows the 26AS picker to
   # that year's workbooks and is handed to the run, which refuses documents
-  # that disagree with it. Same option source as the ITR Workbook's year
-  # select, so it sits in the Entity block and never names the output file.
+  # that disagree with it. UI-58: the shared year list (current FY, 3 before, 2 after);
+  # it sits in the Entity block and never names the output file.
   - name: "fy"
     type: "select"
     label: "Financial year"
-    options_from: "itr_ay_years"
+    options_from: "fy_years"
     required: true
   # UI-23: drop the whole folder (or a zip of it) here. The skill reads each
   # file's CONTENT, never its name, and sorts it into the roles below. The six
@@ -237,7 +237,7 @@ help:
       gotchas: "Required -- also selects the GnuCash book below when one is registered for this entity."
     - name: "fy"
       tooltip: "The financial year this reconciliation is for, e.g. 2025-26."
-      accepts: "One of the years the tax rules cover, via dropdown (newest first)."
+      accepts: "One of the years around today: the current Indian financial year, the 3 before it and the 2 after it, newest first. Pick Other (type a year) to type another as YYYY-YY with consecutive years (2027-28). The list moves on every 1 April."
       gotchas: >
         Required. Narrows the 26AS workbook list to this year, and the run is
         refused if the advisory, payout documents or the 26AS workbook belong

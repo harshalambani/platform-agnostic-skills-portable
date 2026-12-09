@@ -36,7 +36,7 @@ The figures in this guide are round, made-up examples.
 | On screen | What to enter |
 |-----------|---------------|
 | **Entity** | Required, and the first box on the form. Pick one of the entities defined on the **Entities** tab (GnuCash > Entities); you cannot type a name. The **refresh** button next to it re-reads the list. If there are no entities, the form says so and points you to **Entities**. The entity is used in the workbook file name and as the entity for **Start from book**. |
-| **Financial year (YYYY-YY)** | Required, for example `2025-26`. |
+| **Financial year (YYYY-YY)** | Required. A drop-down of the current financial year, the 3 before it and the 2 after it; it opens on the current one. Pick **Other (type a year)** to type another as `YYYY-YY` with consecutive years, for example `2027-28`. Compute and Save estimate refuse a box still on Other. Load keeps the year of an older saved estimate; a saved year that is not in `YYYY-YY` form leaves the box on Other with a note. |
 | **Display regime default** | `old` or `new`. Both regimes are always computed whichever you pick. |
 | **Status** | `Individual` or `HUF`. Picking an entity fills it from that entity's record; you can still change it for this estimate. If the record has no status, it stays at `Individual` and a note says so. |
 | **Date of birth (YYYY-MM-DD, optional)** | Optional. Picking an entity fills it from that entity's record; you can still change it for this estimate. If the record has no date of birth, the box is left empty and a note says so. Picking another entity always replaces both Status and Date of birth with that entity's own. |
@@ -92,7 +92,7 @@ The saved list changes only when you press **Save manual payments** or **Fill fr
 book**; **Load**, **Save estimate** and **Compute + build workbook** never change it.
 What is on the screen can be reloaded without changing the saved list: **Show paid
 list** does it, so does **Load** (for the loaded entity and year), and so does leaving
-the **Entity** (when you pick one) or the **Financial year** box (or pressing Enter in it). If the box
+the **Entity** (when you pick one) or picking a **Financial year**. If the box
 already holds that entity and year, leaving the box does not touch your unsaved edits.
 If the entity or year is blank or cannot be used, the view and the box are cleared.
 
