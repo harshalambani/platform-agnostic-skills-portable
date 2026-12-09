@@ -182,6 +182,74 @@ def _find_in_upload_folder(raw_path: str) -> Path | None:
     return best
 
 
+# ---------------------------------------------------------------------------
+# The entity box (UI-57): one dropdown of the entities in Entities, first on
+# the form. The key it holds is the key used everywhere below (the shared paid
+# list, the book look-up and the mapping look-up) and it is stored inside the
+# estimate. Saved estimates are still named by the Save as box.
+# ---------------------------------------------------------------------------
+
+_DEFAULT_STATUS = "Individual"
+_NO_ENTITIES_NOTE = (
+    "No entities are defined yet. Add one on the **Entities** tab (GnuCash > Entities), "
+    "then press the refresh button here."
+)
+
+
+def _entity_choices() -> list[tuple[str, str]]:
+    """(label, entity_key) pairs for the entity box -- the shared source every skill form uses."""
+    from . import _entity_book  # noqa: PLC0415
+    return _entity_book.entity_choices()
+
+
+def _entity_defaults(entity_key: str) -> tuple[str, str, str]:
+    """(status, date of birth, note) for the form, read from the entity's record through the
+    app's own loader. A missing status or date of birth leaves that field at its default and
+    says so in the note. Never raises: an unreadable record also gives the defaults."""
+    key = (entity_key or "").strip()
+    if not key:
+        return _DEFAULT_STATUS, "", ""
+    profile = None
+    try:
+        _paths.ensure_scripts("skill_itr_workbook")
+        import configs  # noqa: PLC0415
+        path = _config_mod.data_root_dir() / "itr" / "entities.yaml"
+        profile = configs.load_entities(path).get(key)
+    except Exception:
+        profile = None
+    if profile is None:
+        return _DEFAULT_STATUS, "", f"The record for **{key}** could not be read, so Status and Date of birth are left at their defaults."
+    status = str(profile.status or "").strip()
+    dob = str(profile.dob).strip() if profile.dob else ""
+    missing = []
+    if status not in _STATUS_CHOICES:
+        status = _DEFAULT_STATUS
+        missing.append("a status")
+    if not dob:
+        missing.append("a date of birth")
+    note = ""
+    if missing:
+        note = f"The record for **{key}** has no {' or '.join(missing)}, so that field is left at its default."
+    return status, dob, note
+
+
+def _handle_entity_pick(entity_key):
+    """The user picked (or cleared) an entity: Status and Date of birth are set from THAT
+    entity's record, or to their defaults. Nothing of the previous entity is kept."""
+    status, dob, note = _entity_defaults(entity_key)
+    return status, dob, gr.update(value=note, visible=bool(note))
+
+
+def _handle_entity_refresh(current):
+    """Reload the entity list (tab select / refresh button). The pick is kept only while it is
+    still in the list. With no entities the box says where to add one."""
+    choices = _entity_choices()
+    keys = {k for _label, k in choices}
+    keep = current if current in keys else None
+    note = "" if choices else _NO_ENTITIES_NOTE
+    return gr.update(choices=choices, value=keep), gr.update(value=note, visible=bool(note))
+
+
 def _estimate_choices() -> list[tuple[str, str]]:
     adv = _adv_mod()
     names = adv.list_estimates(data_root=str(_config_mod.data_root_dir()))
@@ -335,7 +403,7 @@ def _form_to_input(*values) -> tuple:
     entity_name = (d["entity_name"] or "").strip()
     fy = (d["fy"] or "").strip()
     if not entity_name:
-        errors.append("Entity name is required.")
+        errors.append("Entity is required -- pick one from the list.")
     if not fy:
         errors.append("Financial year (YYYY-YY) is required.")
 
@@ -391,7 +459,16 @@ def _handle_load(name: str):
         return (*[gr.update() for _ in _FORM_FIELDS], adv.OLDER_FORMAT_MESSAGE)
     except Exception as e:
         return (*_blank_form(), f"Error loading {name!r}: {e}")
-    return (*_input_to_form(input_data), f"Loaded estimate **{name}**.")
+    form = list(_input_to_form(input_data))
+    stored = (form[0] or "").strip()
+    if stored not in {key for _label, key in _entity_choices()}:
+        # The saved entity is not in the Entities list now. The box refuses a value that is not a
+        # choice, so leave it empty, load the rest, and say which entity was stored. The paid list
+        # step that follows sees a blank entity and reads nothing.
+        form[0] = None
+        return (*form, f"Loaded estimate **{name}**. Its entity {stored!r} is not in the Entities list; "
+                       "pick one from the list before saving.")
+    return (*form, f"Loaded estimate **{name}**.")
 
 
 def _handle_save(name: str, *values):
@@ -667,7 +744,7 @@ def _handle_show_paid_if_loaded(entity_name: str, fy: str):
 
 
 def _handle_refresh_paid(entity_name: str, fy: str, loaded):
-    """Fired when the Entity name or Financial year box is left or submitted:
+    """Fired when the Entity is picked or the Financial year box is left or submitted:
     reload the view and the box for the pair now typed, so the box never holds
     another pair's lines. A blank or invalid name or year clears all three. When
     the box already holds this pair it is left alone (unsaved edits survive)."""
@@ -1019,7 +1096,19 @@ def render(container_tab=None) -> None:
 
     with gr.Row():
         with gr.Column():
-            entity_name = gr.Textbox(label="Entity name")
+            # UI-57: the entity comes first, from Entities. No typed names: a value that is not
+            # in the list is refused by the dropdown itself (allow_custom_value=False).
+            _entity_start = [] if container_tab is not None else _entity_choices()
+            with gr.Row():
+                entity_name = gr.Dropdown(
+                    label="Entity", choices=_entity_start,
+                    value=None, allow_custom_value=False, interactive=True, scale=5,
+                )
+                entity_refresh_btn = gr.Button("↻", scale=0, min_width=40)
+            _no_entities_now = container_tab is None and not _entity_start
+            entity_note_md = gr.Markdown(
+                value=_NO_ENTITIES_NOTE if _no_entities_now else "", visible=_no_entities_now,
+            )
             fy = gr.Textbox(label="Financial year (YYYY-YY)", placeholder="2025-26")
             regime = gr.Dropdown(choices=_REGIME_CHOICES, value="new", label="Display regime default")
             status = gr.Dropdown(choices=_STATUS_CHOICES, value="Individual", label="Status")
@@ -1104,7 +1193,7 @@ def render(container_tab=None) -> None:
     with gr.Accordion("Start from book (optional -- pre-fills the fields above)", open=False):
         gr.Markdown(
             "Never required. Pre-fills the SAME editable fields above from a "
-            "balance-sheet HTML export. Uses this tab's Entity name / FY "
+            "balance-sheet HTML export. Uses this tab's Entity / FY "
             "fields above to locate a matching mapping file, if one exists "
             "(an unmapped or missing mapping still prefills, just with fewer "
             "leaves resolved), and to look up a matching **registered** "
@@ -1127,6 +1216,8 @@ def render(container_tab=None) -> None:
 
     if container_tab is not None:
         container_tab.select(fn=lambda: gr.update(choices=_estimate_choices()), inputs=[], outputs=[estimate_dd])
+        container_tab.select(fn=_handle_entity_refresh, inputs=[entity_name], outputs=[entity_name, entity_note_md])
+    entity_refresh_btn.click(fn=_handle_entity_refresh, inputs=[entity_name], outputs=[entity_name, entity_note_md])
 
     refresh_btn.click(fn=lambda: gr.update(choices=_estimate_choices()), inputs=[], outputs=[estimate_dd])
     load_btn.click(
@@ -1160,8 +1251,15 @@ def render(container_tab=None) -> None:
     fill_paid_btn.click(
         fn=_handle_fill_from_book, inputs=[bs_html_file, entity_name, fy], outputs=paid_outputs,
     )
-    # Free-text boxes: reload the paid view and box when one is left or submitted
+    # Picking an entity sets Status and Date of birth from its record (or back to their defaults),
+    # then reloads the paid view and box for the new pair. `input` fires only for a pick by the
+    # user, so Load of a saved estimate keeps that estimate's own Status and Date of birth.
+    entity_name.input(
+        fn=_handle_entity_pick, inputs=[entity_name], outputs=[status, dob, entity_note_md],
+    ).then(
+        fn=_handle_refresh_paid, inputs=[entity_name, fy, paid_loaded_state], outputs=paid_outputs,
+    )
+    # The free-text year box: reload the paid view and box when it is left or submitted
     # (not on every keystroke), so the box never holds another pair's lines.
-    for _box in (entity_name, fy):
-        _box.blur(fn=_handle_refresh_paid, inputs=[entity_name, fy, paid_loaded_state], outputs=paid_outputs)
-        _box.submit(fn=_handle_refresh_paid, inputs=[entity_name, fy, paid_loaded_state], outputs=paid_outputs)
+    fy.blur(fn=_handle_refresh_paid, inputs=[entity_name, fy, paid_loaded_state], outputs=paid_outputs)
+    fy.submit(fn=_handle_refresh_paid, inputs=[entity_name, fy, paid_loaded_state], outputs=paid_outputs)

@@ -205,7 +205,7 @@ def test_the_guide_names_only_controls_the_screen_has():
     for label in ("Saved estimate", "Refresh", "Load", "Show paid list", "Save manual payments",
                   "Fill from book", "Prefill from book", "Save estimate", "Delete (archive)",
                   "Compute + build workbook", "Download workbook", "Open output folder",
-                  "Balance sheet HTML export", "Entity name", "Financial year (YYYY-YY)", "As of (YYYY-MM-DD)",
+                  "Balance sheet HTML export", "Entity", "Financial year (YYYY-YY)", "As of (YYYY-MM-DD)",
                   "Save as"):
         assert label in guide, label
         assert label in src, label
@@ -214,7 +214,7 @@ def test_the_guide_names_only_controls_the_screen_has():
 def test_the_saved_list_sentence_says_which_list_changes_and_when_the_view_reloads():
     guide = " ".join(GUIDE.read_text(encoding="utf-8").split())
     assert "The saved list changes only when you press **Save manual payments** or **Fill from book**" in guide
-    assert "leaving the **Entity name** or **Financial year** box" in guide
+    assert "the **Entity** (when you pick one) or the **Financial year** box" in guide
     # NEGATIVE: the old wording, which was wrong about the view, is gone.
     assert "It changes only when you press one of its buttons" not in guide
 
