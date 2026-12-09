@@ -75,6 +75,7 @@ import gradio as gr
 from agents import _paths
 from .. import _config as _config_mod
 from .. import _filedialog
+from . import _year_pick
 from ._generic import _MAX_UPLOAD_SIZE_BYTES
 
 # ---------------------------------------------------------------------------
@@ -258,7 +259,7 @@ def _browse_append_book(current_books_text: str, fy: str):
     returns a gr.update() so the caller can wire it straight to books_box."""
     fy = (fy or "").strip()
     if not _FY_KEY_RE.match(fy):
-        gr.Warning("Enter the financial year as YYYY-YY (e.g. 2025-26) before browsing.")
+        gr.Warning("Pick the financial year (or type it as YYYY-YY under Other) before browsing.")
         return gr.update()
 
     valid, warnings = _filedialog.pick_files(
@@ -1502,7 +1503,7 @@ def render(container_tab=None) -> None:
                         lines=3, interactive=True,
                     )
                     with gr.Row():
-                        fy_browse_box = gr.Textbox(label="FY for Browse", placeholder="2025-26", scale=1)
+                        fy_browse_box = _year_pick.year_dropdown("FY for Browse", "fy_years", scale=1)
                         books_browse_btn = gr.Button("Browse for book...", scale=0, min_width=140)
                     derived_match_md = gr.Markdown(
                         "**Effective workbook match:** _(none yet -- register a book or set an override above)_"

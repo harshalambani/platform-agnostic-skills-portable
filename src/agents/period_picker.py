@@ -52,6 +52,45 @@ def period_options(today: date | None = None) -> list[str]:
     return out
 
 
+# ---------------------------------------------------------------------------
+# UI-58: the ONE year list every year drop-down in the app is built from.
+# ---------------------------------------------------------------------------
+
+OTHER_FY_OPTION = "Other (type a year)"
+_FY_TEXT_RE = re.compile(r"\d{4}-\d{2}")
+_YEARS_BEFORE = 3
+_YEARS_AFTER = 2
+
+
+def current_financial_year(today: date | None = None) -> str:
+    """The Indian FY that contains ``today`` (1 Apr to 31 Mar), e.g. "2026-27" on 1 Apr 2026."""
+    today = today or date.today()
+    return _fy_name(today.year if today >= date(today.year, 4, 1) else today.year - 1)
+
+
+def fy_years(today: date | None = None, prefix: str = "") -> list[str]:
+    """The FY list: the current FY, the 3 before it and the 2 after it (6 in all), newest first.
+    ``prefix`` is put in front of every year (e.g. "FY " gives "FY 2025-26"); the plain form is
+    "2025-26". ``today`` is a parameter so the roll-over on 1 April can be tested."""
+    cur = int(current_financial_year(today)[:4])
+    return [f"{prefix}{_fy_name(y)}" for y in range(cur + _YEARS_AFTER, cur - _YEARS_BEFORE - 1, -1)]
+
+
+def fy_choices(today: date | None = None, prefix: str = "") -> list[str]:
+    """``fy_years`` plus the last entry, "Other (type a year)"."""
+    return fy_years(today, prefix) + [OTHER_FY_OPTION]
+
+
+def validate_other_fy(text: str | None) -> str:
+    """The typed year for "Other": exactly YYYY-YY with consecutive years (2027-28). Returns it
+    trimmed, or raises ValueError. 2027-29, 27-28, 2027/28 and blank are all refused."""
+    t = (text or "").strip()
+    if not _FY_TEXT_RE.fullmatch(t) or (int(t[:4]) + 1) % 100 != int(t[5:]):
+        raise ValueError(f"{t!r} is not a financial year. Type it as YYYY-YY with consecutive "
+                         "years, e.g. 2027-28.")
+    return t
+
+
 def _parse_iso(text: str, what: str) -> date:
     try:
         return datetime.strptime(text, "%Y-%m-%d").date()

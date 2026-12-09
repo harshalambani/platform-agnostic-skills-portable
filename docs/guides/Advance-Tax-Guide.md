@@ -36,7 +36,7 @@ The figures in this guide are round, made-up examples.
 | On screen | What to enter |
 |-----------|---------------|
 | **Entity name** | Required. Used in the workbook file name and as the entity for **Start from book**. |
-| **Financial year (YYYY-YY)** | Required, for example `2025-26`. |
+| **Financial year (YYYY-YY)** | Required. A drop-down of the current financial year, the 3 before it and the 2 after it; it opens on the current one. Pick **Other (type a year)** to type another as `YYYY-YY` with consecutive years, for example `2027-28`. |
 | **Display regime default** | `old` or `new`. Both regimes are always computed whichever you pick. |
 | **Status** | `Individual` or `HUF`. |
 | **Date of birth (YYYY-MM-DD, optional)** | Optional. |
@@ -92,7 +92,7 @@ The saved list changes only when you press **Save manual payments** or **Fill fr
 book**; **Load**, **Save estimate** and **Compute + build workbook** never change it.
 What is on the screen can be reloaded without changing the saved list: **Show paid
 list** does it, so does **Load** (for the loaded entity and year), and so does leaving
-the **Entity name** or **Financial year** box (or pressing Enter in it). If the box
+the **Entity name** box (or pressing Enter in it) or picking a **Financial year**. If the box
 already holds that entity and year, leaving the box does not touch your unsaved edits.
 If the name or year is blank or cannot be used, the view and the box are cleared.
 

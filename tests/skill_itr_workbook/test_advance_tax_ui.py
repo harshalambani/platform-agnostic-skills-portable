@@ -1017,18 +1017,22 @@ def test_a_every_handler_that_fills_the_box_sets_the_state(tmp_path, upload_fold
     assert s_show["key"] == s_fill["key"] == s_save["key"] == s_loaded["key"] == want
 
 
-def test_a_the_screen_wires_blur_and_submit_not_change_or_input_on_entity_and_year():
+def test_a_the_screen_wires_blur_and_submit_on_the_entity_and_input_on_the_year_never_change():
     import gradio as gr
     with gr.Blocks() as demo:
         ui_mod.render()
     cfg = demo.get_config_file()
-    boxes = {c["id"]: c["props"].get("label") for c in cfg["components"] if c["type"] == "textbox"}
-    ids = {i for i, label in boxes.items() if label in ("Entity name", "Financial year (YYYY-YY)")}
-    assert len(ids) == 2
-    events = {(t[0], t[1]) for dep in cfg["dependencies"] for t in dep["targets"] if t[0] in ids}
-    for i in ids:
-        assert (i, "blur") in events and (i, "submit") in events
-        assert (i, "change") not in events and (i, "input") not in events
+    text = {c["id"]: c["props"].get("label") for c in cfg["components"] if c["type"] == "textbox"}
+    drops = {c["id"]: c["props"].get("label") for c in cfg["components"] if c["type"] == "dropdown"}
+    ent = [i for i, label in text.items() if label == "Entity name"]
+    fy = [i for i, label in drops.items() if label == "Financial year (YYYY-YY)"]
+    assert len(ent) == 1 and len(fy) == 1                  # the year is a drop-down now (UI-58)
+    events = {(t[0], t[1]) for dep in cfg["dependencies"] for t in dep["targets"]}
+    assert (ent[0], "blur") in events and (ent[0], "submit") in events
+    assert (fy[0], "input") in events                       # a pick reloads the paid list
+    for i in (ent[0], fy[0]):
+        assert (i, "change") not in events                  # never on every programmatic change
+    assert (ent[0], "input") not in events
 
 
 # --- (b) Compute says whose list it read ------------------------------------

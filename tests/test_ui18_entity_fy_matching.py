@@ -62,7 +62,7 @@ def test_partner_form_has_a_required_fy_right_after_the_entity():
     names = [i.name for i in sk.inputs]
     assert names[:2] == ["entity", "fy"]
     fy = sk.inputs[1]
-    assert fy.type == "select" and fy.options_from == "itr_ay_years" and fy.required
+    assert fy.type == "select" and fy.options_from == "fy_years" and fy.required
     assert sk.run_args["financial_year"] == "{inputs.fy}"
     assert next(i for i in sk.inputs if i.name == "xlsx_26as").fy_from == "fy"
 

@@ -24,8 +24,9 @@ inputs:
     options_from: "itr_entities"
     required: true
   - name: "closing_fy"
-    type: "text"
-    label: "Closing financial year (YYYY-YY, e.g. 2025-26)"
+    type: "select"
+    label: "Closing financial year (the one before the current year is pre-selected)"
+    options_from: "fy_years_closed"
     required: true
   - name: "step"
     type: "select"
@@ -108,8 +109,8 @@ help:
       gotchas: "It needs a registered book for the closing year, sitting in the folder named by its Folder name (or by the entity key when that is blank). An entity that keeps no books has no registered book and is skipped."
     - name: "closing_fy"
       tooltip: "The year being closed."
-      accepts: "Text like 2025-26."
-      gotchas: "This is the financial year, not the assessment year."
+      accepts: "One of the years around today: the current Indian financial year, the 3 before it and the 2 after it, newest first. Pick Other (type a year) to type another as YYYY-YY with consecutive years (2027-28). The list moves on every 1 April."
+      gotchas: "This is the financial year, not the assessment year. It opens on the year before the current one, because that is the year you close."
     - name: "step"
       tooltip: "Which step to run now."
       accepts: "One of the listed steps."

@@ -104,7 +104,8 @@ def test_non_book_select_keeps_first_choice_reset(tmp_path):
     skill = next(s for s in SKILLS if s.name == "partner_comp_recon")
     got = _reset_by_name(skill, tmp_path)
     fy = next(i for i in skill.inputs if i.name == "fy")
-    assert got[fy.label][1]["value"] == "2026-27"  # first choice, not blank
+    from agents.period_picker import current_financial_year  # UI-58: the year list opens on the current FY
+    assert got[fy.label][1]["value"] == current_financial_year()  # a default, not blank
 
 
 def test_multiselect_resets_to_empty_list_not_scalar(tmp_path):

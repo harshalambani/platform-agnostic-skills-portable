@@ -49,6 +49,7 @@ import gradio as gr
 from agents import _paths
 from .. import _config as _config_mod
 from .. import _help
+from . import _year_pick
 
 # ---------------------------------------------------------------------------
 # Import the ITR Workbook skill's flat (non-package) scripts/ modules, same
@@ -1020,7 +1021,7 @@ def render(container_tab=None) -> None:
     with gr.Row():
         with gr.Column():
             entity_name = gr.Textbox(label="Entity name")
-            fy = gr.Textbox(label="Financial year (YYYY-YY)", placeholder="2025-26")
+            fy = _year_pick.year_dropdown("Financial year (YYYY-YY)", "fy_years", scale=1)
             regime = gr.Dropdown(choices=_REGIME_CHOICES, value="new", label="Display regime default")
             status = gr.Dropdown(choices=_STATUS_CHOICES, value="Individual", label="Status")
         with gr.Column():
@@ -1162,6 +1163,8 @@ def render(container_tab=None) -> None:
     )
     # Free-text boxes: reload the paid view and box when one is left or submitted
     # (not on every keystroke), so the box never holds another pair's lines.
-    for _box in (entity_name, fy):
-        _box.blur(fn=_handle_refresh_paid, inputs=[entity_name, fy, paid_loaded_state], outputs=paid_outputs)
-        _box.submit(fn=_handle_refresh_paid, inputs=[entity_name, fy, paid_loaded_state], outputs=paid_outputs)
+    entity_name.blur(fn=_handle_refresh_paid, inputs=[entity_name, fy, paid_loaded_state], outputs=paid_outputs)
+    entity_name.submit(fn=_handle_refresh_paid, inputs=[entity_name, fy, paid_loaded_state], outputs=paid_outputs)
+    # The year is a drop-down now (UI-58): reload after a pick and after a typed "Other" year.
+    for _ev in fy.year_events:
+        _ev.then(fn=_handle_refresh_paid, inputs=[entity_name, fy, paid_loaded_state], outputs=paid_outputs)

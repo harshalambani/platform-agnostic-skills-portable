@@ -214,7 +214,7 @@ def test_the_guide_names_only_controls_the_screen_has():
 def test_the_saved_list_sentence_says_which_list_changes_and_when_the_view_reloads():
     guide = " ".join(GUIDE.read_text(encoding="utf-8").split())
     assert "The saved list changes only when you press **Save manual payments** or **Fill from book**" in guide
-    assert "leaving the **Entity name** or **Financial year** box" in guide
+    assert "the **Entity name** box (or pressing Enter in it) or picking a **Financial year**" in guide
     # NEGATIVE: the old wording, which was wrong about the view, is gone.
     assert "It changes only when you press one of its buttons" not in guide
 

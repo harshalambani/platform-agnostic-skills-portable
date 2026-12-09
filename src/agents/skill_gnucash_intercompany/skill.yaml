@@ -52,15 +52,8 @@ inputs:
     type: "select"
     label: "Reconciliation period (Indian FY = 1 Apr to 31 Mar)"
     required: true
-    options:
-      - "Auto (detect FY from filenames)"
-      - "FY 2025-26"
-      - "FY 2024-25"
-      - "FY 2023-24"
-      - "FY 2026-27"
-      - "Calendar Year 2025"
-      - "Calendar Year 2026"
-      - "Custom date range (use dates below)"
+    # UI-58: Auto first, then the shared year list ("FY 2025-26" form), the calendar years, Custom.
+    options_from: "intercompany_periods"
   - name: "custom_start"
     type: "text"
     label: "Custom start date (YYYY-MM-DD) -- only for 'Custom date range'"
@@ -125,7 +118,7 @@ help:
       gotchas: "UI convenience only; leave unset to pick the file manually as before. Does not affect the Period select below -- that still needs choosing separately."
     - name: "period"
       tooltip: "Which period to reconcile. Indian financial year runs 1 Apr to 31 Mar."
-      accepts: "A FY, a calendar year, Auto, or a custom date range."
+      accepts: "Auto, a FY from the list (the current year, 3 before, 2 after; Other lets you type one as YYYY-YY), a calendar year, or a custom date range."
       gotchas: "'Auto' reads the FY from the file names (e.g. ...2526 -> FY 2025-26)."
     - name: "custom_start"
       tooltip: "Start date, only used when 'Custom date range' is selected."

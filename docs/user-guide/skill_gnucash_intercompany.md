@@ -23,7 +23,7 @@ Run at year-end (or before filing) to confirm that what one person's book shows 
 - **Second person's GnuCash book (.gnucash) -- must be closed in GnuCash** (required) — accepts: GnuCash file (.gnucash).
   - The second person's GnuCash book -- the counter-party.
   - ⚠️ Each person's own name in the OTHER book's account tree is how contra accounts are found. 'X HUF' is treated as a different entity from 'X'.
-- **Reconciliation period (Indian FY = 1 Apr to 31 Mar)** (required) — accepts: A FY, a calendar year, Auto, or a custom date range.
+- **Reconciliation period (Indian FY = 1 Apr to 31 Mar)** (required) — accepts: Auto, a FY from the list (the current year, 3 before, 2 after; Other lets you type one as YYYY-YY), a calendar year, or a custom date range.
   - Which period to reconcile. Indian financial year runs 1 Apr to 31 Mar.
   - ⚠️ 'Auto' reads the FY from the file names (e.g. ...2526 -> FY 2025-26).
 - **Custom start date (YYYY-MM-DD) -- only for 'Custom date range'** (optional) — accepts: YYYY-MM-DD.
