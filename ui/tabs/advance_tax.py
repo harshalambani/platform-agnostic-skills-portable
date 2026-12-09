@@ -185,7 +185,8 @@ def _find_in_upload_folder(raw_path: str) -> Path | None:
 # ---------------------------------------------------------------------------
 # The entity box (UI-57): one dropdown of the entities in Entities, first on
 # the form. The key it holds is the key used everywhere below (the shared paid
-# list, the book look-up, the mapping look-up and the saved estimate).
+# list, the book look-up and the mapping look-up) and it is stored inside the
+# estimate. Saved estimates are still named by the Save as box.
 # ---------------------------------------------------------------------------
 
 _DEFAULT_STATUS = "Individual"
