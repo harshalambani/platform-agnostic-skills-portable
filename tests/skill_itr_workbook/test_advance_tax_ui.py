@@ -143,7 +143,7 @@ def test_form_to_input_valid_manual_minimum():
 def test_form_to_input_blank_entity_blocked():
     input_data, errors = ui_mod._form_to_input(*_blank_values(entity_name=""))
     assert input_data is None
-    assert any("Entity name" in e for e in errors)
+    assert any("Entity is required" in e for e in errors)
 
 
 def test_form_to_input_blank_fy_blocked():
@@ -200,6 +200,7 @@ def test_form_to_input_full_round_trip_via_input_to_form():
 
 def test_save_then_load_round_trips(tmp_path):
     data_root = tmp_path / "Data"
+    _write_entities_yaml(data_root, "Synthetic Individual")   # the saved entity is still listed
     with patch("ui._config.data_root_dir", return_value=data_root):
         save_msg = ui_mod._handle_save("SYN-ESTIMATE", *_blank_values(salary_actual=42000.0))
         assert "Saved" in save_msg
@@ -384,6 +385,7 @@ def test_save_writes_version_2_and_no_paid_lines(tmp_path):
 
 def test_a_version_2_file_round_trips_with_the_same_figures_and_is_not_rewritten_on_load(tmp_path):
     data_root = tmp_path / "Data"
+    _write_entities_yaml(data_root, "Synthetic Individual")   # the saved entity is still listed
     values = _blank_values(salary_actual=42000.0, salary_one_off=1000.0, salary_change=-250.0,
                            tds_actual=500.0, tds_one_off=50.0, tds_change=-20.0,
                            capital_gains_text="1000, OTHER, 2024-08-01, note")
@@ -1017,22 +1019,23 @@ def test_a_every_handler_that_fills_the_box_sets_the_state(tmp_path, upload_fold
     assert s_show["key"] == s_fill["key"] == s_save["key"] == s_loaded["key"] == want
 
 
-def test_a_the_screen_wires_blur_and_submit_on_the_entity_and_input_on_the_year_never_change():
+def test_a_the_screen_wires_input_on_the_entity_and_on_the_year_never_change():
     import gradio as gr
     with gr.Blocks() as demo:
         ui_mod.render()
     cfg = demo.get_config_file()
-    text = {c["id"]: c["props"].get("label") for c in cfg["components"] if c["type"] == "textbox"}
     drops = {c["id"]: c["props"].get("label") for c in cfg["components"] if c["type"] == "dropdown"}
-    ent = [i for i, label in text.items() if label == "Entity name"]
+    ent = [i for i, label in drops.items() if label == "Entity"]
     fy = [i for i, label in drops.items() if label == "Financial year (YYYY-YY)"]
-    assert len(ent) == 1 and len(fy) == 1                  # the year is a drop-down now (UI-58)
+    assert len(ent) == 1 and len(fy) == 1                  # both are drop-downs (UI-57, UI-58)
     events = {(t[0], t[1]) for dep in cfg["dependencies"] for t in dep["targets"]}
-    assert (ent[0], "blur") in events and (ent[0], "submit") in events
+    # The entity is a pick, not typing: it fires on the user's own pick only, so Load of a saved
+    # estimate (which sets the box from code) does not overwrite that estimate's Status and DOB.
+    assert (ent[0], "input") in events
     assert (fy[0], "input") in events                       # a pick reloads the paid list
     for i in (ent[0], fy[0]):
         assert (i, "change") not in events                  # never on every programmatic change
-    assert (ent[0], "input") not in events
+        assert (i, "blur") not in events and (i, "submit") not in events
 
 
 # --- (b) Compute says whose list it read ------------------------------------
@@ -1251,6 +1254,7 @@ def _save_and_load(tmp_path, monkeypatch, fy, name="SYN-OLD-YEAR"):
     data_root = tmp_path / "Data"
     (data_root / "outputs").mkdir(parents=True, exist_ok=True)
     monkeypatch.setattr(ui_mod._config_mod, "data_root_dir", lambda: data_root)
+    _write_entities_yaml(data_root, "Synthetic Individual")      # the entity is listed, so only the year is under test
     assert "Saved" in ui_mod._handle_save(name, *_blank_values(fy=fy))
     *form, msg = ui_mod._handle_load(name)
     return data_root, form, msg
@@ -1345,3 +1349,39 @@ def test_compute_and_save_with_other_picked_write_nothing_and_touch_no_paid_list
 def test_a_year_typed_under_other_is_not_refused_by_the_new_check():
     input_data, errors = ui_mod._form_to_input(*_blank_values(fy="2030-31"))
     assert errors == [] and input_data.fy == "2030-31"
+
+
+# ---------------------------------------------------------------------------
+# UI-57 + UI-58 together: Load handles an unlisted entity AND an older or odd saved year.
+# ---------------------------------------------------------------------------
+
+def _save_unlisted_entity_and_load(tmp_path, monkeypatch, fy):
+    data_root = tmp_path / "Data"
+    (data_root / "outputs").mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(ui_mod._config_mod, "data_root_dir", lambda: data_root)
+    _write_entities_yaml(data_root, "Some Other Entity")        # the estimate's entity is NOT in this list
+    assert "Saved" in ui_mod._handle_save("SYN-BOTH", *_blank_values(fy=fy))
+    *form, msg = ui_mod._handle_load("SYN-BOTH")
+    return form, msg
+
+
+def test_load_with_an_unlisted_entity_and_an_older_year_handles_both(tmp_path, monkeypatch):
+    form, msg = _save_unlisted_entity_and_load(tmp_path, monkeypatch, "2019-20")
+    assert form[0] is None                                       # the unknown entity is not put in the box
+    assert "'Synthetic Individual'" in msg and "not in the Entities list" in msg
+    assert form[FY_I]["value"] == "2019-20" and "2019-20" in _choice_values(form[FY_I])
+    assert _choice_values(form[FY_I])[-1] == OTHER_FY
+    assert "not a financial year" not in msg                    # a good older year adds no year note
+
+
+def test_load_with_an_unlisted_entity_and_a_non_yyyy_yy_year_names_both(tmp_path, monkeypatch):
+    form, msg = _save_unlisted_entity_and_load(tmp_path, monkeypatch, "next year")
+    assert form[0] is None and form[FY_I] == OTHER_FY
+    assert "'Synthetic Individual'" in msg and "'next year'" in msg
+    assert msg.startswith("Loaded estimate **SYN-BOTH**.")
+
+
+def test_load_with_a_listed_entity_and_an_in_window_year_still_changes_nothing(tmp_path, monkeypatch):
+    _, form, msg = _save_and_load(tmp_path, monkeypatch, YEAR_KEY)
+    assert form[0] == "Synthetic Individual" and form[FY_I] == YEAR_KEY
+    assert msg == "Loaded estimate **SYN-OLD-YEAR**."
