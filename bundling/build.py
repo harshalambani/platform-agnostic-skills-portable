@@ -391,6 +391,45 @@ def step4_run_pyinstaller(py: Path, log: _Log) -> Path:
     return dest
 
 
+def packaged_import_check_cmd(app_dir: Path) -> list[Path]:
+    """Command line that runs the import check inside the frozen app.
+
+    pa_skills.exe runs a .py under its bundled agents folder through its script
+    dispatch (ui/webui.py: _maybe_dispatch_script) and returns the exit code."""
+    return [app_dir / "pa_skills.exe",
+            app_dir / "_internal" / "agents" / "_packaged_import_check.py"]
+
+
+def step4c_packaged_import_check(app_dir: Path, log: _Log, *, timeout: int = 600) -> None:
+    """Import every skill's modules inside the frozen app; fail the build if any
+    import fails (YE-03). agents/ is outside PyInstaller's analysis, so a module
+    missing from the bundle is otherwise found only when a user runs that skill."""
+    log.step("4c", "Import every skill module inside the frozen app")
+    cmd = packaged_import_check_cmd(app_dir)
+    for part in cmd:
+        if not part.exists():
+            log.err(f"packaged import check cannot run, missing: {_display_path(part)}")
+            sys.exit(2)
+    try:
+        res = subprocess.run([str(c) for c in cmd], capture_output=True, text=True,
+                             encoding="utf-8", errors="replace", timeout=timeout,
+                             cwd=PROJECT_ROOT, check=False)
+    except subprocess.TimeoutExpired:
+        log.err(f"packaged import check timed out after {timeout}s")
+        sys.exit(2)
+    report = (res.stdout or "").strip()
+    errors = (res.stderr or "").strip()
+    if report:
+        log.info(report)
+    if res.returncode != 0 or not report:
+        # An empty report means the exe never reached the check (a silent pass).
+        if errors:
+            log.info(errors[-2000:])
+        log.err(f"packaged import check failed (exit {res.returncode})")
+        sys.exit(2)
+    log.ok("every skill module imports in the frozen app")
+
+
 def check_binaries_toml(path: Path | None = None) -> list[str]:
     """Problems found in binaries.toml: a placeholder or malformed sha256 in
     any entry (sha256 or source_sha256). Empty list = fine. Pure: no output."""
@@ -1218,7 +1257,8 @@ def main(argv: list[str] | None = None) -> int:
     step2_reset_staging(log)
     step7_pull_agents(args, log)
     py = step3_create_venv(args, log)
-    step4_run_pyinstaller(py, log)
+    app_dir = step4_run_pyinstaller(py, log)
+    step4c_packaged_import_check(app_dir, log)
     step4b_licenses_bundle(py, log)
 
     step5_native_binaries(log)
