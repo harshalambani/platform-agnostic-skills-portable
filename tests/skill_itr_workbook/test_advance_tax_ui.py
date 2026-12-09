@@ -143,7 +143,7 @@ def test_form_to_input_valid_manual_minimum():
 def test_form_to_input_blank_entity_blocked():
     input_data, errors = ui_mod._form_to_input(*_blank_values(entity_name=""))
     assert input_data is None
-    assert any("Entity name" in e for e in errors)
+    assert any("Entity is required" in e for e in errors)
 
 
 def test_form_to_input_blank_fy_blocked():
@@ -200,6 +200,7 @@ def test_form_to_input_full_round_trip_via_input_to_form():
 
 def test_save_then_load_round_trips(tmp_path):
     data_root = tmp_path / "Data"
+    _write_entities_yaml(data_root, "Synthetic Individual")   # the saved entity is still listed
     with patch("ui._config.data_root_dir", return_value=data_root):
         save_msg = ui_mod._handle_save("SYN-ESTIMATE", *_blank_values(salary_actual=42000.0))
         assert "Saved" in save_msg
@@ -384,6 +385,7 @@ def test_save_writes_version_2_and_no_paid_lines(tmp_path):
 
 def test_a_version_2_file_round_trips_with_the_same_figures_and_is_not_rewritten_on_load(tmp_path):
     data_root = tmp_path / "Data"
+    _write_entities_yaml(data_root, "Synthetic Individual")   # the saved entity is still listed
     values = _blank_values(salary_actual=42000.0, salary_one_off=1000.0, salary_change=-250.0,
                            tds_actual=500.0, tds_one_off=50.0, tds_change=-20.0,
                            capital_gains_text="1000, OTHER, 2024-08-01, note")
@@ -1017,18 +1019,24 @@ def test_a_every_handler_that_fills_the_box_sets_the_state(tmp_path, upload_fold
     assert s_show["key"] == s_fill["key"] == s_save["key"] == s_loaded["key"] == want
 
 
-def test_a_the_screen_wires_blur_and_submit_not_change_or_input_on_entity_and_year():
+def test_a_the_screen_wires_input_on_the_entity_and_blur_and_submit_on_the_year():
     import gradio as gr
     with gr.Blocks() as demo:
         ui_mod.render()
     cfg = demo.get_config_file()
-    boxes = {c["id"]: c["props"].get("label") for c in cfg["components"] if c["type"] == "textbox"}
-    ids = {i for i, label in boxes.items() if label in ("Entity name", "Financial year (YYYY-YY)")}
-    assert len(ids) == 2
-    events = {(t[0], t[1]) for dep in cfg["dependencies"] for t in dep["targets"] if t[0] in ids}
-    for i in ids:
-        assert (i, "blur") in events and (i, "submit") in events
-        assert (i, "change") not in events and (i, "input") not in events
+    year = {c["id"] for c in cfg["components"]
+            if c["type"] == "textbox" and c["props"].get("label") == "Financial year (YYYY-YY)"}
+    entity = {c["id"] for c in cfg["components"]
+              if c["type"] == "dropdown" and c["props"].get("label") == "Entity"}
+    assert len(year) == 1 and len(entity) == 1
+    events = {(t[0], t[1]) for dep in cfg["dependencies"] for t in dep["targets"]}
+    (y,), (e,) = year, entity
+    assert (y, "blur") in events and (y, "submit") in events
+    assert (y, "change") not in events and (y, "input") not in events
+    # The entity is a pick, not typing: it fires on the user's own pick only, so Load of a saved
+    # estimate (which sets the box from code) does not overwrite that estimate's Status and DOB.
+    assert (e, "input") in events
+    assert (e, "change") not in events and (e, "blur") not in events
 
 
 # --- (b) Compute says whose list it read ------------------------------------

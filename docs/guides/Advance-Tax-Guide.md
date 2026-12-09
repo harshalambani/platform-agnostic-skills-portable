@@ -35,11 +35,11 @@ The figures in this guide are round, made-up examples.
 
 | On screen | What to enter |
 |-----------|---------------|
-| **Entity name** | Required. Used in the workbook file name and as the entity for **Start from book**. |
+| **Entity** | Required, and the first box on the form. Pick one of the entities defined on the **Entities** tab (GnuCash > Entities); you cannot type a name. The **refresh** button next to it re-reads the list. If there are no entities, the form says so and points you to **Entities**. The entity is used in the workbook file name and as the entity for **Start from book**. |
 | **Financial year (YYYY-YY)** | Required, for example `2025-26`. |
 | **Display regime default** | `old` or `new`. Both regimes are always computed whichever you pick. |
-| **Status** | `Individual` or `HUF`. |
-| **Date of birth (YYYY-MM-DD, optional)** | Optional. |
+| **Status** | `Individual` or `HUF`. Picking an entity fills it from that entity's record; you can still change it for this estimate. If the record has no status, it stays at `Individual` and a note says so. |
+| **Date of birth (YYYY-MM-DD, optional)** | Optional. Picking an entity fills it from that entity's record; you can still change it for this estimate. If the record has no date of birth, the box is left empty and a note says so. Picking another entity always replaces both Status and Date of birth with that entity's own. |
 | **Residency (optional)** | Optional. |
 | **As of (YYYY-MM-DD)** | The date your "actual to date" figures run up to. It starts as today's date. The next-instalment working and the rest-of-year working both use it. |
 
@@ -92,9 +92,9 @@ The saved list changes only when you press **Save manual payments** or **Fill fr
 book**; **Load**, **Save estimate** and **Compute + build workbook** never change it.
 What is on the screen can be reloaded without changing the saved list: **Show paid
 list** does it, so does **Load** (for the loaded entity and year), and so does leaving
-the **Entity name** or **Financial year** box (or pressing Enter in it). If the box
+the **Entity** (when you pick one) or the **Financial year** box (or pressing Enter in it). If the box
 already holds that entity and year, leaving the box does not touch your unsaved edits.
-If the name or year is blank or cannot be used, the view and the box are cleared.
+If the entity or year is blank or cannot be used, the view and the box are cleared.
 
 - **Show paid list** shows the list for the entity and year in the boxes above, and
   fills the box below it with the manual lines. **Save manual payments** saves only
@@ -118,13 +118,14 @@ If the name or year is blank or cannot be used, the view and the box are cleared
 - Blank lines and lines starting with `#` are ignored.
 - A line without `=`, a bad date or a bad amount stops **Save manual payments** with
   an error naming the line.
-- The entity name must start with a letter or digit and can use letters, digits,
-  spaces, `.`, `_` and `-` only, so that the list can be saved under it. Capital
-  letters do not matter: `Example Taxpayer` and `example taxpayer` are the same list.
+- The list is kept under the entity's key from **Entities**. Capital letters do not
+  matter: `Example Taxpayer` and `example taxpayer` would be the same list. An entity
+  whose key cannot be saved as a file name (it must start with a letter or digit and
+  use letters, digits, spaces, `.`, `_` and `-` only) is refused with a message.
   The year must be written like `2025-26`.
 - **Fill from book** (in the **Start from book** section) fills the list from the
   dated advance-tax entries in the entity's registered book. It needs the **Balance
-  sheet HTML export** picked, and the **Entity name** and **Financial year** filled
+  sheet HTML export** picked, and the **Entity** and **Financial year** filled
   in; without the export or the year it says so and fills nothing. It replaces only the
   lines it filled earlier, never your manual lines. If a book entry has the same date
   and amount as one of your manual lines, it is left out and the message says so.
@@ -161,7 +162,9 @@ If the name or year is blank or cannot be used, the view and the box are cleared
 - The saved estimate holds every box on the screen except the advance tax paid, which
   is in the shared list. An estimate saved by an older version of the app cannot be
   opened: **Load** says so, fills nothing and leaves the file as it is. Enter it
-  again.
+  again. If the estimate's entity is no longer in the Entities list, **Load** fills the
+  rest, leaves **Entity** empty and says which entity was stored: pick one from the list
+  before saving.
 - To come back to it: press **Refresh**, pick the name in **Saved estimate**, then
   press **Load**.
 - **Delete (archive)** does not delete. It moves the picked estimate into
@@ -175,7 +178,7 @@ export (**Balance sheet HTML export**), and, if the entity has a registered
 GnuCash book for that year, from the book as well.
 
 - It needs the **Balance sheet HTML export** picked and the **Financial year**
-  filled in first. The **Entity name** is needed only to find the mapping file and
+  filled in first. The **Entity** is needed only to find the mapping file and
   the registered book; without it the balance-sheet export alone is used.
 - **Foreign broker consolidated report (optional ...)** is only for an entity with
   foreign broker holdings.
