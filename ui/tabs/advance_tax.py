@@ -339,6 +339,10 @@ def _form_to_input(*values) -> tuple:
         errors.append("Entity name is required.")
     if not fy:
         errors.append("Financial year (YYYY-YY) is required.")
+    else:
+        other_err = _year_pick.check_chosen(fy)
+        if other_err:
+            errors.append(f"Financial year - {other_err}.")
 
     try:
         as_of = datetime.date.fromisoformat((d["as_of"] or "").strip())
@@ -392,7 +396,34 @@ def _handle_load(name: str):
         return (*[gr.update() for _ in _FORM_FIELDS], adv.OLDER_FORMAT_MESSAGE)
     except Exception as e:
         return (*_blank_form(), f"Error loading {name!r}: {e}")
-    return (*_input_to_form(input_data), f"Loaded estimate **{name}**.")
+    form = list(_input_to_form(input_data))
+    year_update, year_note = _year_for_load(input_data.fy)
+    form[_FORM_FIELDS.index("fy")] = year_update
+    msg = f"Loaded estimate **{name}**."
+    if year_note:
+        msg += " " + year_note
+    return (*form, msg)
+
+
+def _year_for_load(stored):
+    """The year box's value for a loaded estimate: (update_or_value, note).
+
+    The box only accepts what is in its list, so a saved year outside the list is added to it
+    (just before "Other (type a year)", as a typed year is). A stored year that is not YYYY-YY
+    at all (older saves took any text) cannot be added: the box is left on "Other (type a
+    year)" and the note says so. Neither case raises."""
+    stored = (stored or "").strip()
+    choices = _year_pick.source_choices("fy_years")
+    if stored in choices:
+        return stored, ""
+    try:
+        year = _year_pick._pp.validate_other_fy(stored)
+    except ValueError:
+        return _year_pick.OTHER, (
+            f"The saved year {stored!r} is not a financial year (YYYY-YY), so the year box is "
+            "left on Other (type a year). Pick a year from the list or type one under Other.")
+    choices.insert(choices.index(_year_pick.OTHER), year)
+    return gr.update(choices=choices, value=year), ""
 
 
 def _handle_save(name: str, *values):

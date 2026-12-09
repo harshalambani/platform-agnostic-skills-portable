@@ -1232,3 +1232,116 @@ def test_itr24_no_credit_warning_when_nothing_nets_to_a_credit(isolated_data_roo
         ENT_A, FY_X, [(adv_script.date(2024, 6, 10), 10000.0), (adv_script.date(2024, 6, 12), -10000.0)],
         data_root=str(data_root))
     assert "net to a credit" not in _compute_with_box(isolated_data_root, monkeypatch, None, None)
+
+
+# ---------------------------------------------------------------------------
+# UI-58 follow-up: Load keeps an older saved year; Compute and Save refuse a box on Other.
+# ---------------------------------------------------------------------------
+
+OTHER_FY = "Other (type a year)"
+FY_I = ui_mod._FORM_FIELDS.index("fy")
+
+
+def _choice_values(update) -> list:
+    return [c[1] if isinstance(c, (tuple, list)) else c for c in update["choices"]]
+
+
+def _save_and_load(tmp_path, monkeypatch, fy, name="SYN-OLD-YEAR"):
+    """Save a synthetic estimate for ``fy`` (saving takes any non-blank, non-Other year), then Load it."""
+    data_root = tmp_path / "Data"
+    (data_root / "outputs").mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(ui_mod._config_mod, "data_root_dir", lambda: data_root)
+    assert "Saved" in ui_mod._handle_save(name, *_blank_values(fy=fy))
+    *form, msg = ui_mod._handle_load(name)
+    return data_root, form, msg
+
+
+def test_load_of_a_year_outside_the_list_puts_it_in_the_box_and_in_its_choices(tmp_path, monkeypatch):
+    _, form, msg = _save_and_load(tmp_path, monkeypatch, "2019-20")
+    box = form[FY_I]
+    assert box["value"] == "2019-20"
+    choices = _choice_values(box)
+    assert "2019-20" in choices
+    assert choices[-1] == OTHER_FY and choices.count(OTHER_FY) == 1
+    assert choices.index("2019-20") == len(choices) - 2          # just before Other, as a typed year is
+    assert msg == "Loaded estimate **SYN-OLD-YEAR**."            # no note for a good year
+
+
+def test_a_year_outside_the_list_is_accepted_by_the_real_box_only_because_load_added_it(tmp_path, monkeypatch):
+    import gradio as gr
+    from ui.tabs import _year_pick
+    _, form, _msg = _save_and_load(tmp_path, monkeypatch, "2019-20")
+    # The session's drop-down: built from the base list, which does not hold 2019-20.
+    base = gr.Dropdown(choices=_year_pick.source_choices("fy_years"), allow_custom_value=False)
+    with pytest.raises(Exception, match="not in the list of choices"):
+        base.preprocess("2019-20")
+    # After the load's update the box holds the year, so the next Compute / Save gets it.
+    updated = gr.Dropdown(choices=_choice_values(form[FY_I]), allow_custom_value=False)
+    assert updated.preprocess("2019-20") == "2019-20"
+
+
+def test_compute_after_loading_a_year_outside_the_list_reads_that_year(tmp_path, monkeypatch):
+    data_root, form, _msg = _save_and_load(tmp_path, monkeypatch, "2019-20")
+    values = list(form)
+    values[FY_I] = form[FY_I]["value"]                           # what the browser sends back
+    monkeypatch.setattr(ui_mod._config_mod, "output_dir", lambda: data_root / "outputs")
+    monkeypatch.setattr(ui_mod._config_mod, "download_staging_dir", lambda: data_root / "outputs" / "_staging")
+    msg, _download, _path = ui_mod._handle_compute(*values)
+    assert "2019-20" in msg and "not in the list of choices" not in msg
+
+
+def test_load_of_a_year_inside_the_list_changes_nothing_from_before(tmp_path, monkeypatch):
+    _, form, msg = _save_and_load(tmp_path, monkeypatch, YEAR_KEY)
+    assert form[FY_I] == YEAR_KEY                                # a plain value, not an update
+    assert msg == "Loaded estimate **SYN-OLD-YEAR**."
+    input_data, errors = ui_mod._form_to_input(*form)
+    assert errors == [] and input_data.fy == YEAR_KEY
+
+
+@pytest.mark.parametrize("stored", ["next year", "2024/25", "FY 2024-25", "2024-26"])
+def test_load_of_a_stored_year_that_is_not_yyyy_yy_leaves_the_box_on_other_and_says_so(tmp_path, monkeypatch, stored):
+    _, form, msg = _save_and_load(tmp_path, monkeypatch, stored)    # must not raise
+    assert form[FY_I] == OTHER_FY
+    assert repr(stored) in msg and "Pick a year" in msg
+    assert msg.startswith("Loaded estimate **SYN-OLD-YEAR**.")
+    # the unknown text is never put in the box
+    assert form[FY_I] != stored
+    # the rest of the estimate still loads
+    assert form[ui_mod._FORM_FIELDS.index("entity_name")] == "Synthetic Individual"
+
+
+def test_after_such_a_load_compute_and_save_refuse_until_a_year_is_picked(tmp_path, monkeypatch):
+    data_root, form, _msg = _save_and_load(tmp_path, monkeypatch, "next year")
+    monkeypatch.setattr(ui_mod._config_mod, "output_dir", lambda: data_root / "outputs")
+    monkeypatch.setattr(ui_mod._config_mod, "download_staging_dir", lambda: data_root / "outputs" / "_staging")
+    before = _tree_snapshot(data_root)
+    msg, _d, path = ui_mod._handle_compute(*form)
+    assert msg.startswith("Error(s):") and "type the year" in msg and path == ""
+    assert "Error(s)" in ui_mod._handle_save("SYN-SECOND", *form)
+    assert _tree_snapshot(data_root) == before                   # nothing written
+    picked = list(form)
+    picked[FY_I] = YEAR_KEY
+    input_data, errors = ui_mod._form_to_input(*picked)
+    assert errors == [] and input_data.fy == YEAR_KEY
+
+
+def test_compute_and_save_with_other_picked_write_nothing_and_touch_no_paid_list(isolated_data_root, monkeypatch):
+    data_root, _out = _patch_config(isolated_data_root, monkeypatch)
+    ui_mod._paid_mod().save_manual("Synthetic Individual", YEAR_KEY, [(adv_script.date(2024, 6, 10), 20000.0)],
+                                   data_root=str(data_root))
+    before = _tree_snapshot(data_root)
+    values = _blank_values(fy=OTHER_FY, salary_actual=900000.0)
+    input_data, errors = ui_mod._form_to_input(*values)
+    assert input_data is None and any("type the year" in e for e in errors)
+    msg, download, path = ui_mod._handle_compute(*values)
+    assert msg.startswith("Error(s):") and path == ""
+    assert not list(data_root.rglob("*.xlsx"))                   # no workbook built
+    save_msg = ui_mod._handle_save("SYN-OTHER", *values)
+    assert save_msg.startswith("Error(s):")
+    assert not (data_root / "advance_tax" / "SYN-OTHER.json").exists()      # no estimate file written
+    assert _tree_snapshot(data_root) == before                   # the paid list and everything else untouched
+
+
+def test_a_year_typed_under_other_is_not_refused_by_the_new_check():
+    input_data, errors = ui_mod._form_to_input(*_blank_values(fy="2030-31"))
+    assert errors == [] and input_data.fy == "2030-31"

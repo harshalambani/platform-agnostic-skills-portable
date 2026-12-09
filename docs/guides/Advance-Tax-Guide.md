@@ -36,7 +36,7 @@ The figures in this guide are round, made-up examples.
 | On screen | What to enter |
 |-----------|---------------|
 | **Entity name** | Required. Used in the workbook file name and as the entity for **Start from book**. |
-| **Financial year (YYYY-YY)** | Required. A drop-down of the current financial year, the 3 before it and the 2 after it; it opens on the current one. Pick **Other (type a year)** to type another as `YYYY-YY` with consecutive years, for example `2027-28`. |
+| **Financial year (YYYY-YY)** | Required. A drop-down of the current financial year, the 3 before it and the 2 after it; it opens on the current one. Pick **Other (type a year)** to type another as `YYYY-YY` with consecutive years, for example `2027-28`. Compute and Save estimate refuse a box still on Other. Load keeps the year of an older saved estimate; a saved year that is not in `YYYY-YY` form leaves the box on Other with a note. |
 | **Display regime default** | `old` or `new`. Both regimes are always computed whichever you pick. |
 | **Status** | `Individual` or `HUF`. |
 | **Date of birth (YYYY-MM-DD, optional)** | Optional. |
