@@ -49,6 +49,21 @@ def test_unknown_gradio_version_uses_the_stock_path(monkeypatch):  # NEGATIVE
         assert gblocks.Blocks.__exit__ is before[0]
 
 
+def test_tested_set_allows_6_33_0_but_not_untested_versions():  # NEGATIVE
+    class Tested:
+        __version__ = "6.33.0"
+
+    class Untested:
+        __version__ = "9.9.9"
+
+    class NoVersion:
+        pass
+    assert sf.gradio_is_tested(Tested) is True
+    assert sf.gradio_is_tested(Untested) is False
+    assert sf.gradio_is_tested(NoVersion) is False
+    assert "9.9.9" not in sf.TESTED_GRADIO
+
+
 def test_skip_is_scoped_and_restored(monkeypatch):
     if not sf.gradio_is_tested(gr):
         pytest.skip("gradio version not in the tested set")
