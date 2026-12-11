@@ -111,7 +111,7 @@ def test_no_year_list_is_hard_coded_in_any_skill_yaml():
 
 def test_the_itr_workbook_year_list_and_label_are_unchanged():
     ay = next(i for i in SKILLS["ITR Workbook"].inputs if i.name == "ay")
-    assert ay.label == "Assessment Year" and ay.options_from == "itr_ay_years" and not ay.options
+    assert ay.label == "Year (tax year / assessment year)" and ay.options_from == "itr_ay_years" and not ay.options
     assert _generic._OPTIONS_FROM_RESOLVERS["itr_ay_years"] is _generic._options_from_itr_ay_years
 
 
@@ -241,6 +241,6 @@ def test_the_itr_workbook_form_still_uses_the_rules_based_assessment_year_list(t
     fake = lambda: [("AY 2026-27", "2026-27"), ("AY 2025-26", "2025-26")]    # noqa: E731
     with patch.dict(_generic._OPTIONS_FROM_RESOLVERS, {"itr_ay_years": fake}):
         demo = _render("ITR Workbook", tmp_path)
-    (box,) = _boxes(demo, "Assessment Year")
+    (box,) = _boxes(demo, "Year (tax year / assessment year)")
     assert [c[0] for c in box.choices] == ["AY 2026-27", "AY 2025-26"] and OTHER not in [c[1] for c in box.choices]
     assert box.allow_custom_value is True

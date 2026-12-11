@@ -57,18 +57,65 @@ def test_meta_marks_the_file_as_a_draft_awaiting_review():
     assert meta["role"] == "current-tax-year"
 
 
+# The one place allowed to read meta.ay: the drop-down's label function.
+_META_AY_READER = ("ui/tabs/_generic.py", "_itr_year_option_label")
+
+
+def _meta_ay_readers(root):
+    """Every "file:line" under root/src and root/ui that reads meta.ay, except
+    the one allowed reader, matched by file AND enclosing function."""
+    import ast
+    found = []
+    for base in (root / "src", root / "ui"):
+        for p in base.rglob("*.py"):
+            text = p.read_text(encoding="utf-8")
+            hits = [n for n, line in enumerate(text.splitlines(), 1)
+                    if "meta" in line and ("get(\"ay\"" in line or "['ay']" in line or '["ay"]' in line)]
+            if not hits:
+                continue
+            rel = p.relative_to(root).as_posix()
+            spans = []
+            try:
+                for node in ast.walk(ast.parse(text)):
+                    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                        spans.append((node.lineno, node.end_lineno, node.name))
+            except SyntaxError:
+                pass
+            for n in hits:
+                # innermost enclosing function
+                inside = [s for s in spans if s[0] <= n <= s[1]]
+                fn = min(inside, key=lambda s: s[1] - s[0])[2] if inside else ""
+                if (rel, fn) != _META_AY_READER:
+                    found.append(f"{rel}:{n}")
+    return found
+
+
 def test_no_code_reads_meta_ay_so_the_file_leaves_it_out():
-    """The loader and the year dropdown key on meta.fy. meta.ay is read nowhere
-    in src/ or ui/ (checked by this scan), so the 2025-Act file omits it."""
+    """The loader and the workbook key on meta.fy. The only code that reads
+    meta.ay is the year drop-down's label function (ui/tabs/_generic.py,
+    _itr_year_option_label), and only when it is present: a file without it
+    (this 2025-Act file) falls back to its year_label. The scan below finds
+    any other reader in src/ or ui/."""
     meta = yaml.safe_load(TY_FILE.read_text(encoding="utf-8"))["meta"]
     assert "ay" not in meta
-    readers = []
-    for base in (ROOT / "src", ROOT / "ui"):
-        for p in base.rglob("*.py"):
-            for n, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
-                if "meta" in line and ("get(\"ay\"" in line or "['ay']" in line or '["ay"]' in line):
-                    readers.append(f"{p.relative_to(ROOT)}:{n}")
-    assert readers == []
+    assert _meta_ay_readers(ROOT) == []
+
+
+def test_the_scan_still_catches_a_second_reader_of_meta_ay(tmp_path):  # NEGATIVE
+    """Synthetic tree: only the named function in the named file is allowed."""
+    ui = tmp_path / "ui" / "tabs"
+    ui.mkdir(parents=True)
+    (tmp_path / "src").mkdir()
+    (ui / "_generic.py").write_text(
+        "def _itr_year_option_label(meta, fy):\n"
+        "    return meta.get(\"ay\")\n"
+        "\n"
+        "def another_function(meta):\n"
+        "    return meta.get(\"ay\")\n", encoding="utf-8")
+    (ui / "other.py").write_text("def f(meta):\n    return meta['ay']\n", encoding="utf-8")
+    (tmp_path / "src" / "reader.py").write_text("x = meta[\"ay\"]\n", encoding="utf-8")
+    assert sorted(_meta_ay_readers(tmp_path)) == [
+        "src/reader.py:1", "ui/tabs/_generic.py:5", "ui/tabs/other.py:2"]
 
 
 def test_every_figure_the_code_reads_matches_the_prior_year(rules_ty, rules_prior):
@@ -181,7 +228,8 @@ def test_year_options_include_the_new_year_and_both_earlier_years(monkeypatch, t
     assert keys[0] == "2026-27"                       # newest first
     labels = dict((k, label) for label, k in pairs)
     assert labels["2026-27"] == "Tax Year 2026-27"
-    assert labels["2025-26"].startswith("AY 2026-27")  # still FY 2025-26
+    # UI-59: the drop-down leads with the income year and names its assessment year
+    assert labels["2025-26"].startswith("FY 2025-26") and "(AY 2026-27)" in labels["2025-26"]
 
 
 def test_year_options_do_not_list_a_year_without_a_rules_file(monkeypatch, tmp_path):
