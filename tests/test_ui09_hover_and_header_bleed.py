@@ -34,6 +34,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 
+import _edge_launch as edge  # noqa: E402
+
 from ui import _review_engine as eng  # noqa: E402
 
 CSS = re.sub(r"/\*.*?\*/", "", eng._CSS.replace("%%APP%%", "x"), flags=re.S)
@@ -345,13 +347,36 @@ def _close_browser(port, timeout=15):
         time.sleep(0.2)
 
 
-def _remove_dir_with_retry(path, attempts=20, delay=0.25):
-    for _ in range(attempts):
+# A closed browser keeps its profile folder locked until its last helper process
+# has exited. Idle that takes under half a second; on a loaded machine (a build
+# running alongside) helpers were seen still alive about 20 s after Browser.close.
+# The wait ends the moment the folder can be removed, so a long limit costs
+# nothing when the machine is quiet.
+PROFILE_RELEASE_SECONDS = 60.0
+
+
+def _remove_dir_with_retry(path, seconds=None, delay=0.25):
+    limit = PROFILE_RELEASE_SECONDS if seconds is None else seconds
+    end = time.time() + limit
+    while True:
         shutil.rmtree(path, ignore_errors=True)
         if not Path(path).exists():
             return
+        if time.time() >= end:
+            break
         time.sleep(delay)
     shutil.rmtree(path, ignore_errors=True)
+
+
+def _browser_args(browser, port, profile_dir):
+    """The headless browser's command line: the shared privacy flags and DevTools
+    flags (tests/_edge_launch.py), plus what this module's screenshots need."""
+    return edge.edge_args(
+        browser, port, profile_dir, window_size="900,600",
+        extra=("--disable-gpu", "--hide-scrollbars", "--disable-lcd-text", "--font-render-hinting=none",
+               # the browser's own background downloads (component updates) land in the
+               # system temp folder, outside the profile; nothing here needs them
+               "--disable-background-networking", "--disable-component-update"))
 
 
 @pytest.fixture(scope="module")
@@ -366,13 +391,7 @@ def browser_port(tmp_path_factory):
     port = sock.getsockname()[1]
     sock.close()
     proc = subprocess.Popen(
-        [_browser(), "--headless=new", "--disable-gpu", "--no-first-run",
-         "--hide-scrollbars", "--disable-lcd-text", "--font-render-hinting=none",
-         "--remote-debugging-port=%d" % port, "--remote-allow-origins=*",
-         # the browser's own background downloads (component updates) land in the
-         # system temp folder, outside the profile; nothing here needs them
-         "--disable-background-networking", "--disable-component-update",
-         "--window-size=900,600", "--user-data-dir=%s" % (work / "profile"), "about:blank"],
+        _browser_args(_browser(), port, work / "profile"),
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         for _ in range(100):
@@ -460,6 +479,31 @@ def test_a_run_of_the_browser_tests_leaves_nothing_in_the_temp_folder(tmp_path):
         # measured above; whatever the outcome, do not leave the sandbox (it can
         # hold a whole browser profile) under pytest's kept temp folders
         _remove_dir_with_retry(sandbox)
+
+
+# ---- the test browser never signs in to the machine's account ------------------------
+
+def test_the_test_browser_gets_every_privacy_flag():  # NEGATIVE
+    """The throwaway browser must not sign in, sync or load extensions: its launch
+    arguments carry msImplicitSignin off and the other privacy flags."""
+    args = _browser_args("msedge.exe", 9222, Path("profile-dir"))
+    assert "--disable-features=msImplicitSignin" in args
+    for flag in ("--inprivate", "--disable-sync", "--disable-extensions", "--no-first-run"):
+        assert flag in args, flag
+    assert "--remote-debugging-port=9222" in args
+    assert any(a.startswith("--user-data-dir=") and "profile-dir" in a for a in args)
+
+
+def test_the_profile_wait_outlasts_a_slow_browser_shutdown(tmp_path):  # NEGATIVE
+    """The old wait gave up after 5 s and left the profile behind while a loaded
+    machine was still closing the browser. The limit is now far longer than that."""
+    assert PROFILE_RELEASE_SECONDS >= 30
+    # and the wait still ends at once when the folder is free
+    d = tmp_path / "profile"
+    d.mkdir()
+    t0 = time.time()
+    _remove_dir_with_retry(d)
+    assert not d.exists() and time.time() - t0 < 5
 
 
 # ---- a silent browser fails fast (no real browser needed) -----------------------------
