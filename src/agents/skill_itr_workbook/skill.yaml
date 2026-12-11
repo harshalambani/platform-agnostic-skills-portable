@@ -85,7 +85,7 @@ inputs:
     required: false
   - name: "ay"
     type: "select"
-    label: "Assessment Year"
+    label: "Year (tax year / assessment year)"
     options_from: "itr_ay_years"
     required: false
   - name: "bs_html"
@@ -172,8 +172,8 @@ help:
     Earnings). Always runs the full identity/reconciliation check suite
     (Imbalance == 0, Assets == Equity+Trading+Liabilities+Retained
     Earnings, every subtotal == sum of its children). Pick the Entity and
-    Assessment Year from the dropdowns (populated from Data/itr/entities.yaml
-    and Data/itr/rules/tax_rules_*.yaml); the selected AY must match the
+    Year from the dropdowns (populated from Data/itr/entities.yaml
+    and Data/itr/rules/tax_rules_*.yaml); the selected year must match the
     income year inferred from the HTML's own as-of date, or the run hard-fails
     before any schedule build is attempted. If a matching .gnucash book is
     also supplied, runs a book<->HTML cross-check per income/expense account.
@@ -218,7 +218,7 @@ help:
       gotchas: >
         Must include the trailing 'Imbalance Amount' row — a truncated
         export (copy interrupted) is rejected with a hard failure. The
-        as-of date must match the selected Assessment Year, or the run
+        as-of date must match the selected Year, or the run
         hard-fails before building any schedules.
     - name: "entity"
       tooltip: "Which entity (from Data/itr/entities.yaml) this run is for."
@@ -227,7 +227,7 @@ help:
         Also supplies the PAN used to auto-decrypt an encrypted Form 16 —
         leave unset only for ad hoc/exploratory runs without a Form 16.
     - name: "ay"
-      tooltip: "The Assessment Year (income year) this workbook is for."
+      tooltip: "The income year this workbook is for, shown as the financial year first with its assessment year in brackets, for example FY 2025-26 (AY 2026-27)."
       accepts: "One of the years found under Data/itr/rules/, via dropdown."
       gotchas: >
         Must agree with the income year inferred from the Balance Sheet
@@ -261,7 +261,7 @@ help:
       accepts: "\"new\", \"old\", or blank to use the entity's configured regime."
   steps:
     - "Pick the Balance Sheet (eguile) HTML export."
-    - "Select the Entity and Assessment Year from the dropdowns."
+    - "Select the Entity and Year from the dropdowns."
     - "Optionally supply the GnuCash book, entity mapping, Form 16 PDF, 26AS workbook, and/or a foreign broker consolidated tax report."
     - "Click Run to build the workbook and print the verification summary."
   outputs:
@@ -281,7 +281,7 @@ help:
     foreign_report_xlsx fills Schedule FA/FSI/Form 67/Schedule TR from the
     broker's own report; any cell the source left as a placeholder or
     instructional prose is rendered as an explicit flagged string, never
-    left blank or coerced to zero. If the Entity/Assessment Year dropdowns
+    left blank or coerced to zero. If the Entity/Year dropdowns
     look stale after editing entities.yaml or the rules config, use the
     refresh button beside them. The 31-Jan-2018 price table is never used
     for a scrip that split or issued bonus shares after that date (the run
@@ -295,7 +295,7 @@ help:
     - problem: "\"file truncated -- re-export\" error."
       fix: "The HTML export is missing its trailing Imbalance Amount row. Re-export from GnuCash."
     - problem: "\"ERROR: selected Assessment Year does not match\" and only a stub workbook is produced."
-      fix: "Pick the Assessment Year that matches the uploaded HTML's as-of date, or upload the HTML for the selected year, then run again."
+      fix: "Pick the Year that matches the uploaded HTML's as-of date, or upload the HTML for the selected year, then run again."
     - problem: "Run errors mentioning the endpoint / model."
       fix: "The LLM is used only to suggest a tag for each unmapped account. If it cannot be reached, those suggestions stop after the first failure, the run warns how many accounts got none, and the workbook is still built. Start Ollama or set an endpoint in Settings. If the run stops because the endpoint address is not allowed: http:// works only for this computer and private-network addresses, and never with an API key. Anything else needs https://. Change the Base URL in Settings."
     - problem: "The run stops with a message about a time limit or a step limit."

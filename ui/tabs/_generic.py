@@ -418,6 +418,21 @@ def _options_from_itr_entities() -> list[tuple[str, str]]:
     return _entity_book.entity_choices()
 
 
+def _itr_year_option_label(meta: dict, fy: str) -> str:
+    """The text shown for one year in the ITR year drop-down.
+
+    The income year leads: "FY 2025-26 (AY 2026-27)" when the rules file names
+    both its income year (fy) and its assessment year (ay). A file with no ay
+    (a tax year under the Income-tax Act 2025) keeps its own year_label, and a
+    file with neither falls back to the bare fy key. This is display text for
+    the drop-down only: meta.year_label itself is read unchanged by the rules
+    loader and so by the workbook's Rules sheet, Year cell and print title."""
+    ay = meta.get("ay")
+    if fy and ay:
+        return "FY %s (AY %s)" % (fy, ay)
+    return meta.get("year_label") or fy
+
+
 def _options_from_itr_ay_years() -> list[tuple[str, str]]:
     """(year_label, year_key) pairs from the canonical (shipped) rules base
     and the Data/itr/rules overlay, for the ITR Workbook skill's `ay`
@@ -443,7 +458,7 @@ def _options_from_itr_ay_years() -> list[tuple[str, str]]:
                 meta = raw.get("meta", {}) if isinstance(raw, dict) else {}
                 fy = meta.get("fy")
                 if fy:
-                    pairs[fy] = (meta.get("year_label", fy), fy)
+                    pairs[fy] = (_itr_year_option_label(meta, fy), fy)
         # Newest year first (matches the plan's "default first option = live
         # filing year" convention).
         return sorted(pairs.values(), key=lambda pair: pair[1], reverse=True)
