@@ -32,6 +32,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 
+import _edge_launch as edge  # noqa: E402
 import _review_js as js  # noqa: E402
 from ui import _review_engine as eng  # noqa: E402
 
@@ -498,9 +499,8 @@ def browser_run():
         port = sock.getsockname()[1]
         sock.close()
         proc = subprocess.Popen(
-            [_browser(), "--headless=new", "--disable-gpu", "--no-first-run",
-             "--remote-debugging-port=%d" % port, "--remote-allow-origins=*",
-             "--window-size=1000,700", "--user-data-dir=%s" % (Path(tmp) / "profile"), "about:blank"],
+            edge.edge_args(_browser(), port, Path(tmp) / "profile", window_size="1000,700",
+                           extra=("--disable-gpu",)),
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             for _ in range(100):
