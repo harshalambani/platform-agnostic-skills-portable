@@ -53,6 +53,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date
 
+import configs
 import interest_234
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
@@ -77,15 +78,19 @@ PRESENTATION_SHEETS = ("Statement of Income", "BS", "IS", "PL for Business", "CG
 HIDDEN_SHEETS = ("Rules", "Mapping Review", "IS_Transcript", "BS_Transcript")
 
 _STATUS_FOOTNOTE = "*"
-def _assumption_note(due_date: "date | None") -> str:
+def _assumption_note(due_date: "date | None", due_class: str = "") -> str:
     """The Assumptions footnote. The 234-interest clause names the ACTUAL
     resolved due date rather than asserting 31 July -- that hardcode was a lie
     on an audit workbook (31 October), and the date now comes from the entity's
-    audit_case flag + the rules file (schedules.resolve_due_date). WHY the
+    return due-date class + the rules file (schedules.resolve_due_date); the class
+    used is named next to the date. WHY the
     extended date applies (own s.44AB audit vs working partner of an audited
     firm) is spelled out next to the due-date input, not here."""
     if due_date is not None:
-        due_clause = f"the due date itself ({due_date.day} {due_date.strftime('%B %Y')})"
+        due_clause = f"the due date itself ({due_date.day} {due_date.strftime('%B %Y')}"
+        if due_class and due_class in configs.DUE_CLASS_LABELS:
+            due_clause += f", class: {configs.DUE_CLASS_LABELS[due_class].split(' (')[0]}"
+        due_clause += ")"
     else:
         due_clause = "the due date itself"
     return (
@@ -242,7 +247,7 @@ def write_234_workings(ws, start_row: int, model, total_liability_ref: str) -> i
 
     # -- inputs -------------------------------------------------------------
     # The reason clause is descriptive only -- the date beside it came from the
-    # entity's audit_case flag, not from this wording (see configs.audit_case_basis).
+    # entity's return due-date class, not from this wording (see configs.audit_case_basis).
     due_label = "Due date for furnishing the return"
     if getattr(i234, "due_date_reason", ""):
         due_label += f" -- {i234.due_date_reason}"
@@ -1651,7 +1656,8 @@ def write_statement_of_income(wb, model, entity_layout: dict, comp_layout: dict,
     if not residency_declared:
         ws.cell(row=row, column=1, value="Assumptions").font = _font(bold=True, underline="single")
         row += 1
-        note = ws.cell(row=row, column=1, value=_assumption_note(model.interest_234.due_date))
+        note = ws.cell(row=row, column=1, value=_assumption_note(model.interest_234.due_date,
+                                                  getattr(model.interest_234, "due_class", "")))
         note.font = _font(8, italic=True)
         note.alignment = Alignment(wrap_text=True, vertical="top")
         ws.merge_cells(start_row=row, start_column=1, end_row=row + 1, end_column=OUTER)

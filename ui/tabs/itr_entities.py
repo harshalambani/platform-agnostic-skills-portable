@@ -214,6 +214,9 @@ _REGIME_CHOICES = ("old", "new")
 #: on save. Blank means "unstated", which reads as the s.44AB default -- the
 #: only meaning `audit_case: true` ever had before this field existed.
 _AUDIT_BASIS_BLANK = "(not stated)"
+#: ITR-27: blank class == unset; the extended-due-date flags then decide, as before.
+_DUE_CLASS_BLANK = "(from the extended due date flags)"
+_DUE_CLASS_CHOICES = (_DUE_CLASS_BLANK, "non_audit", "non_audit_business", "audit", "transfer_pricing")
 _AUDIT_BASIS_CHOICES = (
     _AUDIT_BASIS_BLANK,
     "self_44ab",
@@ -227,7 +230,7 @@ def _entity_to_form(key: str, entities: dict) -> tuple:
     if e is None:
         return (
             key, "", "", "Individual", "Resident", "", "", "", "", "",
-            "", "", "new", "", False, "", _AUDIT_BASIS_BLANK, "", "", "", "",
+            "", "", "new", "", False, "", _AUDIT_BASIS_BLANK, _DUE_CLASS_BLANK, "", "", "", "", "",
             "", "", "",
         )
     return (
@@ -236,6 +239,8 @@ def _entity_to_form(key: str, entities: dict) -> tuple:
         e.business_subtree or "", e.workbook_match or "", e.default_regime, _format_kv_lines(e.regime_by_ay),
         e.audit_case, _format_kv_lines(e.audit_case_by_ay),
         e.audit_case_basis or _AUDIT_BASIS_BLANK,
+        getattr(e, "return_due_class", "") or _DUE_CLASS_BLANK,
+        _format_kv_lines(getattr(e, "return_due_class_by_ay", None) or {}),
         getattr(e, "partner_admission_date", None) or "",
         _format_list_lines((e.extra_items or {}).get("bf_losses") or []),
         _format_list_lines((e.extra_items or {}).get("clubbing_notes") or []),
@@ -355,6 +360,7 @@ _FORM_UI35_FIELDS = (
     "foreign_dividends_in_book", "foreign_dividends_in_book_by_ay", "partner_firm_pan",
     "cc_large_spend_threshold", "foreign_dividend_cash_account", "foreign_dividend_tax_account",
     "foreign_dividend_income_account", "cc_cred_max_overage", "folder_name",
+    "return_due_class", "return_due_class_by_ay",
 )
 
 #: UI-35: EntityProfile field -> a fragment of the label of the control that
@@ -368,6 +374,8 @@ _FIELD_CONTROLS = {
     "default_regime": "Default regime", "regime_by_ay": "Regime by AY",
     "audit_case": "Extended due date --", "audit_case_by_ay": "Extended due date by AY",
     "audit_case_basis": "Why 31 Oct applies",
+    "return_due_class": "Return due-date class (default)",
+    "return_due_class_by_ay": "Return due-date class by AY",
     "foreign_dividends_in_book": "Foreign dividends are already in the book",
     "foreign_dividends_in_book_by_ay": "Foreign dividends already in the book by AY",
     "extra_items": "B/f losses", "partner_comp_accounts": "Partner account: bank",
@@ -852,6 +860,9 @@ def _save_entity(
     foreign_dividend_income_account: str | None = None,
     capital_rate_by_fy_text: str | None = None,
     capital_months_by_fy_text: str | None = None,
+    # ITR-27: None == an older caller that does not know the field: keep the stored value.
+    return_due_class: str | None = None,
+    return_due_class_by_ay_text: str | None = None,
 ) -> str:
     orig_key = (orig_key or "").strip()
     new_key = (new_key or "").strip()
@@ -964,6 +975,16 @@ def _save_entity(
     acct_errors, acct_warnings = _check_accounts(books, acct_fields)
     kv_errors += acct_errors
 
+    # ITR-27: the class dropdown's blank sentinel is a UI affordance, not a stored value.
+    due_class_by_ay = None
+    if return_due_class is not None:
+        return_due_class = (return_due_class or "").strip()
+        if return_due_class == _DUE_CLASS_BLANK:
+            return_due_class = ""
+    if return_due_class_by_ay_text is not None:
+        due_class_by_ay, dc_errors = _parse_kv_lines(return_due_class_by_ay_text)
+        kv_errors += [f"return due-date class by AY: {e}" for e in dc_errors]
+
     # The dropdown's blank sentinel is a UI affordance, not a stored value.
     audit_case_basis = (audit_case_basis or "").strip()
     if audit_case_basis == _AUDIT_BASIS_BLANK:
@@ -976,6 +997,8 @@ def _save_entity(
         regime_by_ay=regime_by_ay, audit_case_by_ay=audit_case_by_ay,
         audit_case_basis=audit_case_basis,
         partner_admission_date=(partner_admission_date or None),
+        return_due_class=return_due_class or "",
+        return_due_class_by_ay=due_class_by_ay,
     )
     errors = field_errors + kv_errors
     if errors:
@@ -1101,6 +1124,10 @@ def _save_entity(
             new_profile.partner_admission_date = prior.partner_admission_date
         for _f in _FORM_UI35_FIELDS:
             setattr(new_profile, _f, copy.deepcopy(getattr(prior, _f)))
+    if return_due_class is not None:
+        new_profile.return_due_class = return_due_class
+    if due_class_by_ay is not None:
+        new_profile.return_due_class_by_ay = due_class_by_ay
     if drawings_accounts_text is not None:
         new_profile.drawings_accounts = _parse_list_lines(drawings_accounts_text)
     if card_spend_default_account is not None:
@@ -1536,6 +1563,20 @@ def render(container_tab=None) -> None:
                              "'partner_of_audited_firm' = working partner of a firm liable to "
                              "audit, who is not an audit case himself. Blank reads as s.44AB.",
                     )
+                    return_due_class_dd = gr.Dropdown(
+                        label="Return due-date class (default)",
+                        choices=list(_DUE_CLASS_CHOICES), value=_DUE_CLASS_BLANK, interactive=True,
+                        info="Picks the return due date: non_audit 31 Jul, non_audit_business 31 Aug "
+                             "(from tax year 2026-27), audit 31 Oct, transfer_pricing 30 Nov. "
+                             "Blank: the extended due date above decides (on = audit, off = non_audit). "
+                             "A class set here wins over that flag.",
+                    )
+                    return_due_class_by_ay_box = gr.Textbox(
+                        label="Return due-date class by AY (one per line, 'AY = class')",
+                        placeholder="2027-28 = non_audit_business",
+                        lines=2, interactive=True,
+                        info="The AY is one year after the income year, as in Regime by AY.",
+                    )
                     drawings_accounts_box = gr.Textbox(
                         label="Drawings accounts (GnuCash mapper; one account path per line)",
                         placeholder="Equity:Drawings",
@@ -1724,6 +1765,7 @@ def render(container_tab=None) -> None:
         dob_box, doi_box, address_box, father_name_box, aadhaar_box,
         business_subtree_box, workbook_match_box, default_regime_dd, regime_by_ay_box,
         audit_case_cb, audit_case_by_ay_box, audit_case_basis_dd,
+        return_due_class_dd, return_due_class_by_ay_box,
         partner_admission_box,
         bf_losses_box, clubbing_notes_box,
         books_box,
@@ -1847,6 +1889,7 @@ def render(container_tab=None) -> None:
         orig_key, new_key, name, pan, status, residency, dob, doi, address,
         father_name, aadhaar, business_subtree, workbook_match, default_regime, regime_by_ay_text,
         audit_case, audit_case_by_ay_text, audit_case_basis,
+        return_due_class, return_due_class_by_ay_text,
         bf_losses_text, clubbing_notes_text,
         books_text, drawings_accounts_text, card_spend_default_account,
         reimbursement_markers_text, partner_admission_date,
@@ -1859,6 +1902,8 @@ def render(container_tab=None) -> None:
             bf_losses_text, clubbing_notes_text,
             books_text,
             audit_case_basis=audit_case_basis,
+            return_due_class=return_due_class,
+            return_due_class_by_ay_text=return_due_class_by_ay_text or "",
             drawings_accounts_text=drawings_accounts_text,
             card_spend_default_account=card_spend_default_account,
             reimbursement_markers_text=reimbursement_markers_text,
@@ -1889,6 +1934,7 @@ def render(container_tab=None) -> None:
                 dob_box, doi_box, address_box, father_name_box, aadhaar_box,
                 business_subtree_box, workbook_match_box, default_regime_dd, regime_by_ay_box,
                 audit_case_cb, audit_case_by_ay_box, audit_case_basis_dd,
+                return_due_class_dd, return_due_class_by_ay_box,
                 bf_losses_box, clubbing_notes_box,
                 books_box, drawings_accounts_box, card_default_box, reimbursement_markers_box,
                 partner_admission_box, *_new_inputs],

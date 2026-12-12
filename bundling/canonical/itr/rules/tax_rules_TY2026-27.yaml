@@ -96,14 +96,14 @@ common:
     total_income: {section: "288A", nearest: 10}        #   carried from the 1961 Act; the rate table does not cover them
     tax_payable_refund: {section: "288B", nearest: 10}  #   (the 1961-Act section numbers, kept as a label)
 
-  filing_due_dates:                      # return furnishing due date, "MM-DD" [src-9]
-    non_audit: "07-31"                   # everyone else, e.g. salary and interest only (the app reads this key)
-    audit: "10-31"                       # audit cases; partner of an audited firm; companies (the app reads this key)
-    # The two keys below are recorded for the record only. The app does not use
-    # them yet: wiring them in is a separate item awaiting the maintainer's decision.
+  filing_due_dates:                      # return furnishing due date, "MM-DD" [src-9]; the app reads all four
+                                         #   keys, one per return due-date class on the entity (ITR-27)
+    non_audit: "07-31"                   # everyone else, e.g. salary and interest only
     non_audit_business: "08-31"          # NEW from tax year 2026-27: business or profession income, accounts not
-                                         #   audited; partner of a non-audited firm [src-9]
-    transfer_pricing: "11-30"            # transfer-pricing cases [src-9]
+                                         #   audited; partner of a non-audited firm [src-9]. The older rules files
+                                         #   have no such key, so they fall back to non_audit.
+    audit: "10-31"                       # audit cases; partner of an audited firm; companies
+    transfer_pricing: "11-30"            # transfer-pricing cases [src-9]. Without the key: audit.
 
   capital_gains:                         # no split year; same rates as FY 2025-26 [src-10]
     split_date: null

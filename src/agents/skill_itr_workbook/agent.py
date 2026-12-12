@@ -586,6 +586,7 @@ def _build_and_write_workbook(
     ay = _fy_to_ay(year_key)
     regime, regime_lines = _resolve_regime(regime_override, form16_data, entity, ay)
     audit_case = entity.audit_case_by_ay.get(ay, entity.audit_case)
+    due_class = configs.resolve_due_class(entity, ay)   # ITR-27: picks the s.139(1) due date
     foreign_dividends_in_book = entity.foreign_dividends_in_book_by_ay.get(ay, entity.foreign_dividends_in_book)
 
     scrips = {}
@@ -632,7 +633,8 @@ def _build_and_write_workbook(
             tree, result.resolved, book, form16_data, year_key, rules, regime,
             entity.status, entity.dob, scrips, fmv_tables, as26_data, result.unmapped,
             residency=entity.residency, audit_case=audit_case,
-            audit_case_basis=entity.audit_case_basis, foreign_report=foreign_report,
+            audit_case_basis=entity.audit_case_basis, due_class=due_class,
+            foreign_report=foreign_report,
             foreign_dividends_in_book=foreign_dividends_in_book,
             firm_pan=getattr(entity, "partner_firm_pan", ""),
         )
