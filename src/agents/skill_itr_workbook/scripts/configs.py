@@ -68,6 +68,47 @@ def audit_basis_label(basis: str | None) -> str:
     return _AUDIT_BASIS_LABELS.get((basis or "").strip(), _AUDIT_BASIS_LABELS[AUDIT_BASIS_SELF_44AB])
 
 
+# Return due-date class (ITR-27). One class per year picks the s.139(1) due date;
+# the names are the keys under common.filing_due_dates in the rules files.
+#   non_audit           31 July    everyone else, e.g. salary and interest only
+#   non_audit_business  31 August  business or profession income, accounts not audited;
+#                                  partner of a non-audited firm (from tax year 2026-27)
+#   audit               31 October audit cases; partner of an audited firm; companies
+#   transfer_pricing    30 November
+# An entity with no class set resolves from the old audit_case flags (see
+# resolve_due_class), so an old entities.yaml keeps its dates.
+DUE_CLASS_NON_AUDIT = "non_audit"
+DUE_CLASS_NON_AUDIT_BUSINESS = "non_audit_business"
+DUE_CLASS_AUDIT = "audit"
+DUE_CLASS_TRANSFER_PRICING = "transfer_pricing"
+DUE_CLASSES = (DUE_CLASS_NON_AUDIT, DUE_CLASS_NON_AUDIT_BUSINESS, DUE_CLASS_AUDIT,
+               DUE_CLASS_TRANSFER_PRICING)
+
+#: Short label per class, for the Entities screen and the workbook note.
+DUE_CLASS_LABELS: dict[str, str] = {
+    DUE_CLASS_NON_AUDIT: "Non-audit (31 July)",
+    DUE_CLASS_NON_AUDIT_BUSINESS: "Business, not audited (31 August from tax year 2026-27)",
+    DUE_CLASS_AUDIT: "Audit case (31 October)",
+    DUE_CLASS_TRANSFER_PRICING: "Transfer pricing (30 November)",
+}
+
+#: Descriptive wording beside the due date, for the classes that are neither
+#: the plain 31 July one nor audit (audit uses audit_basis_label).
+DUE_CLASS_REASONS: dict[str, str] = {
+    DUE_CLASS_NON_AUDIT_BUSINESS: "business or profession income, accounts not audited",
+    DUE_CLASS_TRANSFER_PRICING: "transfer-pricing case",
+}
+
+
+def check_due_class(value, label: str = "return_due_class") -> str:
+    """The class token, or '' for unset. A token that is not one of DUE_CLASSES
+    raises ValueError: it never becomes non_audit (or anything else) silently."""
+    v = ("" if value is None else str(value)).strip()
+    if v and v not in DUE_CLASSES:
+        raise ValueError(f"{label} {value!r} must be blank or one of {DUE_CLASSES}.")
+    return v
+
+
 @dataclass
 class EntityProfile:
     key: str
@@ -116,6 +157,13 @@ class EntityProfile:
                                          # "31 Oct", not specifically "liable to s.44AB audit"
                                          # -- see audit_case_basis for WHY it applies.
     audit_case_by_ay: dict = field(default_factory=dict)  # per-AY override, {"2026-27": true}
+    return_due_class: str = ""           # ITR-27: default return due-date class (one of
+                                         # DUE_CLASSES). Blank == unset: the year then resolves
+                                         # from audit_case / audit_case_by_ay exactly as before.
+    return_due_class_by_ay: dict = field(default_factory=dict)  # per-AY override,
+                                         # {"2027-28": "non_audit_business"}; keyed like
+                                         # regime_by_ay / audit_case_by_ay (one year ahead of
+                                         # the income year). The new fields win over the old.
     audit_case_basis: str = ""           # OPTIONAL, purely descriptive: why the 31 Oct date
                                          # applies. One of _AUDIT_BASIS_CHOICES. Drives the
                                          # wording of the due-date note only -- NEVER the date
@@ -289,6 +337,40 @@ def read_year_end_roots(settings_path: str | Path | None) -> dict[str, str]:
     return out
 
 
+def _load_due_class(p, key, value) -> str:
+    try:
+        return check_due_class(value, f"entity {key!r} return_due_class")
+    except ValueError as e:
+        raise ConfigValidationError(f"{p}: {e}") from None
+
+
+def _load_due_class_by_ay(p, key, value) -> dict:
+    if not value:
+        return {}
+    if not isinstance(value, dict):
+        raise ConfigValidationError(f"{p}: entity {key!r} return_due_class_by_ay must be a mapping of year -> class")
+    out = {}
+    for ay, cls in value.items():
+        out[ay] = _load_due_class(p, key, cls) if cls not in (None, "") else _raise_blank_class(p, key, ay)
+    return out
+
+
+def _raise_blank_class(p, key, ay):
+    raise ConfigValidationError(f"{p}: entity {key!r} return_due_class_by_ay[{ay!r}] must be one of {DUE_CLASSES}")
+
+
+def resolve_due_class(entity: "EntityProfile", ay: str) -> str:
+    """The return due-date class for one assessment-year key (the same key
+    regime_by_ay / audit_case_by_ay use). Order: the new per-year class, then the
+    new default class, then the old flags (audit_case_by_ay, audit_case): true is
+    the audit class, false is non_audit. audit_case_basis never feeds this."""
+    cls = (getattr(entity, "return_due_class_by_ay", None) or {}).get(ay) \
+        or getattr(entity, "return_due_class", "")
+    if cls:
+        return check_due_class(cls)
+    return DUE_CLASS_AUDIT if entity.audit_case_by_ay.get(ay, entity.audit_case) else DUE_CLASS_NON_AUDIT
+
+
 def load_entities(path: str | Path) -> dict[str, EntityProfile]:
     """Load Data/itr/entities.yaml -> {entity_key: EntityProfile}."""
     p = Path(path)
@@ -320,6 +402,8 @@ def load_entities(path: str | Path) -> dict[str, EntityProfile]:
             audit_case=bool(fields_.get("audit_case", False)),
             audit_case_by_ay=fields_.get("audit_case_by_ay") or {},
             audit_case_basis=(fields_.get("audit_case_basis") or "").strip(),
+            return_due_class=_load_due_class(p, key, fields_.get("return_due_class")),
+            return_due_class_by_ay=_load_due_class_by_ay(p, key, fields_.get("return_due_class_by_ay")),
             foreign_dividends_in_book=bool(fields_.get("foreign_dividends_in_book", False)),
             foreign_dividends_in_book_by_ay=fields_.get("foreign_dividends_in_book_by_ay") or {},
             extra_items=fields_.get("extra_items") or {},
@@ -408,6 +492,10 @@ def _entity_to_dict(e: EntityProfile) -> dict:
         d["audit_case_by_ay"] = dict(e.audit_case_by_ay)
     if e.audit_case_basis:
         d["audit_case_basis"] = e.audit_case_basis
+    if e.return_due_class:
+        d["return_due_class"] = e.return_due_class
+    if e.return_due_class_by_ay:
+        d["return_due_class_by_ay"] = dict(e.return_due_class_by_ay)
     if e.foreign_dividends_in_book:
         d["foreign_dividends_in_book"] = True
     if e.foreign_dividends_in_book_by_ay:
@@ -608,6 +696,8 @@ def validate_entity_fields(
     audit_case_basis: str = "",
     foreign_dividends_in_book_by_ay: dict | None = None,
     partner_admission_date: str | None = None,
+    return_due_class: str = "",
+    return_due_class_by_ay: dict | None = None,
 ) -> list[str]:
     """Validate the fields of one entity before a write. Returns a list of
     human-readable error strings (empty list == valid). Pure/side-effect-free
@@ -665,6 +755,16 @@ def validate_entity_fields(
         errors.append(
             f"audit_case_basis {audit_case_basis!r} must be blank or one of {_AUDIT_BASIS_CHOICES}."
         )
+
+    # ITR-27: blank is legal for the default (unset: the audit flags decide). A
+    # token that is not a class is rejected, never read as non_audit.
+    try:
+        check_due_class(return_due_class)
+    except ValueError as _e:
+        errors.append(str(_e))
+    for ay, cls in (return_due_class_by_ay or {}).items():
+        if not isinstance(cls, str) or cls.strip() not in DUE_CLASSES:
+            errors.append(f"return_due_class_by_ay[{ay!r}] = {cls!r} must be one of {DUE_CLASSES}.")
 
     return errors
 

@@ -76,6 +76,17 @@ SYN-IND-BIZ:
   # match the same workbook filename.
   workbook_match: "SynIndBiz"
   default_regime: "new"
+  # return_due_class (OPTIONAL): which return due date applies, one of
+  #   non_audit (31 Jul), non_audit_business (31 Aug from tax year 2026-27),
+  #   audit (31 Oct), transfer_pricing (30 Nov).
+  # return_due_class_by_ay overrides it for one year (keyed like regime_by_ay).
+  # When neither is set, the audit_case flags below decide: true is audit,
+  # false is non_audit. When both are set, the class wins.
+  # Here the class repeats what the audit_case flags below already say (audit,
+  # with 2025-26 as non_audit), so the dates are the same either way.
+  return_due_class: "audit"
+  return_due_class_by_ay:
+    "2025-26": "non_audit"
   # audit_case: the s.139(1) due date is 31 October rather than 31 July, which
   # changes 234A/234B/234C interest. Defaults to false when omitted. Use
   # audit_case_by_ay for a per-year override, e.g. only one AY was extended:

@@ -1335,30 +1335,60 @@ def build_taxes_paid(
 #: file omits common.filing_due_dates. The rules files live under untracked
 #: Data/, so a REQUIRED key would hard-fail every pre-existing book -- hence a
 #: fallback rather than a mandatory key. 31 July for non-audit individuals,
-#: 31 October for audit cases (audit_case flag on the entity). The various
-#: CBDT-extended dates are set per-AY in the rules file, not auto-detected;
-#: the filer can still override the resolved default on the workbook.
+#: 31 October for audit cases. The various CBDT-extended dates are set per-AY
+#: in the rules file, not auto-detected; the filer can still override the
+#: resolved default on the workbook.
 _DUE_DATE_FALLBACK = {"non_audit": (7, 31), "audit": (10, 31)}
+
+#: When a rules file has no key for a return due-date class, the class whose
+#: date applies instead. The two older rules files (AY2025-26, AY2026-27) carry
+#: only non_audit and audit, so a business filer with no audit keeps 31 July
+#: for those years and a transfer-pricing case keeps 31 October.
+_DUE_CLASS_FALLBACK = {"non_audit_business": "non_audit", "transfer_pricing": "audit"}
+
+
+def _due_class_key(due_class: str | None, audit_case: bool) -> str:
+    """The class to resolve: the explicit one, else the old audit_case flag."""
+    if due_class:
+        if due_class not in configs.DUE_CLASSES:
+            raise ValueError(f"unknown return due-date class {due_class!r}; one of {configs.DUE_CLASSES}")
+        return due_class
+    return "audit" if audit_case else "non_audit"
+
+
+def resolve_due_date_and_class(
+    rules: "rules_engine.RulesConfig | None", year_key: str, audit_case: bool = False,
+    due_class: str | None = None,
+) -> tuple[date, str]:
+    """(due date, class actually used). The class used differs from the one asked
+    for when the rules file has no key for it (see _DUE_CLASS_FALLBACK)."""
+    asked = _due_class_key(due_class, audit_case)
+    chain = [asked] + ([_DUE_CLASS_FALLBACK[asked]] if asked in _DUE_CLASS_FALLBACK else [])
+    specs = (rules.common.get("filing_due_dates") or {}) if rules is not None else {}
+    for key in chain:
+        spec = specs.get(key)
+        if spec:
+            try:
+                m, d = str(spec).split("-")
+                return date(int(year_key[:4]) + 1, int(m), int(d)), key
+            except (ValueError, TypeError):
+                pass          # malformed entry -- try the next class, then the fallback
+    used = chain[-1]
+    month, day = _DUE_DATE_FALLBACK[used]
+    return date(int(year_key[:4]) + 1, month, day), used
 
 
 def resolve_due_date(
     rules: "rules_engine.RulesConfig | None", year_key: str, audit_case: bool = False,
+    due_class: str | None = None,
 ) -> date:
     """Statutory furnishing due date, resolved from rules.common.filing_due_dates
-    (keys 'non_audit'/'audit', values 'MM-DD') with a hardcoded fallback. Nothing
-    hardcodes the date when the rules file supplies it; the fallback exists only
-    so a rules file predating the block still builds."""
-    key = "audit" if audit_case else "non_audit"
-    month, day = _DUE_DATE_FALLBACK[key]
-    if rules is not None:
-        spec = (rules.common.get("filing_due_dates") or {}).get(key)
-        if spec:
-            try:
-                m, d = str(spec).split("-")
-                month, day = int(m), int(d)
-            except (ValueError, TypeError):
-                pass          # malformed entry -- keep the statutory fallback
-    return date(int(year_key[:4]) + 1, month, day)
+    ('MM-DD' per class: non_audit, non_audit_business, audit, transfer_pricing)
+    with a hardcoded fallback. `due_class` wins; without it the old audit_case
+    flag picks audit or non_audit. Nothing hardcodes the date when the rules file
+    supplies it; the fallback exists only so a rules file predating the block
+    still builds."""
+    return resolve_due_date_and_class(rules, year_key, audit_case, due_class)[0]
 
 
 def cg_proviso_exclusions(
@@ -1414,8 +1444,10 @@ class Interest234Schedule:
     warnings: list = field(default_factory=list)
     computed: bool = False
     due_date_reason: str = ""        # descriptive wording for WHY this due date applies
-                                     # (audit cases only). Rendered next to the due-date
-                                     # label; never an input to the date itself.
+                                     # (anything but the plain 31 July class). Rendered next
+                                     # to the due-date label; never an input to the date.
+    due_class: str = ""              # the return due-date class the date came from (the one
+                                     # actually used, after any rules-file fallback)
 
 
 def build_interest_234(
@@ -1426,6 +1458,7 @@ def build_interest_234(
     rules: "rules_engine.RulesConfig | None" = None,
     audit_case: bool = False,
     audit_case_basis: str = "",
+    due_class: str | None = None,
 ) -> Interest234Schedule:
     """Assemble the inputs s.234A/B/C need out of the already-built model.
 
@@ -1443,7 +1476,10 @@ def build_interest_234(
     if year_key is None:
         return Interest234Schedule()
 
-    due = due_date or resolve_due_date(rules, year_key, audit_case)
+    if due_date:
+        due, used_class = due_date, ""
+    else:
+        due, used_class = resolve_due_date_and_class(rules, year_key, audit_case, due_class)
 
     # Creditable TDS/TCS. The book's own TDS lines are the fallback basis;
     # 26AS overrides them when present -- but ONLY for interest and dividend,
@@ -1527,17 +1563,20 @@ def build_interest_234(
             f"{unforeseeable[2]:,.2f} from December and {unforeseeable[3]:,.2f} from March."
         )
 
-    # Descriptive only, and only when the extended date actually applies: a
-    # 31 July filer has nothing to explain. `due_date=` passed explicitly
-    # overrides audit_case, so don't claim a reason for a date we didn't derive.
+    # Descriptive only, and only when a class other than the plain 31 July one
+    # applies: a 31 July filer has nothing to explain. `due_date=` passed
+    # explicitly overrides the class, so don't claim a reason for a date we
+    # didn't derive.
     reason = ""
-    if audit_case and due_date is None:
+    if used_class == "audit":
         reason = configs.audit_basis_label(audit_case_basis)
+    elif used_class in configs.DUE_CLASS_REASONS:
+        reason = configs.DUE_CLASS_REASONS[used_class]
 
     return Interest234Schedule(
         result=result, total=result.total, due_date=due,
         filing_date=filing_date, warnings=warnings, computed=True,
-        due_date_reason=reason,
+        due_date_reason=reason, due_class=used_class,
     )
 
 
@@ -1911,6 +1950,7 @@ def build_all_schedules(
     residency: str | None = None, filing_date: date | None = None,
     audit_case: bool = False, audit_case_basis: str = "",
     foreign_report=None, foreign_dividends_in_book: bool = False, firm_pan: str = "",
+    due_class: str | None = None,
 ) -> ITRModel:
     node_by_guid = _node_by_guid(tree)
     # ITR-06: never count the same foreign dividends from the book AND the
@@ -1956,6 +1996,7 @@ def build_all_schedules(
     interest = build_interest_234(
         computation, taxes_paid, year_key, filing_date, capital_gains=capital_gains,
         rules=rules, audit_case=audit_case, audit_case_basis=audit_case_basis,
+        due_class=due_class,
     )
 
     return ITRModel(

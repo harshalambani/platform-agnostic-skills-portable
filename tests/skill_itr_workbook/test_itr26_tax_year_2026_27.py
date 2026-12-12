@@ -206,12 +206,16 @@ def test_the_app_resolves_only_the_audit_and_non_audit_dates(rules_ty):
     assert sch.resolve_due_date(rules_ty, TAX_YEAR, audit_case=True) == date(2027, 10, 31)
 
 
-def test_the_new_due_date_keys_are_not_wired_into_the_resolver():
-    """Wiring 31 Aug / 30 Nov is a separate item; today only two keys are read."""
+def test_the_new_due_date_keys_are_wired_into_the_resolver(rules_ty):
+    """ITR-27 (supersedes the old 'not wired yet' pin): the four classes are the four
+    keys of common.filing_due_dates, the resolver reads each of them, and the
+    hardcoded fallback still holds only the two original dates."""
     import schedules as sch
-    import inspect
-    src = inspect.getsource(sch.resolve_due_date)
-    assert "non_audit_business" not in src and "transfer_pricing" not in src
+    import configs
+    assert set(configs.DUE_CLASSES) == set(rules_ty.common["filing_due_dates"])
+    for cls, want in (("non_audit", date(2027, 7, 31)), ("non_audit_business", date(2027, 8, 31)),
+                      ("audit", date(2027, 10, 31)), ("transfer_pricing", date(2027, 11, 30))):
+        assert sch.resolve_due_date(rules_ty, TAX_YEAR, due_class=cls) == want
     assert set(sch._DUE_DATE_FALLBACK) == {"non_audit", "audit"}
 
 
