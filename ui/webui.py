@@ -788,13 +788,18 @@ def _split_gnucash_skills(skills: list) -> dict[str, list]:
     return out
 
 
+def _skill_tabs(skills: list) -> None:
+    """One sub-tab per skill, each holding the skill's generic screen. Call inside gr.Tabs()."""
+    for _skill in skills:
+        with gr.Tab(_skill.display_name) as _t:
+            tab_generic.render(_skill, container_tab=_t)
+
+
 def _gnucash_group_body(group_skills: list):
     """Body for a GnuCash tab that holds skills as sub-tabs (UI-55)."""
     def _body(_t_outer, _skills=list(group_skills)):
         with gr.Tabs():
-            for _skill in _skills:
-                with gr.Tab(_skill.display_name) as _t:
-                    tab_generic.render(_skill, container_tab=_t)
+            _skill_tabs(_skills)
     return _body
 
 
@@ -952,9 +957,7 @@ def build_app(launch: bool = False, lazy: bool | None = None) -> gr.Blocks:
                                     # See _split_banks_tabs / _BANKS_TAB_ORDER:
                                     # every Banks skill renders before Review.
                                     _before_skills, _ = _split_banks_skills(_cat_skills)
-                                    for _skill in _before_skills:
-                                        with gr.Tab(_skill.display_name) as _t:
-                                            tab_generic.render(_skill, container_tab=_t)
+                                    _skill_tabs(_before_skills)
                                     with gr.Tab("Review") as _rt:
                                         tab_gnucash_review.render(container_tab=_rt)
                             # UI-01: Partner Compensation Reconciliation gets its
@@ -974,24 +977,18 @@ def build_app(launch: bool = False, lazy: bool | None = None) -> gr.Blocks:
                             if _partner_skills:
                                 def _partner_body(_t_outer, _partner_skills=_partner_skills):
                                     with gr.Tabs():
-                                        for _skill in _partner_skills:
-                                            with gr.Tab(_skill.display_name) as _t:
-                                                tab_generic.render(_skill, container_tab=_t)
+                                        _skill_tabs(_partner_skills)
                                 _lazy_group('Partner', _partner_body)
                             def _ic_body(_t_outer):
                                 with gr.Tabs():
                                     # The pairwise Reconcile is the primary tool
                                     # per the skills' own manifests; Matrix is
                                     # the optional all-family roll-up on it.
-                                    for _skill in _sort_intercompany(_grouped.get("intercompany", [])):
-                                        with gr.Tab(_skill.display_name) as _t:
-                                            tab_generic.render(_skill, container_tab=_t)
+                                    _skill_tabs(_sort_intercompany(_grouped.get("intercompany", [])))
                             _lazy_group('Inter-entity', _ic_body)
                             def _tds_body(_t_outer):
                                 with gr.Tabs():
-                                    for _skill in _grouped.get("26as", []):
-                                        with gr.Tab(_skill.display_name) as _t:
-                                            tab_generic.render(_skill, container_tab=_t)
+                                    _skill_tabs(_grouped.get("26as", []))
                                     with gr.Tab("Review") as _jt:
                                         tab_tds_journal_review.render(container_tab=_jt)
                             _lazy_group('26AS', _tds_body)
@@ -999,9 +996,7 @@ def build_app(launch: bool = False, lazy: bool | None = None) -> gr.Blocks:
                                 with gr.Tabs():
                                     # Order the KRChoksey sub-tabs by workflow
                                     # (Part I -> II -> III), not alphabetically.
-                                    for _skill in _sort_krc(_grouped.get("krc", [])):
-                                        with gr.Tab(_skill.display_name) as _t:
-                                            tab_generic.render(_skill, container_tab=_t)
+                                    _skill_tabs(_sort_krc(_grouped.get("krc", [])))
                                     with gr.Tab("Review") as _kt:
                                         tab_krc_gnucash_review.render(container_tab=_kt)
                             _lazy_group('KRChoksey', _krc_body)
@@ -1022,16 +1017,12 @@ def build_app(launch: bool = False, lazy: bool | None = None) -> gr.Blocks:
                                         # iterated once. Ranks >= 50 sort after it;
                                         # unknown skills land at 99 (last).
                                         _itr_before, _itr_after = _split_itr(_itr_skills)
-                                        for _skill in _itr_before:
-                                            with gr.Tab(_skill.display_name) as _t:
-                                                tab_generic.render(_skill, container_tab=_t)
+                                        _skill_tabs(_itr_before)
                                         with gr.Tab("Review Mapping") as _mt:
                                             tab_itr_mapping_review.render(container_tab=_mt)
                                         with gr.Tab("Advance Tax") as _at:
                                             tab_advance_tax.render(container_tab=_at)
-                                        for _skill in _itr_after:
-                                            with gr.Tab(_skill.display_name) as _t:
-                                                tab_generic.render(_skill, container_tab=_t)
+                                        _skill_tabs(_itr_after)
                                 _lazy_group('ITR', _itr_body)
                             # UI-55: Coverage and Year-End Close follow ITR. They stay
                             # in the lazy mechanism: both were built inside Banks'
@@ -1059,15 +1050,10 @@ def build_app(launch: bool = False, lazy: bool | None = None) -> gr.Blocks:
                         tab_generic.render(_cat_skills[0], container_tab=_ct)
                     else:
                         with gr.Tabs():
-                            for _skill in _cat_skills:
-                                with gr.Tab(_skill.display_name) as _t:
-                                    tab_generic.render(_skill, container_tab=_t)
+                            _skill_tabs(_cat_skills)
 
             # Fallback: uncategorised skills render as flat top-level tabs
-            for _skill in skills:
-                if _skill.category not in _known_cats:
-                    with gr.Tab(_skill.display_name) as _t:
-                        tab_generic.render(_skill, container_tab=_t)
+            _skill_tabs([_s for _s in skills if _s.category not in _known_cats])
 
             with gr.Tab("Help"):
                 tab_help.render(entries=help_page_order(skills_all))
