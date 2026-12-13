@@ -229,16 +229,20 @@ def _write_rules_yaml(rp: Path, rules: Dict[str, List[Dict]]) -> None:
         )
 
 
-def _migrate_legacy_year_stamped(rp: Path, yearless_stem: str) -> bool:
-    """Self-heal: if year-stamped sidecar(s) exist next to *rp* but the
-    year-less *rp* does not, merge them into *rp* and rename each consumed
-    legacy file to `*.migrated`.
+def _migrate_legacy_year_stamped(rp: Path, yearless_stem: str,
+                                 source_dir: Optional[Path] = None) -> bool:
+    """Self-heal: if year-stamped sidecar(s) exist next to *rp* (or, when
+    *source_dir* is given, in that folder) but the year-less *rp* does not,
+    merge them into *rp* and rename each consumed legacy file to `*.migrated`.
+
+    Only a file named exactly <yearless_stem><digits>_mapping_rules.yaml is
+    taken; a longer stem that merely starts with the same letters is not.
 
     Returns True if *rp* now exists as a result of migration.
     """
     if rp.exists():
         return False
-    parent = rp.parent
+    parent = source_dir if source_dir is not None else rp.parent
     if not parent.is_dir():
         return False
 
@@ -302,6 +306,12 @@ def load_rules(gnucash_file: str, config_path: str = None) -> Dict[str, List[Dic
     if not rp.exists():
         yearless_stem = _yearless_stem(Path(gnucash_file).stem)
         _migrate_legacy_year_stamped(rp, yearless_stem)
+        # YE-05: a year-stamped file left in the app settings folder (where a rules
+        # file used to land) is carried beside a real (non-temp) book the same way.
+        if not rp.exists() and config_path and not _is_temp_dir(Path(gnucash_file).parent):
+            settings_dir = Path(config_path).resolve().parent
+            if settings_dir != rp.parent.resolve():
+                _migrate_legacy_year_stamped(rp, yearless_stem, source_dir=settings_dir)
     if not rp.exists():
         return {}
     try:
