@@ -21,7 +21,6 @@ import copy
 import dataclasses
 import json
 import shutil
-import sys
 from datetime import date
 from pathlib import Path
 
@@ -32,9 +31,6 @@ SCRIPTS = ROOT / "src" / "agents" / "skill_itr_workbook" / "scripts"
 SRC = ROOT / "src"
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 RULES_DIR = ROOT / "bundling" / "canonical" / "itr" / "rules"
-for _p in (str(SRC), str(SCRIPTS), str(ROOT)):
-    if _p not in sys.path:
-        sys.path.insert(0, _p)
 
 import advance_tax as adv  # noqa: E402
 import advance_tax_last_year as ly_mod  # noqa: E402
