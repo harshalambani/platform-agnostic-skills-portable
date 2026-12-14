@@ -1,3 +1,10 @@
 # Advisories reviewed and accepted for the locked packages (AUD-15).
 # One advisory id per line (GHSA-..., PYSEC-..., CVE-...), then a "#" and the reason.
-# Starts empty on purpose: each id is added only after it has been reviewed.
+# Each id is added only after it has been reviewed.
+# DEP-12 (14 Dec 2026): orjson advisories with no fixed release (fixed in: none listed;
+# 3.13.0, the newest release, is affected too). Remove all four as soon as a fixed
+# orjson ships; tests fail once the lock's orjson moves past 3.13.0.
+PYSEC-2026-4403  # orjson: no fixed release yet (DEP-12)
+PYSEC-2026-4404  # orjson: no fixed release yet (DEP-12)
+PYSEC-2026-4405  # orjson: no fixed release yet (DEP-12)
+PYSEC-2026-4406  # orjson: no fixed release yet (DEP-12)
