@@ -77,6 +77,19 @@ OLDER_FORMAT_MESSAGE = (
 )
 
 
+#: How the full year of each recurring head is worked out (ITR-28).
+METHOD_RUN_RATE = "run_rate"      # this year's actuals run on (the original, and the default)
+METHOD_LAST_YEAR = "last_year"    # last year's full-year figure for each head
+METHODS = (METHOD_RUN_RATE, METHOD_LAST_YEAR)
+
+#: Heads that can start from last year. Capital gains are never one of them.
+LAST_YEAR_HEADS = ("salary", "remuneration", "rent", "interest")
+
+#: TDS types read from last year, each with the income it is a rate of this year.
+#: "dividend" is a rate of other_sources_other (dividend etc.), which is entered by hand.
+TDS_TYPES = ("salary", "remuneration", "rent", "interest", "dividend")
+
+
 class OlderFormatError(ValueError):
     """A saved estimate that was written by an older version of the app."""
 
@@ -102,6 +115,7 @@ class ProjectedHead:
     actual_to_date: float = 0.0
     one_off: float = 0.0
     change: float = 0.0
+    last_year: float = 0.0        # last year's full-year figure; read only by the last-year method
 
     def rest_of_year(self, factor: float) -> float:
         return (self.actual_to_date - self.one_off) * factor + self.change
@@ -139,6 +153,41 @@ class EstimateInput:
     # Advance tax paid: (date, signed amount) lines from the shared per-entity,
     # per-year paid list (advance_tax_paid.py). Never saved with the estimate.
     advance_tax_paid: list[tuple] = field(default_factory=list)
+
+    # ITR-28: the method switch and what the last-year method needs. A saved estimate
+    # that has none of these loads with the run-rate method and works as before.
+    method: str = METHOD_RUN_RATE
+    growth_pct: float = 0.0                        # one % applied to every head taken from last year
+    ly_source: dict = field(default_factory=dict)  # head -> "return" | "book" | "none" | "manual"
+    ly_tds: dict = field(default_factory=dict)     # TDS type (and "tcs", "unassigned") -> last year's amount
+    tds_rate_pct: dict = field(default_factory=dict)   # TDS type -> rate in % of that type's income
+
+    def head_full_year(self, name: str, factor: float) -> float:
+        """Full year of one of salary, remuneration, rent, interest. Under the
+        run-rate method this is exactly ProjectedHead.full_year; under the last-year method
+        it is last year's figure scaled by the one growth %, then the one-off and change boxes."""
+        head = getattr(self, name)
+        if self.method == METHOD_LAST_YEAR and name in LAST_YEAR_HEADS:
+            return head.last_year * (1.0 + self.growth_pct / 100.0) - head.one_off + head.change
+        return head.full_year(factor)
+
+    def _tds_base(self, tds_type: str, factor: float) -> float:
+        if tds_type == "dividend":
+            return self.other_sources_other
+        return self.head_full_year(tds_type, factor)
+
+    def tds_full_year(self, factor: float) -> float:
+        """The TDS that comes off the tax for the full year. Under the last-year method it is
+        each type's rate x this year's figure for that income, plus TCS and any TDS that could
+        not be assigned to a type (both at last year's amount) -- and it REPLACES the TDS to
+        date, which is not added. Under run-rate it is the TDS head's own full year."""
+        if self.method != METHOD_LAST_YEAR:
+            return self.tds.full_year(factor)
+        total = sum(
+            self.tds_rate_pct.get(t, 0.0) / 100.0 * self._tds_base(t, factor) for t in TDS_TYPES
+        )
+        total += self.ly_tds.get("tcs", 0.0) + self.ly_tds.get("unassigned", 0.0)
+        return total - self.tds.one_off + self.tds.change
 
     def day_factor(self) -> float:
         """days_remaining / days_elapsed for `as_of` within the FY."""
@@ -376,7 +425,7 @@ class AdvanceTaxEstimate:
 
     def full_year(self, head: str) -> float:
         """Full-year figure of one head: salary, remuneration, rent or interest."""
-        return getattr(self.input_data, head).full_year(self.factor)
+        return self.input_data.head_full_year(head, self.factor)
 
 
 def _next_instalment(input_data: EstimateInput, interest_result) -> dict:
@@ -400,8 +449,8 @@ def _estimate_regime(input_data: EstimateInput, regime: str, rules: rules_engine
     factor = input_data.day_factor()
 
     normal_income = (
-        input_data.salary.full_year(factor) + input_data.remuneration.full_year(factor)
-        + input_data.rent.full_year(factor) + input_data.interest.full_year(factor)
+        input_data.head_full_year("salary", factor) + input_data.head_full_year("remuneration", factor)
+        + input_data.head_full_year("rent", factor) + input_data.head_full_year("interest", factor)
         + input_data.other_sources_other + cg_tax.other_taxable
     )
     # New regime disallows most Chapter VI-A deductions (schedules.py's own
@@ -423,7 +472,7 @@ def _estimate_regime(input_data: EstimateInput, regime: str, rules: rules_engine
 
     # The credit for the whole year's TDS comes off the tax, not only the TDS
     # booked so far -- the tax is for the full year, so the credit must be too.
-    tax_due_on_returned_income = max(0.0, tax_block.tax_liability - input_data.tds.full_year(factor))
+    tax_due_on_returned_income = max(0.0, tax_block.tax_liability - input_data.tds_full_year(factor))
     cumulative_paid = _cumulative_advance_tax_paid(input_data.advance_tax_paid, input_data.fy)
     excluded_by_instalment, _any_undated = _cg_proviso_exclusions_by_item(
         input_data.capital_gains, rules, input_data.fy,
@@ -454,7 +503,7 @@ def build_estimate(input_data: EstimateInput, rules: rules_engine.RulesConfig) -
         undated_capital_gains=undated,
         undated_cg_amount=sum(i.amount for i in undated),
         advance_tax_cumulative_paid=_cumulative_advance_tax_paid(input_data.advance_tax_paid, input_data.fy),
-        factor=factor, tds_full_year=input_data.tds.full_year(factor),
+        factor=factor, tds_full_year=input_data.tds_full_year(factor),
         credit_warnings=_credit_window_warnings(input_data.advance_tax_paid, input_data.fy),
     )
 
@@ -497,6 +546,13 @@ def _estimate_input_to_dict(input_data: EstimateInput) -> dict:
             for i in input_data.capital_gains
         ],
         "deductions_via": input_data.deductions_via,
+        # ITR-28: kept in its own block so every older key above keeps its shape.
+        "last_year": {
+            "method": input_data.method, "growth_pct": input_data.growth_pct,
+            "heads": {h: getattr(input_data, h).last_year for h in LAST_YEAR_HEADS},
+            "source": dict(input_data.ly_source), "tds": dict(input_data.ly_tds),
+            "tds_rate_pct": dict(input_data.tds_rate_pct),
+        },
     }
 
 
@@ -507,7 +563,9 @@ def _estimate_input_from_dict(d: dict) -> EstimateInput:
             change=h.get("change", 0.0),
         )
 
-    return EstimateInput(
+    ly = d.get("last_year") if isinstance(d.get("last_year"), dict) else {}
+    method = ly.get("method") if ly.get("method") in METHODS else METHOD_RUN_RATE
+    est = EstimateInput(
         entity_name=d["entity_name"], fy=d["fy"], regime=d["regime"],
         status=d.get("status", "Individual"), dob=d.get("dob"), residency=d.get("residency"),
         as_of=date.fromisoformat(d["as_of"]),
@@ -524,7 +582,14 @@ def _estimate_input_from_dict(d: dict) -> EstimateInput:
             for item in d.get("capital_gains", [])
         ],
         deductions_via=d.get("deductions_via", 0.0),
+        method=method, growth_pct=float(ly.get("growth_pct", 0.0) or 0.0),
+        ly_source=dict(ly.get("source", {}) or {}), ly_tds=dict(ly.get("tds", {}) or {}),
+        tds_rate_pct=dict(ly.get("tds_rate_pct", {}) or {}),
     )
+    for h, v in (ly.get("heads", {}) or {}).items():
+        if h in LAST_YEAR_HEADS:
+            getattr(est, h).last_year = float(v or 0.0)
+    return est
 
 
 def save_estimate(name: str, input_data: EstimateInput, data_root: str | Path | None = None) -> Path:

@@ -73,6 +73,10 @@ _REGIME_CHOICES = ("old", "new")
 _GAIN_TYPES = ("STCG_111A", "LTCG_112A", "OTHER")
 
 _HEAD_NAMES = ("salary", "remuneration", "rent", "interest", "tds")
+_TYPE_RATE_LABELS = {
+    "salary": "Salary TDS", "remuneration": "Partner remuneration TDS (s.194T)",
+    "rent": "Rent TDS", "interest": "Interest TDS", "dividend": "Dividend TDS (s.194)",
+}
 _HEAD_LABELS = {
     "salary": "Salary",
     "remuneration": "Remuneration + interest on capital (PGBP)",
@@ -365,10 +369,25 @@ def _parse_cg_lines(text: str) -> tuple[list, list[str]]:
 
 # Field order shared by every function that returns/consumes the full form
 # tuple, so render()'s wiring and these helpers can't drift apart silently.
+_LY_HEADS = ("salary", "remuneration", "rent", "interest")      # same as advance_tax.LAST_YEAR_HEADS
+_TDS_TYPES = ("salary", "remuneration", "rent", "interest", "dividend")   # same as advance_tax.TDS_TYPES
+_METHOD_CHOICES = [
+    ("Run-rate from this year's actuals", "run_rate"),
+    ("Last year's full year", "last_year"),
+]
+# The ITR-28 fields: they sit at the END of the form so every earlier position is unchanged.
+_LY_FIELDS = (
+    "method", "growth_pct",
+    *(f"{h}_ly" for h in _LY_HEADS),
+    *(f"rate_{t}" for t in _TDS_TYPES),
+    "ly_tcs", "ly_unassigned", "ly_sources",
+)
+
 _FORM_FIELDS = (
     "entity_name", "fy", "regime", "status", "dob", "residency", "as_of",
     *(f"{h}_{box}" for h in _HEAD_NAMES for box in ("actual", "one_off", "change")),
     "other_sources_other", "deductions_via", "capital_gains_text",
+    *_LY_FIELDS,
 )
 
 
@@ -377,7 +396,21 @@ def _blank_form() -> tuple:
         "", "", "new", "Individual", "", "", datetime.date.today().isoformat(),
         *([0.0] * (3 * len(_HEAD_NAMES))),
         0.0, 0.0, "",
+        "run_rate", 0.0, *([0.0] * len(_LY_HEADS)), *([0.0] * len(_TDS_TYPES)), 0.0, 0.0, "",
     )
+
+
+def _sources_to_text(sources: dict) -> str:
+    return "\n".join(f"{h}: {sources[h]}" for h in _LY_HEADS if h in sources)
+
+
+def _sources_from_text(text: str) -> dict:
+    out = {}
+    for line in (text or "").splitlines():
+        head, sep, src = line.partition(":")
+        if sep and head.strip() in _LY_HEADS and src.strip():
+            out[head.strip()] = src.strip()
+    return out
 
 
 def _input_to_form(input_data) -> tuple:
@@ -391,6 +424,18 @@ def _input_to_form(input_data) -> tuple:
         *head_values,
         input_data.other_sources_other, input_data.deductions_via,
         _format_cg_lines(input_data.capital_gains),
+        *_ly_to_form(input_data),
+    )
+
+
+def _ly_to_form(input_data) -> tuple:
+    """The ITR-28 part of the form, in _LY_FIELDS order."""
+    return (
+        input_data.method, input_data.growth_pct,
+        *(getattr(input_data, h).last_year for h in _LY_HEADS),
+        *(input_data.tds_rate_pct.get(t, 0.0) for t in _TDS_TYPES),
+        input_data.ly_tds.get("tcs", 0.0), input_data.ly_tds.get("unassigned", 0.0),
+        _sources_to_text(input_data.ly_source),
     )
 
 
@@ -421,6 +466,16 @@ def _form_to_input(*values) -> tuple:
     cg_items, cg_errors = _parse_cg_lines(d["capital_gains_text"])
     errors.extend(f"Capital gains: {e}" for e in cg_errors)
 
+    method = d["method"] or "run_rate"
+    if method not in ("run_rate", "last_year"):
+        errors.append(f"Method {method!r} is not one of the two choices.")
+    growth = float(d["growth_pct"] or 0.0)
+    if not -100.0 <= growth <= 200.0:
+        errors.append("Growth or decline must be between -100 % and +200 %.")
+    rates = {t: float(d[f"rate_{t}"] or 0.0) for t in _TDS_TYPES}
+    if any(r < 0 for r in rates.values()):
+        errors.append("A TDS rate cannot be negative.")
+
     if errors:
         return None, errors
 
@@ -440,7 +495,13 @@ def _form_to_input(*values) -> tuple:
         other_sources_other=float(d["other_sources_other"] or 0.0),
         capital_gains=cg_items,
         deductions_via=float(d["deductions_via"] or 0.0),
+        method=method, growth_pct=growth,
+        ly_source=_sources_from_text(d["ly_sources"]),
+        ly_tds={"tcs": float(d["ly_tcs"] or 0.0), "unassigned": float(d["ly_unassigned"] or 0.0)},
+        tds_rate_pct=rates,
     )
+    for h in _LY_HEADS:
+        getattr(input_data, h).last_year = float(d[f"{h}_ly"] or 0.0)
     return input_data, []
 
 
@@ -667,6 +728,8 @@ def _handle_compute(*values):
         "### Done\n",
         f"**New regime tax liability:** {estimate.new_regime.tax_liability:,.2f}",
         f"**Old regime tax liability:** {estimate.old_regime.tax_liability:,.2f}",
+        *([f"**Method:** last year's full year, scaled by {input_data.growth_pct:g} %. The TDS to date is "
+           "not used; the full-year TDS below replaces it."] if input_data.method == "last_year" else []),
         f"**Full-year TDS taken off:** {estimate.tds_full_year:,.2f}",
         _paid_so_far_md(input_data, paid_lines),
         *_unsaved_box_warning(box_text, loaded, pair_key, paid_lines),
@@ -1095,7 +1158,121 @@ def _handle_prefill_from_book(
         msg += "\n\n" + no_book_note
     if foreign_lines:
         msg += "\n\n" + "\n".join(foreign_lines)
-    return (*_input_to_form(input_data), msg)
+    return (*_input_to_form(input_data)[:-len(_LY_FIELDS)], *_LY_NO_CHANGE, msg)
+
+
+# ---------------------------------------------------------------------------
+# ITR-28: start from last year's income.
+# ---------------------------------------------------------------------------
+
+def _ly_mod():
+    _paths.ensure_scripts("skill_itr_workbook")
+    import advance_tax_last_year  # noqa: PLC0415
+    return advance_tax_last_year
+
+
+def _prior_fy(fy: str) -> str:
+    """"2025-26" -> "2024-25"."""
+    start = int(fy.split("-")[0]) - 1
+    return f"{start}-{str(start + 1)[-2:]}"
+
+
+_LY_NO_CHANGE = tuple(gr.update() for _ in _LY_FIELDS)
+
+
+def _ly_refusal(msg: str):
+    return (*[gr.update() for _ in _LY_FIELDS], msg)
+
+
+def _ly_report(ly, flags: list, prior: str) -> str:
+    """Which source each head came from, and what had no figure, in plain words."""
+    mod = _ly_mod()
+    src = "the filed return" if ly.source == "return" else "last year's registered book"
+    lines = [f"Last year ({prior}) read from **{src}**. Nothing was written to any book or return."]
+    for h in _LY_HEADS:
+        v = ly.heads.get(h)
+        lines.append(
+            f"- {mod.HEAD_LABELS[h]}: " + (f"{v:,.2f}" if v is not None else "**no figure -- left at 0**")
+        )
+    if flags:
+        lines.append("")
+        lines.extend(f"- Flag: {f}" for f in flags)
+    return "\n".join(lines)
+
+
+def _handle_fetch_last_year(return_file, bs_html, entity_key, fy: str, regime: str):
+    """Fills the last-year boxes of the form. Refuses (changes nothing) when the return is for
+    another PAN or year. The registered book of last year is used ONLY when no return is given.
+    Reads only: nothing is written to the return, the book or any estimate."""
+    entity_key = (entity_key or "").strip()
+    fy = (fy or "").strip()
+    if not entity_key:
+        return _ly_refusal("Pick an entity first.")
+    err = _year_pick.check_chosen(fy) if fy else "Financial year is required"
+    if err:
+        return _ly_refusal(f"Financial year - {err}.")
+    prior = _prior_fy(fy)
+    mod = _ly_mod()
+    adv = _adv_mod()
+    try:
+        import configs  # noqa: PLC0415
+        entities = configs.load_entities(_config_mod.data_root_dir() / "itr" / "entities.yaml")
+    except Exception as e:
+        return _ly_refusal(f"The entity record could not be read ({e}), so last year cannot be tied to a PAN.")
+    entity = entities.get(entity_key)
+    if entity is None:
+        return _ly_refusal(f"Entity {entity_key!r} is not in the Entities list.")
+
+    if return_file is not None:
+        path = _find_in_upload_folder(return_file.name if hasattr(return_file, "name") else return_file)
+        if path is None:
+            return _ly_refusal("Could not locate the uploaded return -- try re-uploading.")
+        try:
+            import filed_return  # noqa: PLC0415
+            from agents.skill_ais_reconcile import reconcile_return as rr  # noqa: PLC0415
+            fr = filed_return.parse_filed_return(path, entity_key)
+        except Exception as e:
+            return _ly_refusal(f"The return could not be read: {e}")
+        problem = rr.check_return_guard(fr, getattr(entity, "pan", ""), prior)
+        if problem:
+            return _ly_refusal(problem.replace(" Return tie-out skipped.", "") + " Nothing was filled.")
+        ly = mod.from_return(fr)
+    else:
+        if bs_html is None:
+            return _ly_refusal(
+                "Give last year's filed return (the ITR JSON), or last year's balance-sheet export "
+                "to read last year's registered book."
+            )
+        from . import _entity_book  # noqa: PLC0415
+        book_path = _entity_book.resolve_for_ui(entity_key, prior)
+        if not book_path:
+            return _ly_refusal(f"No book is registered for {entity.name} FY {prior}; nothing was filled.")
+        bs_path = _find_in_upload_folder(bs_html.name if hasattr(bs_html, "name") else bs_html)
+        if bs_path is None:
+            return _ly_refusal("Could not locate the uploaded balance-sheet file -- try re-uploading.")
+        try:
+            import mapping as mapping_engine  # noqa: PLC0415
+            import parse_gnucash as pg  # noqa: PLC0415
+            import rules as rules_engine  # noqa: PLC0415
+            import schedules as sch  # noqa: PLC0415
+            from parse_eguile import parse_file  # noqa: PLC0415
+            tree = parse_file(str(bs_path))
+            book = pg.parse_book(book_path)
+            mapping_path = _find_by_name(
+                _config_mod.data_root_dir() / "itr" / "mappings", f"{entity_key}.mapping.yaml")
+            known_paths = {n.guid: n.path for n in tree.all_nodes() if n.guid}
+            loaded = (configs.load_mapping(mapping_path, known_paths=known_paths) if mapping_path
+                      else configs.MappingLoadResult(entries={}, warnings=[]))
+            result = mapping_engine.resolve_tree(tree, loaded)
+            rules = rules_engine.load_rules(
+                [_config_mod.data_root_dir() / "itr" / "rules", rules_engine.canonical_rules_dir()], prior)
+            ly = mod.from_book(result.resolved, sch._node_by_guid(tree), book, prior, rules, regime or "new")
+        except Exception as e:
+            return _ly_refusal(f"Last year's book could not be read: {e}")
+
+    scratch = adv.EstimateInput(entity_name=entity_key, fy=fy, regime=regime or "new")
+    flags = mod.apply(scratch, ly)
+    return (*_ly_to_form(scratch), _ly_report(ly, flags, prior))
 
 
 # ---------------------------------------------------------------------------
@@ -1149,12 +1326,52 @@ def render(container_tab=None) -> None:
             as_of = gr.Textbox(label="As of (YYYY-MM-DD)", value=datetime.date.today().isoformat())
 
     gr.Markdown(
+        "### How the full year is worked out\n"
+        "**Run-rate** is the original way: this year's actuals run on. **Last year's full year** starts "
+        "each head from last year's figure (read below), scaled by the one growth or decline %, then the "
+        "one-off and change boxes below are applied. In that mode the TDS to date is **not used**: the "
+        "full-year TDS is each type's rate x this year's figure for that income, plus TCS and any "
+        "unassigned TDS at last year's amount. Capital gains are never filled from last year."
+    )
+    method = gr.Radio(choices=_METHOD_CHOICES, value="run_rate", label="Method for this estimate")
+    growth_pct = gr.Slider(
+        minimum=-100, maximum=200, step=1, value=0,
+        label="Growth or decline on last year's figures, % (scales every head taken from last year)",
+    )
+    with gr.Accordion("Last year's figures (read the filed return, or last year's book)", open=False):
+        gr.Markdown(
+            "Give last year's **filed return (ITR JSON)**; it is checked for this entity's PAN and "
+            "last year's assessment year, and refused if it is another's. With no return, give last "
+            "year's **balance-sheet export** to read last year's registered book instead. Both are "
+            "only read. A head with no figure stays at 0 and is flagged -- it is never guessed."
+        )
+        ly_return_file = gr.File(label="Last year's filed return (ITR JSON)", file_types=[".json"])
+        ly_bs_html_file = gr.File(
+            label="Last year's balance-sheet HTML export (only used when no return is given)",
+            file_types=[".html", ".htm"],
+        )
+        ly_fetch_btn = gr.Button("Read last year's figures")
+        ly_report_md = gr.Markdown()
+    ly_boxes: dict[str, gr.Number] = {}
+    rate_boxes: dict[str, gr.Number] = {}
+    with gr.Row():
+        for _t in _TDS_TYPES:
+            rate_boxes[f"rate_{_t}"] = gr.Number(
+                label=f"{_TYPE_RATE_LABELS[_t]} -- rate % (last year's, editable)", value=0.0)
+    with gr.Row():
+        ly_tcs = gr.Number(label="TCS, last year's amount (counted as is)", value=0.0)
+        ly_unassigned = gr.Number(
+            label="TDS not assigned to a type, last year's amount (counted as is)", value=0.0)
+        ly_sources = gr.Textbox(label="Where each last-year figure came from", lines=4, interactive=False)
+
+    gr.Markdown(
         "### Recurring heads and TDS (actual to date, one-off, change)\n"
         "Each head runs on at its own pace: rest of year = (actual - one-off) x days remaining / "
         "days elapsed + change. **One-off** is the part of the actual that will not repeat; "
         "**change** is added (or, if negative, taken off) for the rest of the year. Leave both at 0 "
         "to run the head straight on. The full year is the actual plus the rest of the year, and the "
-        "**full-year TDS** is what comes off the tax."
+        "**full-year TDS** is what comes off the tax. Under the last-year method the **last year** box "
+        "is the starting figure instead (editable), and one-off and change are taken off and added after."
     )
     head_boxes: dict[str, gr.Number] = {}
     for head in _HEAD_NAMES:
@@ -1162,6 +1379,8 @@ def render(container_tab=None) -> None:
             head_boxes[f"{head}_actual"] = gr.Number(label=f"{_HEAD_LABELS[head]} -- actual to date", value=0.0)
             head_boxes[f"{head}_one_off"] = gr.Number(label=f"{_HEAD_LABELS[head]} -- one-off", value=0.0)
             head_boxes[f"{head}_change"] = gr.Number(label=f"{_HEAD_LABELS[head]} -- change", value=0.0)
+            if head in _LY_HEADS:
+                ly_boxes[f"{head}_ly"] = gr.Number(label=f"{_HEAD_LABELS[head]} -- last year's full year", value=0.0)
 
     with gr.Row():
         other_sources_other = gr.Number(label="Other sources (dividend etc., actual to date only)", value=0.0)
@@ -1218,6 +1437,8 @@ def render(container_tab=None) -> None:
         entity_name, fy, regime, status, dob, residency, as_of,
         *(head_boxes[f"{h}_{box}"] for h in _HEAD_NAMES for box in ("actual", "one_off", "change")),
         other_sources_other, deductions_via, capital_gains_text,
+        method, growth_pct, *(ly_boxes[f"{h}_ly"] for h in _LY_HEADS),
+        *(rate_boxes[f"rate_{t}"] for t in _TDS_TYPES), ly_tcs, ly_unassigned, ly_sources,
     ]
     assert len(form_components) == len(_FORM_FIELDS)
 
@@ -1266,6 +1487,12 @@ def render(container_tab=None) -> None:
         outputs=[run_status_md, download_btn, out_path_state],
     )
     open_folder_btn.click(fn=_open_output_folder, inputs=[out_path_state], outputs=[])
+
+    ly_fetch_btn.click(
+        fn=_handle_fetch_last_year,
+        inputs=[ly_return_file, ly_bs_html_file, entity_name, fy, regime],
+        outputs=[*form_components[-len(_LY_FIELDS):], ly_report_md],
+    )
 
     prefill_btn.click(
         fn=_handle_prefill_from_book,
