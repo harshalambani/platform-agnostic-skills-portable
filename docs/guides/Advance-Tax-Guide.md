@@ -138,13 +138,24 @@ counted at last year's amount and flagged, so you can check it.
 **The full-year TDS replaces the TDS to date.** It is never added to **TDS credited**.
 That figure is not used in this method, and the result says so.
 
-**Growth or decline on last year's figures, %** is one box (a slider and a number,
-from -100 to 200, starting at 0). It scales every head taken from last year, and the
-TDS follows it through the rates. For example, 10 makes each head 10% higher; -20
-makes it 20% lower. The **one-off** and **change** boxes are applied after it.
+**Growth or decline, per type.** Each head taken from last year has its own growth or
+decline % box, from -100 to 200, starting at 0: **Salary -- growth or decline %**,
+**Remuneration + interest on capital (PGBP) -- growth or decline %**, **House property
+(net) -- growth or decline %** and **Other-sources interest -- growth or decline %**.
+Each sits above that type's TDS rate box. Changing one type's % changes only that head,
+and only that type's TDS, which follows through its rate (rate x the scaled figure). The
+other types stay as they were.
+
+To give every type the same %, set **All heads -- growth or decline on last year's
+figures, %** and press **Apply to all**. That copies the number into each type's box.
+The All heads box does nothing by itself, and you can change any type's box afterwards.
+
+The **one-off** and **change** boxes are applied after the %.
+Capital gains and **Other sources** are never scaled.
 
 For example: last year's salary was 1,000,000 with 100,000 of TDS, a rate of 10%. With
-growth at 10, this year's salary is 1,100,000 and the expected TDS is 110,000.
+the salary % at 10, this year's salary is 1,100,000 and the expected salary TDS is 110,000.
+The other types are not changed.
 
 ### Other amounts
 
@@ -297,7 +308,7 @@ result says so in words rather than showing 0.00.
 
 On the computation sheets each head shows its full year, actual to date, one-off,
 change and rest of year. With **Last year's full year**, the sheet says so, with the
-growth % used, and the rest of year is the full year less the actual to date.
+growth % used (one figure if every type has the same, otherwise each), and the rest of year is the full year less the actual to date.
 
 ### Reading the instalment sheets
 
