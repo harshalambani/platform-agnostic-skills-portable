@@ -16,6 +16,9 @@ For one entity and one financial year it gives you:
   what is left to pay;
 - **flags** for capital gains that have no sale date.
 
+The full year of income can be projected from this year's pace, or started from last
+year's income (see **Method**, section 1).
+
 Manual entry works on its own. You do not need a GnuCash book or a mapping file.
 The figures in this guide are round, made-up examples.
 
@@ -73,6 +76,86 @@ flagged for being blank.
 
 The full-year TDS is what is taken off the tax liability to give the tax due, so the
 credit covers the whole year, the same as the tax does.
+
+### Method: run-rate or last year's full year
+
+**Method for this estimate** picks how the full year of each head is worked out. It
+is set for each estimate and saved with it.
+
+- **Run-rate from this year's actuals** is the default. It is the working described
+  above. Use it when this year has run for a while and looks like the rest of the
+  year will.
+- **Last year's full year** starts each head from last year's income instead. Use it
+  early in the year, when there is little to project from, or when last year is a
+  better guide than the months so far.
+
+Run-rate gives the same figures as before. Nothing changes until you switch the method.
+
+To use last year's full year, open **Last year's figures (read the filed return, or
+last year's book)**. Fill in **Entity** and **Financial year** first, then:
+
+1. Give **Last year's filed return (ITR JSON)** and press **Read last year's
+   figures**. The return is checked first. If it is for another PAN, or for a year
+   other than last year's assessment year, or is not a JSON file, it is refused, the
+   message says so, and **nothing is filled**.
+2. With no return, give **Last year's balance-sheet HTML export** instead. The figures
+   are then read from the entity's registered book for last year. Both are only read.
+   A refused return does not fall back to the book: fix the return, or leave it empty.
+
+These heads fill from last year, each as a full-year figure:
+
+| Head | Where it comes from |
+|------|---------------------|
+| **Salary** | Net salary on the return (after the standard deduction), not the gross. |
+| **Remuneration + interest on capital (PGBP)** | The business income total on the return. |
+| **House property (net)** | Income from house property. |
+| **Other-sources interest** | Savings, term deposit and other interest. Interest on an income tax refund is left out. |
+
+**Capital gains are never filled from last year.** Enter them as actuals, as always.
+**Other sources (dividend etc., actual to date only)** is not filled either.
+
+**Where each last-year figure came from** lists the source of each head. A head
+with no figure in the return or the book stays at 0 and is shown as **no figure --
+left at 0**. It is never guessed. A return for a simple individual form may not carry
+salary or house property, so those two can show no figure. Every head stays
+editable: type over the **... -- last year's full year** box under it.
+
+**TDS by income type.** In this method the TDS is not taken from **TDS credited**.
+Last year's TDS is split by type, turned into a rate on that type's income, and
+applied to this year's figure for the type:
+
+- salary, and section 192, go to **Salary TDS**;
+- section 194T goes to **Partner remuneration TDS (s.194T)**;
+- rent sections (194I, 194IB) go to **Rent TDS**;
+- interest sections (194A, 193) go to **Interest TDS**;
+- section 194 goes to **Dividend TDS (s.194)**, a rate on **Other sources**.
+
+A type with income but no TDS gets 0%. Each rate is shown in its **rate %** box and
+you can change it. **TCS, last year's amount** is its own line and is counted as it
+was. TDS that cannot be put under a type is the **TDS not assigned to a type** line,
+counted at last year's amount and flagged, so you can check it.
+
+**The full-year TDS replaces the TDS to date.** It is never added to **TDS credited**.
+That figure is not used in this method, and the result says so.
+
+**Growth or decline, per type.** Each head taken from last year has its own growth or
+decline % box, from -100 to 200, starting at 0: **Salary -- growth or decline %**,
+**Remuneration + interest on capital (PGBP) -- growth or decline %**, **House property
+(net) -- growth or decline %** and **Other-sources interest -- growth or decline %**.
+Each sits above that type's TDS rate box. Changing one type's % changes only that head,
+and only that type's TDS, which follows through its rate (rate x the scaled figure). The
+other types stay as they were.
+
+To give every type the same %, set **All heads -- growth or decline on last year's
+figures, %** and press **Apply to all**. That copies the number into each type's box.
+The All heads box does nothing by itself, and you can change any type's box afterwards.
+
+The **one-off** and **change** boxes are applied after the %.
+Capital gains and **Other sources** are never scaled.
+
+For example: last year's salary was 1,000,000 with 100,000 of TDS, a rate of 10%. With
+the salary % at 10, this year's salary is 1,100,000 and the expected salary TDS is 110,000.
+The other types are not changed.
 
 ### Other amounts
 
@@ -224,7 +307,8 @@ again if you want them counted. If nothing is recorded for the entity and year, 
 result says so in words rather than showing 0.00.
 
 On the computation sheets each head shows its full year, actual to date, one-off,
-change and rest of year.
+change and rest of year. With **Last year's full year**, the sheet says so, with the
+growth % used (one figure if every type has the same, otherwise each), and the rest of year is the full year less the actual to date.
 
 ### Reading the instalment sheets
 

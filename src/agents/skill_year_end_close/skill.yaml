@@ -90,9 +90,12 @@ help:
     copied or created, so a blank name that does not match your folders is
     caught. An entity with no registered book for the year is not
     part of year-end and nothing is created. Step 1 copies the final book to
-    the Drive year folder. Step 2 copies it into the next year's GnuCash
-    folder under the next year's name, registers it, and adds a Drive
-    shortcut. Step 3 is yours: close the books in the new year's book in
+    the Drive year folder, together with the two learned-rules files that sit
+    beside it (the mapping rules and the 26AS learnings). Step 2 copies the book into the next year's GnuCash
+    folder under the next year's name, carries the same two files beside the new book,
+    checks that the rule counts match, registers the book, and adds a Drive
+    shortcut. A learned-rules file is never overwritten: if a different one is already
+    there, step 1 saves the copy under a time-stamped name and step 2 leaves the file as it is and warns you. A file that is not there is simply skipped. Step 3 is yours: close the books in the new year's book in
     GnuCash. Step 4 opens the new book read-only and checks that every
     Income and Expense account is zero at 31 March and that closing entries
     dated 31 March exist; only then is the year marked done. Step 5 lists the
@@ -139,5 +142,7 @@ help:
       fix: "A book is open in GnuCash. Close GnuCash and run the step again."
     - problem: "It says no books - not part of year-end."
       fix: "The entity has no registered book for that year. Nothing was created."
+    - problem: "Step 2 says a learned-rules file is already there and differs."
+      fix: "The new book's folder already holds a mapping rules or 26AS learnings file that is not the same as the old book's. It was left as it is. Compare the two files, keep the one you want, and the new book will use that one."
     - problem: "Step 4 does not pass."
       fix: "Run the 31 March close in the new year's book, save, close GnuCash, and run step 4 again."
