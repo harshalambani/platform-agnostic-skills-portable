@@ -71,6 +71,11 @@ class FiledReturn:
     tcs_total: object = NOT_EXTRACTED
     tds_rows_extracted: bool = False       # False for a PDF: rows come back NOT-EXTRACTED
     return_not_extracted: list = field(default_factory=list)
+    # ITR-28: the return's business/profession income total (ITR-3 PartB-TI ProfBusGain
+    # TotProfBusGain). Kept apart from `heads` and `not_extracted_fields` on purpose, so
+    # nothing that reads those two (AIS Reconcile) sees a change. NOT_EXTRACTED when the
+    # return has no such figure.
+    business_income: object = NOT_EXTRACTED
 
 
 SUPPORTED_FORMS = ("ITR1", "ITR2", "ITR3")
@@ -390,6 +395,7 @@ def parse_filed_json(path: str | Path, entity_key: str) -> FiledReturn:
     )
     _extract_itr21(form, itr, fr)
     _collect_not_extracted(fr)
+    fr.business_income = _num_or_ne(_get(itr, "PartB-TI", "ProfBusGain", "TotProfBusGain"))
     return fr
 
 

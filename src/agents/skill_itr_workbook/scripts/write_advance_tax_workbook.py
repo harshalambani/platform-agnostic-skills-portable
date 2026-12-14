@@ -90,19 +90,30 @@ def _write_computation_sheet(ws, estimate: "adv.AdvanceTaxEstimate", regime_esti
     sw.cell(6, "Rest of year", bold=True)
     sw.row += 1
 
-    def head_row(label: str, head) -> None:
+    last_year = inp.method == adv.METHOD_LAST_YEAR
+
+    def head_row(label: str, head, name: str) -> None:
+        # Run-rate: the figures are exactly ProjectedHead's own. Last-year: the full year
+        # is the estimate's own figure (last year's, scaled, then one-off and change), and
+        # the rest of the year is what is left after the actual to date.
+        full = inp.tds_full_year(factor) if name == "tds" else inp.head_full_year(name, factor)
         sw.cell(1, label)
-        sw.cell(2, head.full_year(factor), number_format=INR_FORMAT)
+        sw.cell(2, full, number_format=INR_FORMAT)
         sw.cell(3, head.actual_to_date, number_format=INR_FORMAT)
         sw.cell(4, head.one_off, number_format=INR_FORMAT)
         sw.cell(5, head.change, number_format=INR_FORMAT)
-        sw.cell(6, head.rest_of_year(factor), number_format=INR_FORMAT)
+        sw.cell(6, (full - head.actual_to_date) if last_year else head.rest_of_year(factor),
+                number_format=INR_FORMAT)
         sw.row += 1
 
-    head_row("Salary", inp.salary)
-    head_row("Remuneration + interest on capital (PGBP)", inp.remuneration)
-    head_row("House property income", inp.rent)
-    head_row("Other-sources interest", inp.interest)
+    if last_year:
+        sw.cell(1, f"Method: last year's full year, scaled by {inp.growth_pct:g}% -- "
+                   "the actual to date is not used for the full year", bold=True)
+        sw.row += 1
+    head_row("Salary", inp.salary, "salary")
+    head_row("Remuneration + interest on capital (PGBP)", inp.remuneration, "remuneration")
+    head_row("House property income", inp.rent, "rent")
+    head_row("Other-sources interest", inp.interest, "interest")
     sw.label_value("Other sources (dividend etc., actual to date only)", estimate.input_data.other_sources_other)
     sw.blank()
     sw.label_value("Normal income (after VIA deductions)", regime_estimate.normal_income)
@@ -120,7 +131,7 @@ def _write_computation_sheet(ws, estimate: "adv.AdvanceTaxEstimate", regime_esti
     _bold(ws.cell(row=liability_row, column=1))
     _bold(ws.cell(row=liability_row, column=2))
     tds_row = sw.row
-    head_row("TDS credited (full year; this is what comes off the tax)", inp.tds)
+    head_row("TDS credited (full year; this is what comes off the tax)", inp.tds, "tds")
     sw.blank()
 
     sheet_name = ws.title
