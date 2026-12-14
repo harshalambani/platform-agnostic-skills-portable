@@ -1,0 +1,242 @@
+== eager ==
+Tabs
+  Tab 'Home'
+  Tab 'Bank Skills'
+  Tab 'Credit Card'
+    Tabs
+      Tab 'Credit Card — Sort PDFs'
+      Tab 'Credit Card — Transactions'
+  Tab 'GnuCash'
+    Tabs
+      Tab 'Banks'
+        Tabs
+          Tab 'Bank - Convert to GnuCash'
+          Tab 'Review'
+      Tab 'Credit Card'
+        Tabs
+          Tab 'Credit Card - Book Spends'
+      Tab 'Partner'
+        Tabs
+          Tab 'Partner Compensation Reconciliation'
+      Tab 'Inter-entity'
+        Tabs
+          Tab 'Inter-entity Reconcile'
+          Tab 'Inter-entity Matrix'
+      Tab '26AS'
+        Tabs
+          Tab 'Convert'
+          Tab 'Convert to GnuCash'
+          Tab 'Review'
+      Tab 'KRChoksey'
+        Tabs
+          Tab 'Convert'
+          Tab 'Reconcile'
+          Tab 'Convert to GnuCash'
+          Tab 'Review'
+      Tab 'ITR'
+        Tabs
+          Tab 'ITR Workbook'
+          Tab 'Review Mapping'
+          Tab 'Advance Tax'
+          Tab 'AIS Reconcile'
+          Tab 'MF Capital Gain Statement'
+      Tab 'Coverage'
+        Tabs
+          Tab 'Coverage Gap Detector'
+      Tab 'Year-End Close'
+        Tabs
+          Tab 'Year-End Close'
+      Tab 'Entities'
+        Tabs
+          Tab 'This entity'
+          Tab 'All entities'
+  Tab 'Other'
+    Tabs
+      Tab 'CSV Data Analyzer'
+      Tab 'Document Summarizer'
+      Tab 'MSG / Email Parser'
+      Tab 'Text Translator'
+  Tab 'Parser Generator'
+  Tab 'Skill Scaffolder'
+  Tab 'Help'
+  Tab 'History' id=history
+  Tab 'Settings' id=settings
+-- skills rendered, in call order --
+Bank Skills <- skill_bank_skills
+Credit Card — Sort PDFs <- CC Sort
+Credit Card — Transactions <- CC Transactions
+Bank - Convert to GnuCash <- gnucash_pipeline
+Credit Card - Book Spends <- CC Book Spends
+Partner Compensation Reconciliation <- partner_comp_recon
+Inter-entity Reconcile <- gnucash_intercompany
+Inter-entity Matrix <- gnucash_intercompany_matrix
+Convert <- 26AS
+Convert to GnuCash <- 26AS Journal
+Convert <- KRC Ledger
+Reconcile <- KRC Reconcile
+Convert to GnuCash <- KRC GnuCash
+ITR Workbook <- ITR Workbook
+AIS Reconcile <- AIS Reconcile
+MF Capital Gain Statement <- mf_cas
+Coverage Gap Detector <- gnucash_coverage
+Year-End Close <- year_end_close
+CSV Data Analyzer <- CSV Analyzer
+Document Summarizer <- summarize
+MSG / Email Parser <- MSG Parser
+Text Translator <- translate
+Parser Generator <- Parser Generator
+Skill Scaffolder <- Skill Scaffold
+-- deferred groups, in order --
+
+== lazy-unloaded ==
+Tabs
+  Tab 'Home'
+  Tab 'Bank Skills'
+  Tab 'Credit Card'
+    Tabs
+      Tab 'Credit Card — Sort PDFs'
+      Tab 'Credit Card — Transactions'
+  Tab 'GnuCash'
+    Tabs
+      Tab 'Banks'
+      Tab 'Credit Card'
+      Tab 'Partner'
+      Tab 'Inter-entity'
+      Tab '26AS'
+      Tab 'KRChoksey'
+      Tab 'ITR'
+      Tab 'Coverage'
+      Tab 'Year-End Close'
+      Tab 'Entities'
+  Tab 'Other'
+    Tabs
+      Tab 'CSV Data Analyzer'
+      Tab 'Document Summarizer'
+      Tab 'MSG / Email Parser'
+      Tab 'Text Translator'
+  Tab 'Parser Generator'
+  Tab 'Skill Scaffolder'
+  Tab 'Help'
+  Tab 'History' id=history
+  Tab 'Settings' id=settings
+-- skills rendered, in call order --
+Bank Skills <- skill_bank_skills
+Credit Card — Sort PDFs <- CC Sort
+Credit Card — Transactions <- CC Transactions
+CSV Data Analyzer <- CSV Analyzer
+Document Summarizer <- summarize
+MSG / Email Parser <- MSG Parser
+Text Translator <- translate
+Parser Generator <- Parser Generator
+Skill Scaffolder <- Skill Scaffold
+-- deferred groups, in order --
+Banks
+Credit Card
+Partner
+Inter-entity
+26AS
+KRChoksey
+ITR
+Coverage
+Year-End Close
+Entities
+
+== lazy-resolved ==
+Tabs
+  Tab 'Home'
+  Tab 'Bank Skills'
+  Tab 'Credit Card'
+    Tabs
+      Tab 'Credit Card — Sort PDFs'
+      Tab 'Credit Card — Transactions'
+  Tab 'GnuCash'
+    Tabs
+      Tab 'Banks'
+        Tabs
+          Tab 'Bank - Convert to GnuCash'
+          Tab 'Review'
+      Tab 'Credit Card'
+        Tabs
+          Tab 'Credit Card - Book Spends'
+      Tab 'Partner'
+        Tabs
+          Tab 'Partner Compensation Reconciliation'
+      Tab 'Inter-entity'
+        Tabs
+          Tab 'Inter-entity Reconcile'
+          Tab 'Inter-entity Matrix'
+      Tab '26AS'
+        Tabs
+          Tab 'Convert'
+          Tab 'Convert to GnuCash'
+          Tab 'Review'
+      Tab 'KRChoksey'
+        Tabs
+          Tab 'Convert'
+          Tab 'Reconcile'
+          Tab 'Convert to GnuCash'
+          Tab 'Review'
+      Tab 'ITR'
+        Tabs
+          Tab 'ITR Workbook'
+          Tab 'Review Mapping'
+          Tab 'Advance Tax'
+          Tab 'AIS Reconcile'
+          Tab 'MF Capital Gain Statement'
+      Tab 'Coverage'
+        Tabs
+          Tab 'Coverage Gap Detector'
+      Tab 'Year-End Close'
+        Tabs
+          Tab 'Year-End Close'
+      Tab 'Entities'
+        Tabs
+          Tab 'This entity'
+          Tab 'All entities'
+  Tab 'Other'
+    Tabs
+      Tab 'CSV Data Analyzer'
+      Tab 'Document Summarizer'
+      Tab 'MSG / Email Parser'
+      Tab 'Text Translator'
+  Tab 'Parser Generator'
+  Tab 'Skill Scaffolder'
+  Tab 'Help'
+  Tab 'History' id=history
+  Tab 'Settings' id=settings
+-- skills rendered, in call order --
+Bank Skills <- skill_bank_skills
+Credit Card — Sort PDFs <- CC Sort
+Credit Card — Transactions <- CC Transactions
+Bank - Convert to GnuCash <- gnucash_pipeline
+Credit Card - Book Spends <- CC Book Spends
+Partner Compensation Reconciliation <- partner_comp_recon
+Inter-entity Reconcile <- gnucash_intercompany
+Inter-entity Matrix <- gnucash_intercompany_matrix
+Convert <- 26AS
+Convert to GnuCash <- 26AS Journal
+Convert <- KRC Ledger
+Reconcile <- KRC Reconcile
+Convert to GnuCash <- KRC GnuCash
+ITR Workbook <- ITR Workbook
+AIS Reconcile <- AIS Reconcile
+MF Capital Gain Statement <- mf_cas
+Coverage Gap Detector <- gnucash_coverage
+Year-End Close <- year_end_close
+CSV Data Analyzer <- CSV Analyzer
+Document Summarizer <- summarize
+MSG / Email Parser <- MSG Parser
+Text Translator <- translate
+Parser Generator <- Parser Generator
+Skill Scaffolder <- Skill Scaffold
+-- deferred groups, in order --
+Banks
+Credit Card
+Partner
+Inter-entity
+26AS
+KRChoksey
+ITR
+Coverage
+Year-End Close
+Entities
