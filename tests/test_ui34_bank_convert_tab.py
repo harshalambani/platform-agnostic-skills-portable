@@ -22,9 +22,22 @@ def test_banks_pipeline_is_renamed_and_other_tabs_are_not():
     assert _dn("skill_krc_gnucash") == "Convert to GnuCash"
 
 
+def _krc_order_is_right(rank, spec_rank):
+    return rank == {"Convert": 0, "Reconcile": 1, "Convert to GnuCash": 2} and \
+        dict(spec_rank) == rank
+
+
 def test_krchoksey_order_is_unchanged():
-    text = (ROOT / "ui" / "webui.py").read_text(encoding="utf-8")
-    assert re.search(r'_KRC_ORDER = \{"Convert": 0,\s*"Reconcile": 1,\s*"Convert to GnuCash": 2\}', text)
+    # DBT-02: the rank table moved from ui/webui.py into the tab spec, ui/_tabspec.py.
+    from ui import _tabspec
+    assert _krc_order_is_right(_tabspec.KRC_RANK, _tabspec.group("KRChoksey").rank)
+
+
+def test_a_changed_krchoksey_rank_is_caught():  # NEGATIVE
+    from ui import _tabspec
+    spec_rank = _tabspec.group("KRChoksey").rank
+    assert not _krc_order_is_right({**_tabspec.KRC_RANK, "Reconcile": 5}, spec_rank)
+    assert not _krc_order_is_right(_tabspec.KRC_RANK, spec_rank[:-1])
 
 
 def test_bank_convert_renders_first_even_when_discovered_late():

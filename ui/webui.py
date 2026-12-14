@@ -150,6 +150,7 @@ from ui import _help as _help_mod  # noqa: E402
 from ui import _splash  # noqa: E402
 from ui import _firstwindow  # noqa: E402
 from ui import _lazy_tabs  # noqa: E402
+from ui import _tabspec  # noqa: E402
 from ui import _update  # noqa: E402
 
 # Skill registry — auto-discovers agents/*/skill.yaml.
@@ -528,14 +529,13 @@ def _setup_warning_log() -> Path | None:
     return log_path
 
 
-# Rank map for the GnuCash "Banks" sub-tab row. Skills with rank < 50 render
-# before the hand-written "Review" tab (the import workflow itself). Nothing is
-# ranked >= 50 today, so nothing renders after Review: Coverage Gap Detector,
-# the one skill that used to, has its own "Coverage" tab (_GNUCASH_TAB_OF).
-# Unknown/future skills default to rank 0 and land before Review.
-# build_app draws only the "before" list; adding a rank >= 50 needs a render
-# loop after Review there too (a test guards this).
-_BANKS_TAB_ORDER = {"Bank - Convert to GnuCash": -10}
+# DBT-02: the tab tree is declared once, in ui/_tabspec.py (which tabs, their order,
+# which skills sit where and where the hand-written screens go). The names below are
+# the views of that declaration the rest of the app and the tests read.
+#
+# Banks: skills ranked < 50 draw before the hand-written "Review" tab, the rest after
+# it. Nothing is ranked >= 50 today. Unknown/future skills default to rank 0.
+_BANKS_TAB_ORDER = _tabspec.BANKS_RANK
 
 
 def _banks_tab_rank(display_name: str) -> int:
@@ -555,124 +555,30 @@ def _split_banks_tabs(display_names: list[str]) -> tuple[list[str], list[str]]:
     return before, after
 
 
-# UI-55: the GnuCash second row, in display order. Every "gnucash"-category
-# skill used to default into "Banks"; three of them are not bank-import steps
-# and now get a tab of their own. The tab name is what the user sees in the row.
-GNUCASH_ROW = (
-    "Banks", "Credit Card", "Partner", "Inter-entity", "26AS",
-    "KRChoksey", "ITR", "Coverage", "Year-End Close", "Entities",
-)
+# UI-55: the GnuCash second row, in display order, and the display name of a
+# "gnucash"-category skill -> the GnuCash tab that holds it (anything else: Banks).
+GNUCASH_ROW = _tabspec.GNUCASH_ROW
+_GNUCASH_TAB_OF = dict(_tabspec.CLAIMED)
 
-# display_name of a "gnucash"-category skill -> the GnuCash tab that holds it.
-# Anything not listed here stays in "Banks" (the default, rank 0).
-_GNUCASH_TAB_OF = {
-    "Credit Card - Book Spends": "Credit Card",
-    "Coverage Gap Detector": "Coverage",
-    "Year-End Close": "Year-End Close",
-}
-
-
-# Top-level tab groups, in tab order: (category key, tab label). Module level so the
-# Home launch pad and build_app read the SAME list. "Bank Skills" (not "Banks")
-# because GnuCash > Banks is a different tab: this one holds the individual
+# Top-level tab groups, in tab order: (category key, tab label). "Bank Skills" (not
+# "Banks") because GnuCash > Banks is a different tab: this one holds the individual
 # per-bank statement parsers, that one holds the end-to-end book pipeline.
-GROUP_ORDER = [
-    ("banks",       "Bank Skills"),
-    ("credit_card", "Credit Card"),
-    ("26as",        "26AS"),
-    ("gnucash",     "GnuCash"),
-    ("utilities",   "Other"),
-]
+GROUP_ORDER = _tabspec.GROUP_ORDER
 
 # Categories with no top-level tab of their own: each is a sub-tab of GnuCash
-# (category key -> the sub-tab's name). "26as" is in GROUP_ORDER too, but it is
-# skipped there for the same reason.
-_GNUCASH_NESTED_CATEGORIES = {
-    "26as": "26AS",
-    "krc": "KRChoksey",
-    "intercompany": "Inter-entity",
-    "itr": "ITR",
-    "partner": "Partner",
-}
+# (category key -> the sub-tab's name).
+_GNUCASH_NESTED_CATEGORIES = _tabspec.NESTED_CATEGORIES
 
 # Launch-pad group name for a category that renders as flat top-level tabs.
 _FLAT_CATEGORY_GROUP = {"dev": "Developer"}
 
 
-# Per-tab skill order inside the GnuCash sub-tabs. Module level so build_app and
-# app_tab_order() read the SAME ranks (UI-54 follow-up).
-_IC_ORDER = {"Inter-entity Reconcile": 0, "Inter-entity Matrix": 1}
-# KRChoksey sub-tabs follow the workflow (Part I -> II -> III), not the alphabet.
-_KRC_ORDER = {"Convert": 0, "Reconcile": 1, "Convert to GnuCash": 2}
-# ITR: ranks < 50 render before the hand-written "Review Mapping" / "Advance Tax" tabs,
-# ranks >= 50 after them; unknown skills land at 99 (after).
-_ITR_ORDER = {"ITR Workbook": 0, "AIS Reconcile": 50, "MF Capital Gain Statement": 60}
-
-
-def _sort_intercompany(skills: list) -> list:
-    return sorted(skills, key=lambda s: _IC_ORDER.get(s.display_name, 99))
-
-
-def _sort_krc(skills: list) -> list:
-    return sorted(skills, key=lambda s: _KRC_ORDER.get(s.display_name, 99))
-
-
-def _split_itr(skills: list) -> tuple[list, list]:
-    """(before "Review Mapping", after "Advance Tax") for the ITR sub-tab."""
-    ordered = sorted(skills, key=lambda s: _ITR_ORDER.get(s.display_name, 99))
-    return ([s for s in ordered if _ITR_ORDER.get(s.display_name, 99) < 50],
-            [s for s in ordered if _ITR_ORDER.get(s.display_name, 99) >= 50])
-
-
-def _split_banks_skills(skills: list) -> tuple[list, list]:
-    """(before "Review", after "Review") skills of GnuCash > Banks, keyed by display name
-    exactly as the tab body builds them."""
-    by_name = {s.display_name: s for s in skills}
-    before, after = _split_banks_tabs(list(by_name))
-    return [by_name[n] for n in before], [by_name[n] for n in after]
-
-
 def app_tab_order(skills: list) -> list[tuple]:
     """UI-54: [(skill, tab path)] for every visible skill, in the order the app draws its
-    tabs. The ONE place that knows the nesting and order rules: GROUP_ORDER, GNUCASH_ROW,
-    _GNUCASH_TAB_OF, the per-tab orders above, "a group with exactly one skill renders
-    flat" and the flat fallback tabs. build_app reads the same tables; a test walks the
-    built app and compares. The tab path is what the user clicks, e.g.
+    tabs. Read off the same tree build_app draws (ui/_tabspec.py), so the two cannot
+    disagree. The tab path is what the user clicks, e.g.
     ("GnuCash", "Credit Card", "Credit Card - Book Spends"). Pass visible skills. Pure."""
-    grouped: dict[str, list] = {}
-    for s in skills:
-        grouped.setdefault(s.category, []).append(s)
-    out: list[tuple] = []
-    for key, label in GROUP_ORDER:
-        if key in _GNUCASH_NESTED_CATEGORIES:
-            continue                                   # drawn under GnuCash
-        cat = grouped.get(key, [])
-        if key == "gnucash":
-            gc = _split_gnucash_skills(cat)
-            before, after = _split_banks_skills(gc["Banks"])
-            itr_before, itr_after = _split_itr(grouped.get("itr", []))
-            tabs = [
-                ("Banks", before + after),
-                ("Credit Card", gc["Credit Card"]),
-                ("Partner", grouped.get("partner", [])),
-                ("Inter-entity", _sort_intercompany(grouped.get("intercompany", []))),
-                ("26AS", grouped.get("26as", [])),
-                ("KRChoksey", _sort_krc(grouped.get("krc", []))),
-                ("ITR", itr_before + itr_after),
-                ("Coverage", gc["Coverage"]),
-                ("Year-End Close", gc["Year-End Close"]),
-            ]
-            by_tab = dict(tabs)
-            for tab in GNUCASH_ROW:
-                for s in by_tab.get(tab, []):
-                    out.append((s, (label, tab, s.display_name)))
-        elif len(cat) == 1:
-            out.append((cat[0], (label,)))
-        else:
-            out.extend((s, (label, s.display_name)) for s in cat)
-    known = {k for k, _ in GROUP_ORDER} | set(_GNUCASH_NESTED_CATEGORIES)
-    out.extend((s, (s.display_name,)) for s in skills if s.category not in known)
-    return out
+    return _tabspec.tab_order(_tabspec.resolve(skills))
 
 
 #: LEG-15: the Advance Tax screen is hand-written (no skill manifest), so its Help page is a
@@ -686,8 +592,9 @@ ADVANCE_TAX_GUIDE_PAGE = _help_mod.GuidePage(
 
 def _is_after_advance_tax(s, path: tuple) -> bool:
     """True for an ITR sub-tab skill drawn AFTER the hand-written Advance Tax tab."""
+    itr = _tabspec.group("ITR")
     return (path[:2] == ("GnuCash", "ITR")
-            and _ITR_ORDER.get(s.display_name, 99) >= 50)
+            and _tabspec.rank_of(itr, s.display_name) >= itr.split)
 
 
 def help_page_order(skills_all: list) -> list[tuple[str, object]]:
@@ -788,18 +695,24 @@ def _split_gnucash_skills(skills: list) -> dict[str, list]:
     return out
 
 
-def _skill_tabs(skills: list) -> None:
-    """One sub-tab per skill, each holding the skill's generic screen. Call inside gr.Tabs()."""
-    for _skill in skills:
-        with gr.Tab(_skill.display_name) as _t:
-            tab_generic.render(_skill, container_tab=_t)
+def _draw_leaves(leaves: list, screens: dict) -> None:
+    """One sub-tab per leaf: a skill's generic screen, or a hand-written screen. Call inside gr.Tabs()."""
+    for _leaf in leaves:
+        with gr.Tab(_leaf.label) as _t:
+            if _leaf.skill is not None:
+                tab_generic.render(_leaf.skill, container_tab=_t)
+            else:
+                screens[_leaf.screen](_t)
 
 
-def _gnucash_group_body(group_skills: list):
-    """Body for a GnuCash tab that holds skills as sub-tabs (UI-55)."""
-    def _body(_t_outer, _skills=list(group_skills)):
+def _group_body(group, screens: dict):
+    """Body of a GnuCash row tab: its leaves as sub-tabs, or one screen drawn straight in."""
+    def _body(_t_outer, _group=group):
+        if _group.direct:
+            screens[_group.direct](_t_outer)
+            return
         with gr.Tabs():
-            _skill_tabs(_skills)
+            _draw_leaves(_group.leaves, screens)
     return _body
 
 
@@ -849,28 +762,8 @@ def build_app(launch: bool = False, lazy: bool | None = None) -> gr.Blocks:
     tab_settings.reset_deferred_status_panels()
     tab_home.reset_deferred_home_panels()
 
-    # ── Grouped navigation ──────────────────────────────────────────────────
-    # Ordered list of (category_key, tab_label). Skills within each group
-    # appear as sub-tabs; a group with exactly one skill renders flat (no nesting).
-    # Skills whose category is not in GROUP_ORDER appear as flat top-level tabs.
-    from collections import defaultdict  # noqa: PLC0415
-
-    # "krc", "intercompany" and "partner" have no top-level GROUP_ORDER entry
-    # of their own — "krc" is nested as a "KRChoksey" sub-tab, "intercompany"
-    # as an "Inter-entity" sub-tab, and "partner" as a "Partner" sub-tab
-    # (UI-01: moved out of "ITR", between "Banks" and "Inter-entity" — it
-    # reconciles the partner's own compensation, not a return), all inside
-    # "gnucash" (see below). "itr" is likewise nested inside "gnucash" as its
-    # own "ITR" sub-tab (mirroring "Banks"), containing "ITR Workbook",
-    # "Review Mapping" and "AIS Reconcile" as sub-sub-tabs, rather than
-    # getting a flat top-level tab. Exclude them here too, otherwise the
-    # fallback loop at the end of this function (for skills whose category
-    # isn't in _known_cats) renders them a second time as flat top-level tabs.
-    _known_cats = {k for k, _ in GROUP_ORDER} | set(_GNUCASH_NESTED_CATEGORIES)
-
-    _grouped = defaultdict(list)
-    for _s in skills:
-        _grouped[_s.category].append(_s)
+    # The tab tree (ui/_tabspec.py): what to draw, in order.
+    _tree = _tabspec.resolve(skills)
 
     # Presentation mode decides the header + quit affordance. Resolve it BEFORE
     # constructing the Blocks so the Exit button is gated correctly: in native-
@@ -927,140 +820,45 @@ def build_app(launch: bool = False, lazy: bool | None = None) -> gr.Blocks:
                 else:
                     body(_gt)
 
+        # How each named screen in the tree is drawn.
+        _screens = {
+            "home": lambda t: tab_home.render(
+                skills=skills, home_tab=t, main_tabs=_main_tabs,
+                skill_groups=launch_pad_groups(skills),
+                display_names={**{s.name: s.display_name for s in skills_all},
+                               **skill_labels(skills)}),
+            "help": lambda t: tab_help.render(entries=help_page_order(skills_all)),
+            "history": lambda t: tab_history.render(),
+            "settings": lambda t: tab_settings.render(),
+            "banks_review": lambda t: tab_gnucash_review.render(container_tab=t),
+            "tds_review": lambda t: tab_tds_journal_review.render(container_tab=t),
+            "krc_review": lambda t: tab_krc_gnucash_review.render(container_tab=t),
+            "itr_mapping_review": lambda t: tab_itr_mapping_review.render(container_tab=t),
+            "advance_tax": lambda t: tab_advance_tax.render(container_tab=t),
+            "entities": lambda t: tab_itr_entities.render(container_tab=t),
+        }
+        _tab_ids = {"history": tab_home.HISTORY_TAB_ID, "settings": tab_home.SETTINGS_TAB_ID}
+
         with gr.Tabs() as _main_tabs:
-            with gr.Tab("Home") as _home_t:
-                tab_home.render(
-                    skills=skills, home_tab=_home_t, main_tabs=_main_tabs,
-                    skill_groups=launch_pad_groups(skills),
-                    display_names={**{s.name: s.display_name for s in skills_all},
-                                   **skill_labels(skills)})
-
-            for _cat_key, _cat_label in GROUP_ORDER:
-                # 26AS is no longer a top-level tab — it's nested under GnuCash.
-                if _cat_key == "26as":
-                    continue
-
-                _cat_skills = _grouped.get(_cat_key, [])
-
-                # GnuCash is a container: a "Banks" sub-tab (Convert to GnuCash
-                # + Review), an "Inter-entity" sub-tab (Reconcile + Matrix), a
-                # "26AS" sub-tab (Convert + Convert to GnuCash + Review), a
-                # "KRChoksey" sub-tab, an "ITR" sub-tab (ITR Workbook + Review
-                # Mapping + AIS Reconcile), and an app-wide "Entities" sub-tab
-                # last. Every group ends in a "Review" tab.
-                if _cat_key == "gnucash":
-                    with gr.Tab(_cat_label):
+            for _top in _tree:
+                if _top.kind == "screen":
+                    _kw = {"id": _tab_ids[_top.screen]} if _top.screen in _tab_ids else {}
+                    with gr.Tab(_top.label, **_kw) as _t:
+                        _screens[_top.screen](_t)
+                elif _top.kind == "container":
+                    # GnuCash: its row of groups, each built after the page is drawn
+                    # (see _lazy_group), in the order the spec lists them.
+                    with gr.Tab(_top.label):
                         with gr.Tabs():
-                            _gc = _split_gnucash_skills(_cat_skills)
-                            def _banks_body(_t_outer, _cat_skills=_gc["Banks"]):
-                                with gr.Tabs():
-                                    # See _split_banks_tabs / _BANKS_TAB_ORDER:
-                                    # every Banks skill renders before Review.
-                                    _before_skills, _ = _split_banks_skills(_cat_skills)
-                                    _skill_tabs(_before_skills)
-                                    with gr.Tab("Review") as _rt:
-                                        tab_gnucash_review.render(container_tab=_rt)
-                            # UI-01: Partner Compensation Reconciliation gets its
-                            # own sub-tab, between "Banks" and "Inter-entity" — it
-                            # reconciles the partner's own pay against the bank,
-                            # 26AS and the Advisory, not a return, so "ITR" (a
-                            # collection of return-building tools) was the wrong
-                            # home for it.
-                            _lazy_group('Banks', _banks_body)
-                            # UI-55: row order is GNUCASH_ROW. Credit Card, Coverage
-                            # and Year-End Close are built like Banks: a tab holding
-                            # a group of skills as sub-tabs (see _gnucash_group_body).
-                            if _gc["Credit Card"]:
-                                _lazy_group('Credit Card',
-                                            _gnucash_group_body(_gc["Credit Card"]))
-                            _partner_skills = _grouped.get("partner", [])
-                            if _partner_skills:
-                                def _partner_body(_t_outer, _partner_skills=_partner_skills):
-                                    with gr.Tabs():
-                                        _skill_tabs(_partner_skills)
-                                _lazy_group('Partner', _partner_body)
-                            def _ic_body(_t_outer):
-                                with gr.Tabs():
-                                    # The pairwise Reconcile is the primary tool
-                                    # per the skills' own manifests; Matrix is
-                                    # the optional all-family roll-up on it.
-                                    _skill_tabs(_sort_intercompany(_grouped.get("intercompany", [])))
-                            _lazy_group('Inter-entity', _ic_body)
-                            def _tds_body(_t_outer):
-                                with gr.Tabs():
-                                    _skill_tabs(_grouped.get("26as", []))
-                                    with gr.Tab("Review") as _jt:
-                                        tab_tds_journal_review.render(container_tab=_jt)
-                            _lazy_group('26AS', _tds_body)
-                            def _krc_body(_t_outer):
-                                with gr.Tabs():
-                                    # Order the KRChoksey sub-tabs by workflow
-                                    # (Part I -> II -> III), not alphabetically.
-                                    _skill_tabs(_sort_krc(_grouped.get("krc", [])))
-                                    with gr.Tab("Review") as _kt:
-                                        tab_krc_gnucash_review.render(container_tab=_kt)
-                            _lazy_group('KRChoksey', _krc_body)
-                            _itr_skills = _grouped.get("itr", [])
-                            if _itr_skills:
-                                def _itr_body(_t_outer, _itr_skills=_itr_skills):
-                                    with gr.Tabs():
-                                        # Every skill in the "itr" category gets a
-                                        # sub-tab. This used to render _itr_skills[0]
-                                        # only, which silently hid AIS Reconcile from
-                                        # the UI from the day it shipped (85e0100).
-                                        #
-                                        # Workflow order: build the workbook, fix its
-                                        # account mapping, then reconcile against the
-                                        # AIS last -- so the hand-written "Review Mapping"
-                                        # tab renders BETWEEN the skills, which is why
-                                        # the skill list is split around it rather than
-                                        # iterated once. Ranks >= 50 sort after it;
-                                        # unknown skills land at 99 (last).
-                                        _itr_before, _itr_after = _split_itr(_itr_skills)
-                                        _skill_tabs(_itr_before)
-                                        with gr.Tab("Review Mapping") as _mt:
-                                            tab_itr_mapping_review.render(container_tab=_mt)
-                                        with gr.Tab("Advance Tax") as _at:
-                                            tab_advance_tax.render(container_tab=_at)
-                                        _skill_tabs(_itr_after)
-                                _lazy_group('ITR', _itr_body)
-                            # UI-55: Coverage and Year-End Close follow ITR. They stay
-                            # in the lazy mechanism: both were built inside Banks'
-                            # lazy body before, so building them eagerly would add
-                            # start-up work for no benefit.
-                            for _tab_name in ("Coverage", "Year-End Close"):
-                                if _gc[_tab_name]:
-                                    _lazy_group(_tab_name,
-                                                _gnucash_group_body(_gc[_tab_name]))
-                            # Entities is master data for the WHOLE app, not an
-                            # ITR sub-feature: entities.yaml feeds the Entity
-                            # dropdown on Banks, Inter-entity, 26AS, KRChoksey
-                            # and ITR alike, and its books: registry is what
-                            # auto-fills every GnuCash book field. Kept last so
-                            # the workflow tabs stay in reading order.
-                            def _entities_body(_et):
-                                tab_itr_entities.render(container_tab=_et)
-                            _lazy_group("Entities", _entities_body)
-                    continue
-
-                if not _cat_skills:
-                    continue
-                with gr.Tab(_cat_label) as _ct:
-                    if len(_cat_skills) == 1:
-                        tab_generic.render(_cat_skills[0], container_tab=_ct)
-                    else:
+                            for _g in _top.groups:
+                                _lazy_group(_g.label, _group_body(_g, _screens))
+                elif _top.kind == "skill":
+                    with gr.Tab(_top.label) as _t:
+                        tab_generic.render(_top.skill, container_tab=_t)
+                else:
+                    with gr.Tab(_top.label):
                         with gr.Tabs():
-                            _skill_tabs(_cat_skills)
-
-            # Fallback: uncategorised skills render as flat top-level tabs
-            _skill_tabs([_s for _s in skills if _s.category not in _known_cats])
-
-            with gr.Tab("Help"):
-                tab_help.render(entries=help_page_order(skills_all))
-            with gr.Tab("History", id=tab_home.HISTORY_TAB_ID):
-                tab_history.render()
-            with gr.Tab("Settings", id=tab_home.SETTINGS_TAB_ID):
-                tab_settings.render()
+                            _draw_leaves(_top.leaves, _screens)
 
         # Every Model dropdown built above is filled by this one load event,
         # once, when the page connects — see _generic.wire_deferred_model_loads.
