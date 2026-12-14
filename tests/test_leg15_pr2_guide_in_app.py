@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SPEC = ROOT / "bundling" / "paskills.spec"
 GUIDE = ROOT / "docs" / "guides" / "Advance-Tax-Guide.md"
 
-from ui import _help, webui  # noqa: E402
+from ui import _help, _tabspec, webui  # noqa: E402
 from ui.tabs import advance_tax  # noqa: E402
 
 GUIDE_NAME = "Advance-Tax-Guide.md"
@@ -152,8 +152,21 @@ def test_the_advance_tax_page_renders_the_guide(all_entries):
 
 def test_the_page_label_is_the_real_tab_path(skills_all):
     # The screen is drawn as GnuCash > ITR > Advance Tax (webui.build_app): label the page the same.
+    # DBT-02: the tab label now comes from the tab spec (ui/_tabspec.py), under GnuCash > ITR.
     src = (ROOT / "ui" / "webui.py").read_text(encoding="utf-8")
-    assert 'gr.Tab("Advance Tax")' in src and 'label="GnuCash > ITR > Advance Tax"' in src
+    assert _spec_draws_advance_tax(_tabspec.group("ITR").screens)
+    assert 'label="GnuCash > ITR > Advance Tax"' in src
+
+
+def _spec_draws_advance_tax(screens):
+    return any(sc.label == "Advance Tax" and sc.key == "advance_tax" for sc in screens)
+
+
+def test_a_spec_without_the_advance_tax_label_is_caught():  # NEGATIVE
+    screens = _tabspec.group("ITR").screens
+    assert not _spec_draws_advance_tax(tuple(sc for sc in screens if sc.label != "Advance Tax"))
+    assert not _spec_draws_advance_tax(tuple(
+        _tabspec.Screen("Advance tax", sc.key) for sc in screens))
 
 
 def test_every_other_help_page_is_unchanged(skills_all, all_entries):
