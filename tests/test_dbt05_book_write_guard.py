@@ -190,6 +190,40 @@ def test_the_year_end_copy_is_called_only_with_a_new_destination_path():
     assert all(_text(c.args[0]) == "c.book" for c in calls)
 
 
+def _open_modes(source: str, func: str) -> list:
+    tree = ast.parse(source)
+    fn = next((n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == func), None)
+    assert fn is not None, f"{func} is gone"
+    opens = [c for c in ast.walk(fn) if isinstance(c, ast.Call) and _dotted(c.func) == "open"]
+    return sorted(_mode_of(c, 1) for c in opens)
+
+
+def test_the_learnings_copy_is_pinned_to_an_exclusive_create():
+    """YE-05's learned-rules copy may never write to an existing file: the source is
+    opened 'rb' and the destination 'xb', nothing else."""
+    src = (ROOT / "src/agents/skill_year_end_close/agent.py").read_text(encoding="utf-8")
+    assert _open_modes(src, "_safe_copy_file") == ["rb", "xb"]
+
+
+def test_the_learnings_copy_check_sees_a_write_mode():
+    bad = "def _safe_copy_file(src, dst):\n    with open(src, 'rb') as a, open(dst, 'wb') as b:\n        pass\n"
+    assert _open_modes(bad, "_safe_copy_file") != ["rb", "xb"]
+
+
+def test_the_learnings_copy_never_takes_a_book():
+    """Every call of _safe_copy_file copies a learned-rules file (src) to a new path;
+    neither argument may be the book or the new book."""
+    rel = "src/agents/skill_year_end_close/agent.py"
+    tree = ast.parse((ROOT / rel).read_text(encoding="utf-8"))
+    calls = [c for c in ast.walk(tree)
+             if isinstance(c, ast.Call) and _dotted(c.func) == "_safe_copy_file"]
+    assert calls
+    assert all(_text(c.args[0]) == "src" for c in calls)
+    assert sorted({_text(c.args[1]) for c in calls}) == ["alt", "tgt"]
+    for c in calls:
+        assert not BOOK_RX.search(_text(c.args[0]) + " " + _text(c.args[1]))
+
+
 # ---------------------------------------------------------------------------
 # The scanner itself (negative tests: it must see these)
 # ---------------------------------------------------------------------------
