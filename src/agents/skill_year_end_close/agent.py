@@ -3,9 +3,9 @@ agent.py -- Year-End Close. DIRECT mode, no LLM, no network.
 
 One entity and one closing FY per run; one step per run. Steps:
   1 copy the final unclosed book from the GnuCash year folder to the Drive
-    year folder (same filename);
-  2 carry it into the next year: GnuCash folder, derived filename, registry
-    entry, Drive folder and a shortcut to the new book;
+    year folder (same filename), with its learned-rules files;
+  2 carry it into the next year: GnuCash folder, derived filename, the
+    learned-rules files, registry entry, Drive folder and a shortcut to the new book;
   3 the user closes the books in GnuCash (this skill touches no book);
   4 check, read-only, that the NEW book is closed for the closing FY;
   5 list what can be cleaned up and write a Recycle Bin script for the user.
@@ -108,6 +108,106 @@ def _same_bytes(a: Path, b: Path) -> bool:
 def _safe_copy(src: Path, dst: Path) -> None:
     """Copy src to a NEW file dst. Exclusive create: an existing dst is never
     written to. The source is opened read-only."""
+    with open(src, "rb") as fin, open(dst, "xb") as fout:
+        shutil.copyfileobj(fin, fout)
+    shutil.copystat(src, dst)
+    if not _same_bytes(src, dst):
+        raise Stop(f"The copy at {dst} does not match the original. "
+                   "Nothing was removed; check that file before going on.")
+
+
+# ---------------------------------------------------------------------------
+# YE-05: the learned-rules files that sit beside a book
+# ---------------------------------------------------------------------------
+
+def _sidecars(book: Path) -> list[tuple]:
+    """[(label, path, counter)] for the two learned-rules files of *book*: the mapping
+    rules and the 26AS learnings. The paths come from the two modules that own them."""
+    from agents import _paths  # noqa: PLC0415
+    from agents.skill_gnucash_account_mapper import persistent_rules  # noqa: PLC0415
+    _paths.ensure_scripts("skill_26as_journal")
+    import tds_learnings  # noqa: PLC0415
+
+    def count_rules(p: Path):
+        import yaml  # noqa: PLC0415
+        try:
+            data = yaml.safe_load(p.read_text(encoding="utf-8"))
+        except Exception:
+            return None
+        if not isinstance(data, dict):
+            return None
+        return {str(k): len(v) for k, v in data.items() if isinstance(v, list)}
+
+    def count_learnings(p: Path):
+        return len(tds_learnings._load_raw_rows(p))
+
+    return [("mapping rules", Path(persistent_rules.rules_path(str(book))), count_rules),
+            ("26AS learnings", Path(tds_learnings.learnings_path(str(book))), count_learnings)]
+
+
+def _stamped_name(src: Path, folder: Path) -> Path:
+    stamp = datetime.now().strftime("%Y%m%d%H%M%S")
+    n, cand = 0, folder / f"{src.stem}.{stamp}{src.suffix}"
+    while cand.exists():
+        n += 1
+        cand = folder / f"{src.stem}.{stamp}-{n}{src.suffix}"
+    return cand
+
+
+def _copy_sidecars_to_drive(c: "Ctx") -> list[str]:
+    """Step 1: copy each learned-rules file beside the book to the Drive year folder.
+    Absent there: copy. Identical: skip. Different: a time-stamped copy beside it,
+    never an overwrite. Missing at the source: nothing is copied or created."""
+    lines = []
+    for label, src, _count in _sidecars(c.book):
+        if not src.is_file():
+            lines.append(f"- {label}: none beside the book ({src.name}); nothing copied")
+            continue
+        tgt = c.drive_dir / src.name
+        if not tgt.exists():
+            _safe_copy_file(src, tgt)
+            lines.append(f"- {label}: copied to {tgt}")
+        elif _same_bytes(src, tgt):
+            lines.append(f"- {label}: the Drive folder already holds an identical copy; skipped")
+        else:
+            alt = _stamped_name(src, c.drive_dir)
+            _safe_copy_file(src, alt)
+            lines.append(f"- {label}: {tgt.name} is already there and differs; "
+                         f"left as it is, this one copied as {alt.name}")
+    return lines
+
+
+def _carry_sidecars(c: "Ctx", new_book: Path) -> tuple[list[str], list[str]]:
+    """Step 2: copy each learned-rules file into the new book's folder under the new
+    book's year-less name. Never overwritten: a different file already there is left
+    alone and reported. After each copy the rule counts are re-read and compared."""
+    done, warnings = [], []
+    for (label, src, count), (_l, tgt, _c) in zip(_sidecars(c.book), _sidecars(new_book)):
+        if not src.is_file():
+            done.append(f"- {label}: none beside the old book; nothing to carry")
+            continue
+        if _norm(src) == _norm(tgt):
+            done.append(f"- {label}: the new book uses the same file; nothing to copy")
+            continue
+        if tgt.exists():
+            if not _same_bytes(src, tgt):
+                warnings.append(f"- WARNING, {label}: {tgt} is already there and differs from the "
+                                f"old book's file. It was left as it is, not overwritten.")
+                continue
+            done.append(f"- {label}: already there and identical: {tgt}")
+        else:
+            _safe_copy_file(src, tgt)
+            done.append(f"- {label}: copied to {tgt}")
+        if count(src) != count(tgt):
+            raise Stop(f"The {label} file at {tgt} does not hold the same rule counts as the "
+                       f"original ({count(src)} against {count(tgt)}). Nothing was removed; "
+                       "look at both files before going on. The step is not done.")
+    return done, warnings
+
+
+def _safe_copy_file(src: Path, dst: Path) -> None:
+    """Copy a learned-rules file (never a book) to a NEW file dst. Exclusive create:
+    an existing dst is never written to. The source is opened read-only."""
     with open(src, "rb") as fin, open(dst, "xb") as fout:
         shutil.copyfileobj(fin, fout)
     shutil.copystat(src, dst)
@@ -250,15 +350,19 @@ def step1(c: Ctx, state: dict) -> str:
     dest = c.drive_dir / c.book.name
     if dest.exists():
         if _same_bytes(c.book, dest):
+            extra = _copy_sidecars_to_drive(c)
             _mark(state, 1, True)
-            return f"Step 1 done: the Drive folder already holds an identical copy.\n\n- {dest}"
+            return (f"Step 1 done: the Drive folder already holds an identical copy.\n\n- {dest}"
+                    + "\n" + "\n".join(extra))
         raise Stop(f"{dest} is already there and is NOT identical to the book. "
                    "Nothing was overwritten. Look at both files and decide. "
                    "If an earlier copy was interrupted, recycle that file and re-run.")
     _safe_copy(c.book, dest)
+    extra = _copy_sidecars_to_drive(c)
     _mark(state, 1, True)
     return (f"Step 1 done: the final book is copied to the Drive year folder.\n\n"
-            f"- From: {c.book}\n- To: {dest}\n\n"
+            f"- From: {c.book}\n- To: {dest}\n"
+            + "\n".join(extra) + "\n\n"
             "The old Drive shortcut is left as it is.")
 
 
@@ -296,6 +400,8 @@ def step2(c: Ctx, state: dict) -> str:
     else:
         _safe_copy(c.book, new_book)
         done.append(f"- GnuCash: copied the book to {new_book}")
+    side_done, side_warn = _carry_sidecars(c, new_book)
+    done.extend(side_done)
     if registered:
         done.append(f"- Registry: {c.next_fy} was already registered to it")
     else:
@@ -308,7 +414,8 @@ def step2(c: Ctx, state: dict) -> str:
         shortcuts.create_shortcut(new_lnk, new_book)
         done.append(f"- Drive: shortcut created: {new_lnk}")
     _mark(state, 2, True)
-    return "Step 2 done.\n\n" + "\n".join(done)
+    head = "Step 2 done." if not side_warn else "Step 2 done, with a warning."
+    return head + "\n\n" + "\n".join(done + side_warn)
 
 
 def step3(c: Ctx, state: dict) -> str:
