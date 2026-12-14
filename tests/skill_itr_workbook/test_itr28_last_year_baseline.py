@@ -221,7 +221,7 @@ def test_run_rate_gives_exactly_the_figures_from_before_ITR_28(rules):          
 
 def test_run_rate_ignores_every_last_year_field(rules):                                          # NEGATIVE
     plain = adv.build_estimate(_pinned_input(), rules)
-    noisy_in = _pinned_input(growth_pct=150.0, ly_tds={"tcs": 9e6, "unassigned": 9e6},
+    noisy_in = _pinned_input(growth_pct_by_head={h: 150.0 for h in adv.LAST_YEAR_HEADS}, ly_tds={"tcs": 9e6, "unassigned": 9e6},
                              tds_rate_pct={"salary": 90.0, "dividend": 90.0})
     for h in adv.LAST_YEAR_HEADS:
         getattr(noisy_in, h).last_year = 5e7
@@ -233,6 +233,9 @@ def test_run_rate_ignores_every_last_year_field(rules):                         
 
 
 def _ly_input(**kw):
+    if "growth_pct" in kw:      # one % for every head, as the screen's single box did before ITR-29
+        g = kw.pop("growth_pct")
+        kw["growth_pct_by_head"] = {h: g for h in adv.LAST_YEAR_HEADS}
     est = _pinned_input(method=adv.METHOD_LAST_YEAR, fy="2024-25", **kw)
     est.salary.last_year, est.remuneration.last_year = 1_000_000.0, 200_000.0
     est.rent.last_year, est.interest.last_year = 60_000.0, 40_000.0
@@ -307,7 +310,7 @@ def test_an_old_saved_estimate_loads_as_run_rate_with_the_same_figures(tmp_path,
     f.write_text(json.dumps(old, indent=2), encoding="utf-8")
     before = f.read_bytes()
     est = adv.load_estimate("OLD", data_root=tmp_path)
-    assert est.method == adv.METHOD_RUN_RATE and est.growth_pct == 0.0 and est.tds_rate_pct == {}
+    assert est.method == adv.METHOD_RUN_RATE and est.growth_for("salary") == 0.0 and est.tds_rate_pct == {}
     ref = _pinned_input(capital_gains=[], advance_tax_paid=[])
     a, b = adv.build_estimate(est, rules), adv.build_estimate(ref, rules)
     assert a.new_regime.tax_liability == b.new_regime.tax_liability and a.tds_full_year == b.tds_full_year
@@ -321,7 +324,7 @@ def test_a_last_year_estimate_saves_and_loads_back(tmp_path, rules):
     raw = json.loads((tmp_path / "advance_tax" / "LY.json").read_text(encoding="utf-8"))
     assert raw["v"] == 2 and raw["salary"] == {"actual_to_date": 600000, "one_off": 40000, "change": -1500}
     back = adv.load_estimate("LY", data_root=tmp_path)
-    assert back.method == adv.METHOD_LAST_YEAR and back.growth_pct == 12.5
+    assert back.method == adv.METHOD_LAST_YEAR and back.growth_for("rent") == 12.5
     assert back.salary.last_year == 1_000_000.0 and back.tds_rate_pct["rent"] == 5.0
     assert back.ly_source == est.ly_source and back.ly_tds == est.ly_tds
     assert adv.build_estimate(back, rules).tds_full_year == adv.build_estimate(est, rules).tds_full_year
@@ -442,7 +445,7 @@ def test_the_form_round_trips_the_last_year_fields():
     est.ly_source = {"salary": "return"}
     est.entity_name = "SYN-IND"
     again, errors = ui_mod._form_to_input(*ui_mod._input_to_form(est))
-    assert errors == [] and again.method == "last_year" and again.growth_pct == 7.0
+    assert errors == [] and again.method == "last_year" and again.growth_for("interest") == 7.0
     assert again.salary.last_year == 1_000_000.0 and again.tds_rate_pct == est.tds_rate_pct
     assert again.ly_tds == est.ly_tds and again.ly_source == {"salary": "return"}
 

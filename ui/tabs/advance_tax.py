@@ -377,7 +377,8 @@ _METHOD_CHOICES = [
 ]
 # The ITR-28 fields: they sit at the END of the form so every earlier position is unchanged.
 _LY_FIELDS = (
-    "method", "growth_pct",
+    "method", "growth_pct",                      # growth_pct is the "All heads" helper box only
+    *(f"growth_{h}" for h in _LY_HEADS),         # ITR-29: the % each head really uses
     *(f"{h}_ly" for h in _LY_HEADS),
     *(f"rate_{t}" for t in _TDS_TYPES),
     "ly_tcs", "ly_unassigned", "ly_sources",
@@ -396,7 +397,8 @@ def _blank_form() -> tuple:
         "", "", "new", "Individual", "", "", datetime.date.today().isoformat(),
         *([0.0] * (3 * len(_HEAD_NAMES))),
         0.0, 0.0, "",
-        "run_rate", 0.0, *([0.0] * len(_LY_HEADS)), *([0.0] * len(_TDS_TYPES)), 0.0, 0.0, "",
+        "run_rate", 0.0, *([0.0] * len(_LY_HEADS)), *([0.0] * len(_LY_HEADS)),
+        *([0.0] * len(_TDS_TYPES)), 0.0, 0.0, "",
     )
 
 
@@ -428,10 +430,16 @@ def _input_to_form(input_data) -> tuple:
     )
 
 
+def _apply_growth_to_all(value) -> tuple:
+    """The All-heads % copied into each head's own % box (one value per head, in _LY_HEADS order)."""
+    return tuple([float(value or 0.0)] * len(_LY_HEADS))
+
+
 def _ly_to_form(input_data) -> tuple:
     """The ITR-28 part of the form, in _LY_FIELDS order."""
+    per_head = [input_data.growth_for(h) for h in _LY_HEADS]
     return (
-        input_data.method, input_data.growth_pct,
+        input_data.method, per_head[0] if len(set(per_head)) == 1 else 0.0, *per_head,
         *(getattr(input_data, h).last_year for h in _LY_HEADS),
         *(input_data.tds_rate_pct.get(t, 0.0) for t in _TDS_TYPES),
         input_data.ly_tds.get("tcs", 0.0), input_data.ly_tds.get("unassigned", 0.0),
@@ -469,8 +477,9 @@ def _form_to_input(*values) -> tuple:
     method = d["method"] or "run_rate"
     if method not in ("run_rate", "last_year"):
         errors.append(f"Method {method!r} is not one of the two choices.")
-    growth = float(d["growth_pct"] or 0.0)
-    if not -100.0 <= growth <= 200.0:
+    growth_all = float(d["growth_pct"] or 0.0)
+    growth = {h: float(d[f"growth_{h}"] or 0.0) for h in _LY_HEADS}
+    if not all(-100.0 <= g <= 200.0 for g in (growth_all, *growth.values())):
         errors.append("Growth or decline must be between -100 % and +200 %.")
     rates = {t: float(d[f"rate_{t}"] or 0.0) for t in _TDS_TYPES}
     if any(r < 0 for r in rates.values()):
@@ -495,7 +504,7 @@ def _form_to_input(*values) -> tuple:
         other_sources_other=float(d["other_sources_other"] or 0.0),
         capital_gains=cg_items,
         deductions_via=float(d["deductions_via"] or 0.0),
-        method=method, growth_pct=growth,
+        method=method, growth_pct_by_head=growth,
         ly_source=_sources_from_text(d["ly_sources"]),
         ly_tds={"tcs": float(d["ly_tcs"] or 0.0), "unassigned": float(d["ly_unassigned"] or 0.0)},
         tds_rate_pct=rates,
@@ -728,7 +737,7 @@ def _handle_compute(*values):
         "### Done\n",
         f"**New regime tax liability:** {estimate.new_regime.tax_liability:,.2f}",
         f"**Old regime tax liability:** {estimate.old_regime.tax_liability:,.2f}",
-        *([f"**Method:** last year's full year, scaled by {input_data.growth_pct:g} %. The TDS to date is "
+        *([f"**Method:** last year's full year, scaled by {input_data.growth_summary()}. The TDS to date is "
            "not used; the full-year TDS below replaces it."] if input_data.method == "last_year" else []),
         f"**Full-year TDS taken off:** {estimate.tds_full_year:,.2f}",
         _paid_so_far_md(input_data, paid_lines),
@@ -1328,16 +1337,18 @@ def render(container_tab=None) -> None:
     gr.Markdown(
         "### How the full year is worked out\n"
         "**Run-rate** is the original way: this year's actuals run on. **Last year's full year** starts "
-        "each head from last year's figure (read below), scaled by the one growth or decline %, then the "
+        "each head from last year's figure (read below), scaled by that head's growth or decline %, then the "
         "one-off and change boxes below are applied. In that mode the TDS to date is **not used**: the "
         "full-year TDS is each type's rate x this year's figure for that income, plus TCS and any "
         "unassigned TDS at last year's amount. Capital gains are never filled from last year."
     )
     method = gr.Radio(choices=_METHOD_CHOICES, value="run_rate", label="Method for this estimate")
-    growth_pct = gr.Slider(
-        minimum=-100, maximum=200, step=1, value=0,
-        label="Growth or decline on last year's figures, % (scales every head taken from last year)",
-    )
+    with gr.Row():
+        growth_pct = gr.Slider(
+            minimum=-100, maximum=200, step=1, value=0, scale=4,
+            label="All heads -- growth or decline on last year's figures, %",
+        )
+        apply_all_btn = gr.Button("Apply to all", scale=1)
     with gr.Accordion("Last year's figures (read the filed return, or last year's book)", open=False):
         gr.Markdown(
             "Give last year's **filed return (ITR JSON)**; it is checked for this entity's PAN and "
@@ -1354,10 +1365,16 @@ def render(container_tab=None) -> None:
         ly_report_md = gr.Markdown()
     ly_boxes: dict[str, gr.Number] = {}
     rate_boxes: dict[str, gr.Number] = {}
+    growth_boxes: dict[str, gr.Number] = {}
     with gr.Row():
         for _t in _TDS_TYPES:
-            rate_boxes[f"rate_{_t}"] = gr.Number(
-                label=f"{_TYPE_RATE_LABELS[_t]} -- rate % (last year's, editable)", value=0.0)
+            with gr.Column(min_width=170):
+                if _t in _LY_HEADS:
+                    growth_boxes[f"growth_{_t}"] = gr.Number(
+                        label=f"{_HEAD_LABELS[_t]} -- growth or decline %", value=0.0,
+                        minimum=-100, maximum=200)
+                rate_boxes[f"rate_{_t}"] = gr.Number(
+                    label=f"{_TYPE_RATE_LABELS[_t]} -- rate % (last year's, editable)", value=0.0)
     with gr.Row():
         ly_tcs = gr.Number(label="TCS, last year's amount (counted as is)", value=0.0)
         ly_unassigned = gr.Number(
@@ -1437,7 +1454,8 @@ def render(container_tab=None) -> None:
         entity_name, fy, regime, status, dob, residency, as_of,
         *(head_boxes[f"{h}_{box}"] for h in _HEAD_NAMES for box in ("actual", "one_off", "change")),
         other_sources_other, deductions_via, capital_gains_text,
-        method, growth_pct, *(ly_boxes[f"{h}_ly"] for h in _LY_HEADS),
+        method, growth_pct, *(growth_boxes[f"growth_{h}"] for h in _LY_HEADS),
+        *(ly_boxes[f"{h}_ly"] for h in _LY_HEADS),
         *(rate_boxes[f"rate_{t}"] for t in _TDS_TYPES), ly_tcs, ly_unassigned, ly_sources,
     ]
     assert len(form_components) == len(_FORM_FIELDS)
@@ -1487,6 +1505,11 @@ def render(container_tab=None) -> None:
         outputs=[run_status_md, download_btn, out_path_state],
     )
     open_folder_btn.click(fn=_open_output_folder, inputs=[out_path_state], outputs=[])
+
+    apply_all_btn.click(
+        fn=_apply_growth_to_all, inputs=[growth_pct],
+        outputs=[growth_boxes[f"growth_{h}"] for h in _LY_HEADS],
+    )
 
     ly_fetch_btn.click(
         fn=_handle_fetch_last_year,

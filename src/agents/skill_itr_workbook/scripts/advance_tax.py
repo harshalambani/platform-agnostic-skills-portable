@@ -157,7 +157,7 @@ class EstimateInput:
     # ITR-28: the method switch and what the last-year method needs. A saved estimate
     # that has none of these loads with the run-rate method and works as before.
     method: str = METHOD_RUN_RATE
-    growth_pct: float = 0.0                        # one % applied to every head taken from last year
+    growth_pct_by_head: dict = field(default_factory=dict)   # head -> % applied to that head's last-year figure
     ly_source: dict = field(default_factory=dict)  # head -> "return" | "book" | "none" | "manual"
     ly_tds: dict = field(default_factory=dict)     # TDS type (and "tcs", "unassigned") -> last year's amount
     tds_rate_pct: dict = field(default_factory=dict)   # TDS type -> rate in % of that type's income
@@ -165,11 +165,22 @@ class EstimateInput:
     def head_full_year(self, name: str, factor: float) -> float:
         """Full year of one of salary, remuneration, rent, interest. Under the
         run-rate method this is exactly ProjectedHead.full_year; under the last-year method
-        it is last year's figure scaled by the one growth %, then the one-off and change boxes."""
+        it is last year's figure scaled by that head's own growth %, then the one-off and change boxes."""
         head = getattr(self, name)
         if self.method == METHOD_LAST_YEAR and name in LAST_YEAR_HEADS:
-            return head.last_year * (1.0 + self.growth_pct / 100.0) - head.one_off + head.change
+            return head.last_year * (1.0 + self.growth_for(name) / 100.0) - head.one_off + head.change
         return head.full_year(factor)
+
+    def growth_for(self, name: str) -> float:
+        """The growth or decline % of one head (0 when none is set)."""
+        return float(self.growth_pct_by_head.get(name, 0.0) or 0.0)
+
+    def growth_summary(self) -> str:
+        """Plain words for the workbook and the result: one % when every head has the same, else each."""
+        vals = [self.growth_for(h) for h in LAST_YEAR_HEADS]
+        if len(set(vals)) == 1:
+            return f"{vals[0]:g}%"
+        return ", ".join(f"{h} {v:g}%" for h, v in zip(LAST_YEAR_HEADS, vals))
 
     def _tds_base(self, tds_type: str, factor: float) -> float:
         if tds_type == "dividend":
@@ -548,12 +559,23 @@ def _estimate_input_to_dict(input_data: EstimateInput) -> dict:
         "deductions_via": input_data.deductions_via,
         # ITR-28: kept in its own block so every older key above keeps its shape.
         "last_year": {
-            "method": input_data.method, "growth_pct": input_data.growth_pct,
+            "method": input_data.method,
+            "growth_pct_by_head": {h: input_data.growth_for(h) for h in LAST_YEAR_HEADS},
             "heads": {h: getattr(input_data, h).last_year for h in LAST_YEAR_HEADS},
             "source": dict(input_data.ly_source), "tds": dict(input_data.ly_tds),
             "tds_rate_pct": dict(input_data.tds_rate_pct),
         },
     }
+
+
+def _growth_from_block(ly: dict) -> dict:
+    """Per-head growth from a saved last_year block. A file saved with the single ITR-28
+    growth_pct applies it to every head; a file with neither loads as 0 for each."""
+    by_head = ly.get("growth_pct_by_head")
+    if isinstance(by_head, dict):
+        return {h: float(by_head.get(h, 0.0) or 0.0) for h in LAST_YEAR_HEADS}
+    single = float(ly.get("growth_pct", 0.0) or 0.0)
+    return {h: single for h in LAST_YEAR_HEADS}
 
 
 def _estimate_input_from_dict(d: dict) -> EstimateInput:
@@ -582,7 +604,7 @@ def _estimate_input_from_dict(d: dict) -> EstimateInput:
             for item in d.get("capital_gains", [])
         ],
         deductions_via=d.get("deductions_via", 0.0),
-        method=method, growth_pct=float(ly.get("growth_pct", 0.0) or 0.0),
+        method=method, growth_pct_by_head=_growth_from_block(ly),
         ly_source=dict(ly.get("source", {}) or {}), ly_tds=dict(ly.get("tds", {}) or {}),
         tds_rate_pct=dict(ly.get("tds_rate_pct", {}) or {}),
     )

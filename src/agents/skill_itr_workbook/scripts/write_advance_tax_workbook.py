@@ -107,7 +107,7 @@ def _write_computation_sheet(ws, estimate: "adv.AdvanceTaxEstimate", regime_esti
         sw.row += 1
 
     if last_year:
-        sw.cell(1, f"Method: last year's full year, scaled by {inp.growth_pct:g}% -- "
+        sw.cell(1, f"Method: last year's full year, scaled by {inp.growth_summary()} -- "
                    "the actual to date is not used for the full year", bold=True)
         sw.row += 1
     head_row("Salary", inp.salary, "salary")
