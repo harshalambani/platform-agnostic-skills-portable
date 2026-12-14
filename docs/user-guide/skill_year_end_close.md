@@ -3,7 +3,7 @@
 
 *Mode: direct · Works offline*
 
-Year-end for one entity, one step at a time. Folders come only from the Entities tab, and the closing year's book is the one the book registry holds for that entity and year. Set the two roots once on the "All entities" sub-tab (Year-end roots: "Drive Accounts root" and "GnuCash profile root", each chosen with Browse and kept in config.yaml with Save year-end roots; every entity shares them). Then, on the "This entity" sub-tab, open "Year-end folders" (it shows once the entity has a financial-year book registered) and fill in "Folder name" for each entity that keeps books, or leave it blank to use the entity key as the folder name when year-end runs (nothing is written to the entity; a name you fill in wins). The skill builds its paths like this. GnuCash: the GnuCash profile root, then the year folder (20252026 for 2025-26, and 20262027 for the new book), then the folder name. Drive: the Drive Accounts root, then the year (2025-26, and 2026-27 for the new shortcut), then the folder name. For example, with the folder name Acme Traders, closing 2025-26 reads <GnuCash profile root>/20252026/Acme Traders and <Drive Accounts root>/2025-26/Acme Traders. Either way the registered book must already sit in the GnuCash profile root, in the year folder, in that folder name; if it does not, the run stops before anything is copied or created, so a blank name that does not match your folders is caught. An entity with no registered book for the year is not part of year-end and nothing is created. Step 1 copies the final book to the Drive year folder, together with the two learned-rules files that sit beside it (the mapping rules and the 26AS learnings). Step 2 copies the book into the next year's GnuCash folder under the next year's name, carries the same two files beside the new book, checks that the rule counts match, registers the book, and adds a Drive shortcut. A learned-rules file is never overwritten: if a different one is already there, step 1 saves the copy under a time-stamped name and step 2 leaves the file as it is and warns you. A file that is not there is simply skipped. Step 3 is yours: close the books in the new year's book in GnuCash. Step 4 opens the new book read-only and checks that every Income and Expense account is zero at 31 March and that closing entries dated 31 March exist; only then is the year marked done. Step 5 lists the backups, logs and the old shortcut, and writes a Recycle Bin script for you to run. The skill never deletes, moves, overwrites or edits a book, and stops while any lock file is in the GnuCash folders.
+Year-end for one entity and one closing year, as a checklist: Part 1 (prepare the next year), then you close the books in GnuCash, then Part 2 (check and clean up). Folders come only from the Entities tab, and the closing year's book is the one the book registry holds for that entity and year. Set the two roots once on the "All entities" sub-tab (Year-end roots: "Drive Accounts root" and "GnuCash profile root", each chosen with Browse and kept in config.yaml with Save year-end roots; every entity shares them). Then, on the "This entity" sub-tab, open "Year-end folders" (it shows once the entity has a financial-year book registered) and fill in "Folder name" for each entity that keeps books, or leave it blank to use the entity key as the folder name when year-end runs (nothing is written to the entity; a name you fill in wins). The skill builds its paths like this. GnuCash: the GnuCash profile root, then the year folder (20252026 for 2025-26, and 20262027 for the new book), then the folder name. Drive: the Drive Accounts root, then the year (2025-26, and 2026-27 for the new shortcut), then the folder name. For example, with the folder name Acme Traders, closing 2025-26 reads <GnuCash profile root>/20252026/Acme Traders and <Drive Accounts root>/2025-26/Acme Traders. Either way the registered book must already sit in the GnuCash profile root, in the year folder, in that folder name; if it does not, the run stops before anything is copied or created, so a blank name that does not match your folders is caught. An entity with no registered book for the year is not part of year-end and nothing is created. Part 1 runs step 1 and then step 2 (step 2 never runs if step 1 stops). Step 1 copies the final book to the Drive year folder, together with the two learned-rules files that sit beside it (the mapping rules and the 26AS learnings). Step 2 copies the book into the next year's GnuCash folder under the next year's name, carries the same two files beside the new book, checks that the rule counts match, registers the book, and adds a Drive shortcut. A learned-rules file is never overwritten: if a different one is already there, step 1 saves the copy under a time-stamped name and step 2 leaves the file as it is and warns you. A file that is not there is simply skipped. The middle card, You, is yours: close the books in the new year's book in GnuCash. It has no button. Part 2 runs step 4 and then step 5 (step 5 never runs if the check fails). Step 4 opens the new book read-only and checks that every Income and Expense account is zero at 31 March and that closing entries dated 31 March exist; only then is the year marked done. Step 5 lists the backups, logs and the old shortcut, and writes a Recycle Bin script for you to run. The skill never deletes, moves, overwrites or edits a book, and stops while any lock file is in the GnuCash folders.
 
 ## When to use it
 
@@ -17,16 +17,16 @@ At the end of a financial year, once the last entries are in the final book and 
 - **Closing financial year (the one before the current year is pre-selected)** (required) — accepts: One of the years around today: the current Indian financial year, the 3 before it and the 2 after it, newest first. Pick Other (type a year) to type another as YYYY-YY with consecutive years (2027-28). The list moves on every 1 April.
   - The year being closed.
   - ⚠️ This is the financial year, not the assessment year. It opens on the year before the current one, because that is the year you close.
-- **Step to run (in order: 1, 2, then 3 in GnuCash, then 4, then 5)** (required) — accepts: One of the listed steps.
-  - Which step to run now.
-  - ⚠️ Steps run in order. A step that stops changes nothing it was not asked to.
+- **Step (not used on this screen: Run Part 1 and Run Part 2 pick the steps)** (required) — accepts: Nothing to fill in.
+  - Not used on this screen: Run Part 1 and Run Part 2 pick the steps.
+  - ⚠️ A step that stops changes nothing it was not asked to, and Part 2 stays off until Part 1 has passed for the entity and year shown.
 
 ## How to run
 
-1. Pick the entity, type the closing year and choose step 1. Run.
-2. Run step 2, then do step 3 in GnuCash (close the books in the NEW year's book).
-3. Run step 4. When it passes the year is marked done.
-4. Run step 5, then run the script it writes if you agree with the list.
+1. Pick the entity and the closing year. The Where you are line says what to do next.
+2. Press Run Part 1: it copies the final book to the Drive year folder, then carries it into the next year.
+3. Close the books in the NEW year's book in GnuCash (the You card). It has no button.
+4. Press Run Part 2: it checks the new book is closed, and only when that passes lists what can be cleaned up. Run the script it writes if you agree with the list.
 
 ## Output
 
@@ -38,20 +38,20 @@ Data/outputs/YYYY-MM-DD-HHMMSS-<input>-Year-End-Close.md
 
 Files produced:
 
-- **`YYYY-MM-DD-HHMMSS-<input>-Year-End-Close.md`** — What the step did or why it stopped.
-- **`YYYY-MM-DD-HHMMSS-<input>-Year-End-Close-cleanup.ps1`** — Step 5 only. Sends the listed files to the Recycle Bin when you run it.
+- **`<entity>_<year>_Part1_Year-End-Close.md or <entity>_<year>_Part2_Year-End-Close.md`** — What the part did or why it stopped.
+- **`<entity>_<year>_Part2_Year-End-Close-cleanup.ps1`** — Part 2 only, after the check passes. Sends the listed files to the Recycle Bin when you run it.
 
 ## Tips
 
-Step 0 shows which steps have passed. A stopped step can simply be run again after the cause is fixed.
+The Where you are line and the badges come from what was saved for the entity and year shown, so another entity or year never shows them. Reset puts the entity and year back and clears the Result panel; it does not clear what was saved. A stopped part can simply be run again after the cause is fixed.
 
 ## Troubleshooting
 
 | If… | Then… |
 |------|-------|
 | It says Year-end cannot start and names the folder name or a root. | The Folder name (or, when it is blank, the entity key) is not a single folder name, or a root is empty or not a folder that exists. Fix the Folder name on the This entity sub-tab or leave it blank, set the two roots on the All entities sub-tab, then save and run again. Nothing was created. |
-| Step 1 says the Drive year folder is not there. | The closing year's folder (for example 2025-26) does not exist under the Drive Accounts root and step 1 does not create it. Create it with the entity's folder name inside, or check the Drive Accounts root, then run step 1 again. Nothing was copied. |
-| It says a lock file is in the folder. | A book is open in GnuCash. Close GnuCash and run the step again. |
+| Part 1 stops: step 1 says the Drive year folder is not there. | The closing year's folder (for example 2025-26) does not exist under the Drive Accounts root and step 1 does not create it. Create it with the entity's folder name inside, or check the Drive Accounts root, then run Part 1 again. Nothing was copied. |
+| It says a lock file is in the folder. | A book is open in GnuCash. Close GnuCash and run the part again. |
 | It says no books - not part of year-end. | The entity has no registered book for that year. Nothing was created. |
 | Step 2 says a learned-rules file is already there and differs. | The new book's folder already holds a mapping rules or 26AS learnings file that is not the same as the old book's. It was left as it is. Compare the two files, keep the one you want, and the new book will use that one. |
-| Step 4 does not pass. | Run the 31 March close in the new year's book, save, close GnuCash, and run step 4 again. |
+| Part 2 stops: the check (step 4) does not pass. | Run the 31 March close in the new year's book, save, close GnuCash, and press Run Part 2 again. The clean-up list is not made until the check passes. |
