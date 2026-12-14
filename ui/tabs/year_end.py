@@ -9,6 +9,7 @@ state is never cleared from here.
 """
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import time
@@ -47,20 +48,32 @@ def fy_choices() -> list[tuple[str, str]]:
             for c in _year_pick.source_choices("fy_years_closed")]
 
 
-def _report_path(entity: str, fy: str, part: str) -> Path:
+def _inside(base: str, name: str) -> str | None:
+    """The real path of `name` under `base`, or None if it would leave `base`."""
+    root = os.path.realpath(base)
+    full = os.path.realpath(os.path.join(root, name))
+    return full if full.startswith(root + os.sep) else None
+
+
+def _report_path(entity: str, fy: str, part: str) -> Path | None:
+    """The report file for one entity, year and part, always inside the outputs folder."""
     safe = re.sub(r"[^A-Za-z0-9_.-]", "_", entity)
-    return _config.output_dir() / f"{safe}_{fy}_{part}_Year-End-Close.md"
+    full = _inside(str(_config.output_dir()), f"{safe}_{fy}_{part}_Year-End-Close.md")
+    return Path(full) if full else None
 
 
 def _stage_download(path) -> str | None:
     """Copy a file into the download staging folder, only if it is inside outputs."""
     try:
-        p = Path(path).resolve()
-        if not p.is_file() or not p.is_relative_to(_config.output_dir().resolve()):
+        full = _inside(str(_config.output_dir()), os.path.relpath(os.path.realpath(str(path)),
+                                                                   os.path.realpath(str(_config.output_dir()))))
+        if not full or not os.path.isfile(full):
             return None
-        served = _config.download_staging_dir() / p.name
-        shutil.copy2(p, served)
-        return str(served.resolve())
+        served = _inside(str(_config.download_staging_dir()), os.path.basename(full))
+        if not served:
+            return None
+        shutil.copy2(full, served)
+        return served
     except Exception:  # noqa: BLE001
         return None
 
@@ -136,6 +149,8 @@ def render(skill: "SkillInfo", container_tab=None) -> None:
     def _fail(entity, year):
         if not (entity or "").strip():
             return "Pick an entity."
+        if entity not in {k for _, k in _generic._resolve_options_from("itr_entities")}:
+            return "That entity is not in the entities list. Pick one from the list."
         return view.check_year(year)
 
     def _run(part: str, entity, year):
@@ -145,6 +160,9 @@ def render(skill: "SkillInfo", container_tab=None) -> None:
         from agents.skill_year_end_close import agent as ye
         ent_path, set_path, state_dir = _paths()
         out = _report_path(entity, year, part)
+        if out is None:
+            return _panels(entity, year) + ["**That entity name cannot be used for a report file.**", "",
+                                            gr.update(), gr.update()]
         t0 = time.monotonic()
 
         def run_step(step):

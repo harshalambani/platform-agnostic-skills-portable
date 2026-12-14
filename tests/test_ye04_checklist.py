@@ -266,3 +266,24 @@ def test_year_end_close_no_longer_shows_the_generic_step_select(tmp_path, monkey
     assert not any("Step to run" in x for x in labels)
     assert not any(isinstance(b, gr.Dropdown) and "0 - Show where" in str(b.choices) for b in demo.blocks.values())
     assert {b.value for b in demo.blocks.values() if isinstance(b, gr.Button)} >= {"Run Part 1", "Run Part 2"}
+
+
+def test_report_and_download_paths_cannot_leave_the_outputs_folder(tmp_path, monkeypatch):
+    """NEGATIVE: an odd entity name or an outside file never reaches outside outputs."""
+    from ui import _config
+    from ui.tabs import year_end
+    out = tmp_path / "outputs"
+    out.mkdir()
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    monkeypatch.setattr(_config, "output_dir", lambda: out)
+    monkeypatch.setattr(_config, "download_staging_dir", lambda: stage)
+    p = year_end._report_path("../../evil/..\\x", "2025-26", "Part1")
+    assert p is not None and str(p.resolve()).startswith(str(out.resolve()))
+    outside = tmp_path / "secret.txt"
+    outside.write_text("x")
+    assert year_end._stage_download(outside) is None
+    assert list(stage.iterdir()) == []
+    inside = out / "r.md"
+    inside.write_text("ok")
+    assert year_end._stage_download(inside) is not None and (stage / "r.md").is_file()
