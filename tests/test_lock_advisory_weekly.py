@@ -98,9 +98,10 @@ def test_weekly_steps_and_job_are_not_conditional_or_tolerant():
         assert "continue-on-error" not in step, step.get("name")
 
 
-def test_ignore_file_the_scheduled_run_reads_is_still_empty():
+def test_ignore_file_the_scheduled_run_reads_holds_only_the_dep12_orjson_ids():
     lines = [ln.strip() for ln in IGNORE_FILE.read_text(encoding="utf-8").splitlines()]
-    assert [ln for ln in lines if ln and not ln.startswith("#")] == []
+    ids = sorted(ln.split("#", 1)[0].split()[0] for ln in lines if ln and not ln.startswith("#"))
+    assert ids == ["PYSEC-2026-4403", "PYSEC-2026-4404", "PYSEC-2026-4405", "PYSEC-2026-4406"]
 
 
 # --- CI behaviour on push and pull request is unchanged ---------------------
