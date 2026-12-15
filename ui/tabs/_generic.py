@@ -1919,6 +1919,11 @@ def run_check(skill: SkillInfo, values) -> str:
         return f"ERROR: the files could not be checked ({type(e).__name__}: {e})"
 
 
+# YE-04: skills drawn by a hand-written screen instead of the generic form. This stays
+# the one entry point, so every skill is still drawn through render() exactly once.
+_CUSTOM_SCREENS = {"year_end_close": "ui.tabs.year_end"}
+
+
 def render(skill: SkillInfo, container_tab=None) -> None:
     """
     Render a complete Gradio tab body for the given skill.
@@ -1927,6 +1932,11 @@ def render(skill: SkillInfo, container_tab=None) -> None:
     ``container_tab`` so output-file pickers re-scan and auto-select the newest
     matching file whenever the tab is opened (picks up a prior step's output).
     """
+    _screen = _CUSTOM_SCREENS.get(skill.name)
+    if _screen:
+        import importlib
+        importlib.import_module(_screen).render(skill, container_tab=container_tab)
+        return
     # Banner: description + native binary status.
     desc = skill.description.strip()
     llm_badge = "🧠 AI-powered" if skill.requires.llm else "⚙️ Deterministic"
