@@ -61,8 +61,8 @@ def test_state_2_check_failed():
 def test_state_3_all_done():
     d = v.describe(DONE, "2025-26")
     assert d.stage == 3 and d.tone == v.GREEN
-    assert d.status == "Closed and checked 12 Dec 15:40. Next: list what can be cleaned up."
-    assert (d.you_badge, d.p2_badge, d.p2_button) == ("DONE (CHECKED)", "NEXT", "List what can be cleaned up")
+    assert d.status == "Closed and checked 12 Dec 15:40. The year-end is done. You can list what can be cleaned up."
+    assert (d.you_badge, d.p2_badge, d.p2_button) == ("DONE (CHECKED)", "OPTIONAL", "List what can be cleaned up")
     assert d.chk_when == "Closed, checked 12 Dec 15:40" and d.chk_button == "Check again"
     assert d.p2_enabled is True and d.chk_primary is False
 

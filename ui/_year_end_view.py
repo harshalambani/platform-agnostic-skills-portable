@@ -137,11 +137,11 @@ def describe(state: dict, fy: str) -> View:
         tone = AMBER
     else:
         status = (f"Closed and checked {t4}. " if t4 else "Closed and checked. ") + \
-            "Next: list what can be cleaned up."
+            "The year-end is done. You can list what can be cleaned up."
         tone = GREEN
     done1 = part1_passed(state)
     you = {0: "WAITING", 1: "NEXT - YOU", 2: "NOT YET", 3: "DONE (CHECKED)"}[s]
-    p2b = {0: "WAITING", 1: "THEN", 2: "THEN", 3: "NEXT"}[s]
+    p2b = {0: "WAITING", 1: "THEN", 2: "THEN", 3: "OPTIONAL"}[s]
     return View(
         stage=s, tone=tone, status=status,
         p1_badge="NEXT" if s == 0 else "DONE",
@@ -166,6 +166,7 @@ def describe(state: dict, fy: str) -> View:
 _BADGE = {"DONE": ("#14532d", "#bbf7d0"), "DONE (CHECKED)": ("#14532d", "#bbf7d0"),
           "NEXT": ("#1e3a8a", "#bfdbfe"), "NEXT - YOU": ("#1e3a8a", "#bfdbfe"),
           "WAITING": ("#27272a", "#a1a1aa"), "THEN": ("#27272a", "#d4d4d8"),
+          "OPTIONAL": ("#27272a", "#d4d4d8"),
           "NOT YET": ("#78350f", "#fde68a")}
 _TONE = {BLUE: ("#0f172a", "#1e3a8a"), AMBER: ("#2a1a08", "#b45309"), GREEN: ("#0c1f14", "#15803d")}
 
@@ -206,10 +207,12 @@ def you_html(v: View) -> str:
 
 
 def part2_html(v: View) -> str:
+    note = ("The check has passed. This clean-up is optional." if v.stage == 3
+            else "It waits for the check on the You card to pass.")
     return (f'<div class="ye-card">{_badge(v.p2_badge)} <strong>Part 2 - Clean up</strong>'
             f'<div>{_tick(False)} List what can be cleaned up for {html.escape(v.fy)} '
             f'(Recycle Bin script, you run it)</div>'
-            f'<div style="font-size:12px;opacity:.75">It waits for the check on the You card to pass.</div></div>')
+            f'<div style="font-size:12px;opacity:.75">{note}</div></div>')
 
 
 # ---------------------------------------------------------------- running
@@ -275,4 +278,6 @@ def run_cleanup(run_step, load_state, fy: str) -> PartResult:
     r5 = run_step(STEP_5)
     if _failed(str(r5)):
         return PartResult(False, "Part 2 - Clean up: stopped", str(r5), None, [5])
-    return PartResult(True, "Part 2 - Clean up: done", str(r5), _script_of(r5), [5])
+    head = ("Part 2 - Clean up: nothing to clean up" if "There is nothing to clean up." in str(r5)
+            else "Part 2 - Clean-up list: ready")
+    return PartResult(True, head, str(r5), _script_of(r5), [5])

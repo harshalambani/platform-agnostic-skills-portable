@@ -178,6 +178,21 @@ code, .prose code, .markdown code, .gradio-container code {
     font-size: 0.92em;
 }
 
+/* YE-06: the Year-End Close result panel's code block (the PowerShell lines to paste):
+   dark box, light text in both themes, wraps instead of running off the right edge. */
+#ye-result-body pre {
+    background: #18181b !important;
+    color: #f5f5f5 !important;
+    white-space: pre-wrap !important;
+    overflow-wrap: anywhere !important;
+}
+#ye-result-body pre code {
+    background: transparent !important;
+    padding: 0 !important;
+    white-space: pre-wrap !important;
+    overflow-wrap: anywhere !important;
+}
+
 /* ── Readable file names / paths ──────────────────────────────────────────
    Selected values in dropdowns + text inputs and the uploaded-file name were
    rendering low-contrast on the dark theme. Force them to the bright body

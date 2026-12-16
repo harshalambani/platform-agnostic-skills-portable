@@ -129,7 +129,7 @@ def render(skill: "SkillInfo", container_tab=None) -> None:
         with gr.Column(scale=10):
             gr.Markdown("**Result**")
             res_head = gr.Markdown("")
-            res_body = gr.Markdown("")
+            res_body = gr.Markdown("", elem_id="ye-result-body")
             dl_report = gr.DownloadButton(skill.output.download_label or "Download Year-End Report",
                                           interactive=False)
             dl_script = gr.DownloadButton("Download clean-up script (PowerShell)", interactive=False)

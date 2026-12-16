@@ -460,7 +460,7 @@ def step4(c: Ctx, state: dict) -> str:
         return (f"Step 4 passed: the new book is closed for {c.fy}.\n\n"
                 f"- Income and Expense accounts are all zero at 31 March {c.end}.\n"
                 f"- Closing entries found dated 31 March {c.end}: {res.closing_entries}.\n\n"
-                f"{c.fy} is now marked done. Step 5 lists what can be cleaned up.")
+                f"{c.fy} is now marked done. You can now list what can be cleaned up (Part 2).")
     _mark(state, 4, False)
     lines = [f"FAIL: step 4 did not pass. {c.fy} is NOT marked done.", ""]
     lines += [f"- {f}" for f in res.failed]
@@ -470,9 +470,14 @@ def step4(c: Ctx, state: dict) -> str:
         lines += ["", "Income accounts not at zero:"] + [f"- {p}" for p in res.income_nonzero]
     if res.expense_nonzero:
         lines += ["", "Expense accounts not at zero:"] + [f"- {p}" for p in res.expense_nonzero]
-    lines += ["", "Run the 31 March close in the new book (step 3), save, close GnuCash, "
-              "and run step 4 again."]
+    lines += ["", "Run the 31 March close in the new book, save, shut GnuCash, "
+              "and press Check again."]
     return "\n".join(lines)
+
+
+def _ps_quote(text: str) -> str:
+    """A PowerShell single-quoted literal: nothing inside is expanded; a ' is doubled."""
+    return "'" + text.replace("'", "''") + "'"
 
 
 def step5(c: Ctx, state: dict, output_path: str) -> str:
@@ -490,14 +495,13 @@ def step5(c: Ctx, state: dict, output_path: str) -> str:
     lines += ["", f"The final book is kept: {c.book}", ""]
     usable = [i for i in items if cleanup.script_safe(i)]
     skipped = [i for i in items if not cleanup.script_safe(i)]
-    script_path = Path(output_path).with_name(Path(output_path).stem + "-cleanup.ps1")
+    script_path = Path(os.path.abspath(output_path)).with_name(Path(output_path).stem + "-cleanup.ps1")
     script_path.write_bytes(cleanup.build_script(usable).encode("ascii"))
     lines.append(f"Recycle Bin script (you run it; each file goes to the Recycle Bin): {script_path}")
     if usable:
-        lines += ["", "To run it, open Windows PowerShell and paste these two lines (pasting the path "
-                  "on its own only prints it):", "", "```",
-                  'cd "$env:USERPROFILE\\Downloads"',
-                  f'powershell -NoProfile -ExecutionPolicy Bypass -File ".\\{script_path.name}"',
+        lines += ["", "To run it, open Windows PowerShell and paste these two lines (no download needed):",
+                  "", "```", f"cd {_ps_quote(str(script_path.parent))}",
+                  f"powershell -NoProfile -ExecutionPolicy Bypass -File {_ps_quote('.' + chr(92) + script_path.name)}",
                   "```", "", "You should see one Recycled line per file."]
     if skipped:
         lines += ["", "Not in the script - recycle by hand (the path has characters the script cannot hold safely):",

@@ -100,10 +100,9 @@ help:
     Income and Expense account is zero at 31 March and that closing entries
     dated 31 March exist; only then is the year marked done. Step 5 lists the
     backups, logs and the old shortcut, and writes a Recycle Bin script for
-    you to run: download it, open Windows PowerShell, go to the Downloads folder
-    (cd $env:USERPROFILE\Downloads) and run powershell -NoProfile
-    -ExecutionPolicy Bypass -File .\ followed by the file name shown (pasting its path on
-    its own only prints it). You should see one Recycled line per file. The skill never deletes, moves, overwrites or edits a book,
+    you to run: open Windows PowerShell and paste the two lines shown in the Result
+    panel (pasting the script's path on its own only prints it). You should see one
+    Recycled line per file. The skill never deletes, moves, overwrites or edits a book,
     and stops while any lock file is in the GnuCash folders.
   when_to_use: >
     At the end of a financial year, once the last entries are in the final
@@ -126,7 +125,7 @@ help:
     - "Press Run Part 1: it copies the final book to the Drive year folder, then carries it into the next year."
     - "Close the books in the NEW year's book in GnuCash, then save and shut GnuCash (the You card)."
     - "Press I have closed them - check now on the You card: it checks the new book is closed at once. If it is not closed, the Result panel lists the accounts not at zero; close them and press Check again."
-    - "When the check has passed, press List what can be cleaned up (Part 2). Download the script, open Windows PowerShell and run: cd $env:USERPROFILE\\Downloads then powershell -NoProfile -ExecutionPolicy Bypass -File .\\ followed by the file name shown. You should see one Recycled line per file."
+    - "When the check has passed, press List what can be cleaned up (Part 2). Open Windows PowerShell and paste the two lines shown in the Result panel (no download needed). You should see one Recycled line per file."
   outputs:
     folder: "Data/outputs/"
     files:
@@ -155,4 +154,4 @@ help:
     - problem: "Re-run on Part 1 says the new book was already carried over and has changed since."
       fix: "That is expected after you have closed the books in the new book. Nothing was changed. Do not re-run Part 1; press the check button instead."
     - problem: "Pasting the clean-up script's path in quotes only prints the path."
-      fix: "Run it with PowerShell: cd $env:USERPROFILE\\Downloads then powershell -NoProfile -ExecutionPolicy Bypass -File .\\ followed by the file name shown. You should see one Recycled line per file."
+      fix: "Run it with PowerShell: open Windows PowerShell and paste the two lines shown in the Result panel (no download needed). You should see one Recycled line per file."
