@@ -98,10 +98,10 @@ def render(skill: "SkillInfo", container_tab=None) -> None:
     fys = fy_choices()
     with gr.Row():
         ent = gr.Dropdown(label="Entity", choices=ents, value=ent0,
-                          allow_custom_value=True, scale=5)
+                          allow_custom_value=True, scale=5, interactive=True)
         fy = gr.Dropdown(label="Closing financial year", choices=fys,
                          value=fy0,
-                         allow_custom_value=False, scale=5)
+                         allow_custom_value=False, scale=5, interactive=True)
     other_box = gr.Textbox(label="Type the year (YYYY-YY, e.g. 2027-28)", placeholder="2027-28",
                            visible=False, interactive=True)
     other_note = gr.Markdown(visible=False)

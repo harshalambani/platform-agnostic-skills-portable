@@ -281,6 +281,7 @@ def render() -> None:
             label="Filename",
             placeholder="e.g. 2026-06-03-143025-sales-analysis.md",
             scale=3,
+            interactive=True,
         )
         # Created visible=True/interactive=False rather than visible=False:
         # Gradio 6's frontend does not reliably reveal a DownloadButton that

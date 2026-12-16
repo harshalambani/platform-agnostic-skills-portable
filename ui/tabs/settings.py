@@ -452,6 +452,7 @@ def render() -> None:
             ep_set_active = gr.Checkbox(
                 label="Set as active endpoint after saving",
                 value=False,
+                interactive=True,
             )
 
         with gr.Column(scale=1):

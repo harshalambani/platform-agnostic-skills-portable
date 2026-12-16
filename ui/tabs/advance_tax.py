@@ -1307,6 +1307,7 @@ def render(container_tab=None) -> None:
         estimate_dd = gr.Dropdown(
             choices=[("(new estimate)", "")] if container_tab is not None else _estimate_choices(),
             value="", label="Saved estimate", scale=3,
+            interactive=True,
         )
         refresh_btn = gr.Button("Refresh", scale=1)
         load_btn = gr.Button("Load", scale=1)
@@ -1327,12 +1328,12 @@ def render(container_tab=None) -> None:
                 value=_NO_ENTITIES_NOTE if _no_entities_now else "", visible=_no_entities_now,
             )
             fy = _year_pick.year_dropdown("Financial year (YYYY-YY)", "fy_years", scale=1)
-            regime = gr.Dropdown(choices=_REGIME_CHOICES, value="new", label="Display regime default")
-            status = gr.Dropdown(choices=_STATUS_CHOICES, value="Individual", label="Status")
+            regime = gr.Dropdown(choices=_REGIME_CHOICES, value="new", label="Display regime default", interactive=True)
+            status = gr.Dropdown(choices=_STATUS_CHOICES, value="Individual", label="Status", interactive=True)
         with gr.Column():
-            dob = gr.Textbox(label="Date of birth (YYYY-MM-DD, optional)")
-            residency = gr.Textbox(label="Residency (optional)")
-            as_of = gr.Textbox(label="As of (YYYY-MM-DD)", value=datetime.date.today().isoformat())
+            dob = gr.Textbox(label="Date of birth (YYYY-MM-DD, optional)", interactive=True)
+            residency = gr.Textbox(label="Residency (optional)", interactive=True)
+            as_of = gr.Textbox(label="As of (YYYY-MM-DD)", value=datetime.date.today().isoformat(), interactive=True)
 
     gr.Markdown(
         "### How the full year is worked out\n"
@@ -1342,11 +1343,12 @@ def render(container_tab=None) -> None:
         "full-year TDS is each type's rate x this year's figure for that income, plus TCS and any "
         "unassigned TDS at last year's amount. Capital gains are never filled from last year."
     )
-    method = gr.Radio(choices=_METHOD_CHOICES, value="run_rate", label="Method for this estimate")
+    method = gr.Radio(choices=_METHOD_CHOICES, value="run_rate", label="Method for this estimate", interactive=True)
     with gr.Row():
         growth_pct = gr.Slider(
             minimum=-100, maximum=200, step=1, value=0, scale=4,
             label="All heads -- growth or decline on last year's figures, %",
+            interactive=True,
         )
         apply_all_btn = gr.Button("Apply to all", scale=1)
     with gr.Accordion("Last year's figures (read the filed return, or last year's book)", open=False):
@@ -1356,10 +1358,11 @@ def render(container_tab=None) -> None:
             "year's **balance-sheet export** to read last year's registered book instead. Both are "
             "only read. A head with no figure stays at 0 and is flagged -- it is never guessed."
         )
-        ly_return_file = gr.File(label="Last year's filed return (ITR JSON)", file_types=[".json"])
+        ly_return_file = gr.File(label="Last year's filed return (ITR JSON)", file_types=[".json"], interactive=True)
         ly_bs_html_file = gr.File(
             label="Last year's balance-sheet HTML export (only used when no return is given)",
             file_types=[".html", ".htm"],
+            interactive=True,
         )
         ly_fetch_btn = gr.Button("Read last year's figures")
         ly_report_md = gr.Markdown()
@@ -1372,13 +1375,13 @@ def render(container_tab=None) -> None:
                 if _t in _LY_HEADS:
                     growth_boxes[f"growth_{_t}"] = gr.Number(
                         label=f"{_HEAD_LABELS[_t]} -- growth or decline %", value=0.0,
-                        minimum=-100, maximum=200)
+                        minimum=-100, maximum=200, interactive=True)
                 rate_boxes[f"rate_{_t}"] = gr.Number(
-                    label=f"{_TYPE_RATE_LABELS[_t]} -- rate % (last year's, editable)", value=0.0)
+                    label=f"{_TYPE_RATE_LABELS[_t]} -- rate % (last year's, editable)", value=0.0, interactive=True)
     with gr.Row():
-        ly_tcs = gr.Number(label="TCS, last year's amount (counted as is)", value=0.0)
+        ly_tcs = gr.Number(label="TCS, last year's amount (counted as is)", value=0.0, interactive=True)
         ly_unassigned = gr.Number(
-            label="TDS not assigned to a type, last year's amount (counted as is)", value=0.0)
+            label="TDS not assigned to a type, last year's amount (counted as is)", value=0.0, interactive=True)
         ly_sources = gr.Textbox(label="Where each last-year figure came from", lines=4, interactive=False)
 
     gr.Markdown(
@@ -1393,21 +1396,22 @@ def render(container_tab=None) -> None:
     head_boxes: dict[str, gr.Number] = {}
     for head in _HEAD_NAMES:
         with gr.Row():
-            head_boxes[f"{head}_actual"] = gr.Number(label=f"{_HEAD_LABELS[head]} -- actual to date", value=0.0)
-            head_boxes[f"{head}_one_off"] = gr.Number(label=f"{_HEAD_LABELS[head]} -- one-off", value=0.0)
-            head_boxes[f"{head}_change"] = gr.Number(label=f"{_HEAD_LABELS[head]} -- change", value=0.0)
+            head_boxes[f"{head}_actual"] = gr.Number(label=f"{_HEAD_LABELS[head]} -- actual to date", value=0.0, interactive=True)
+            head_boxes[f"{head}_one_off"] = gr.Number(label=f"{_HEAD_LABELS[head]} -- one-off", value=0.0, interactive=True)
+            head_boxes[f"{head}_change"] = gr.Number(label=f"{_HEAD_LABELS[head]} -- change", value=0.0, interactive=True)
             if head in _LY_HEADS:
-                ly_boxes[f"{head}_ly"] = gr.Number(label=f"{_HEAD_LABELS[head]} -- last year's full year", value=0.0)
+                ly_boxes[f"{head}_ly"] = gr.Number(label=f"{_HEAD_LABELS[head]} -- last year's full year", value=0.0, interactive=True)
 
     with gr.Row():
-        other_sources_other = gr.Number(label="Other sources (dividend etc., actual to date only)", value=0.0)
-        deductions_via = gr.Number(label="Chapter VI-A deductions (old regime only)", value=0.0)
+        other_sources_other = gr.Number(label="Other sources (dividend etc., actual to date only)", value=0.0, interactive=True)
+        deductions_via = gr.Number(label="Chapter VI-A deductions (old regime only)", value=0.0, interactive=True)
 
     capital_gains_text = gr.Textbox(
         label="Capital gains -- actuals only, never projected "
         "(one 'amount, gain_type, sale_date, note' per line; gain_type is "
         "STCG_111A / LTCG_112A / OTHER; sale_date and note are optional)",
         lines=3, placeholder="150000, LTCG_112A, 2025-11-02, Infosys sale",
+        interactive=True,
     )
 
     gr.Markdown(
@@ -1419,6 +1423,7 @@ def render(container_tab=None) -> None:
     advance_tax_paid_text = gr.Textbox(
         label="Manual payments (one 'YYYY-MM-DD = amount' per line; a minus amount is a refund or reversal)",
         lines=3, placeholder="2025-09-10 = 25000",
+        interactive=True,
     )
     with gr.Row():
         show_paid_btn = gr.Button("Show paid list")
@@ -1427,7 +1432,7 @@ def render(container_tab=None) -> None:
     status_md = gr.Markdown()
 
     with gr.Row():
-        save_name = gr.Textbox(label="Save as", scale=3)
+        save_name = gr.Textbox(label="Save as", scale=3, interactive=True)
         save_btn = gr.Button("Save estimate", scale=1)
         delete_btn = gr.Button("Delete (archive)", scale=1)
 
@@ -1474,11 +1479,12 @@ def render(container_tab=None) -> None:
             "same inputs to fill the shared advance-tax-paid list from the "
             "book's dated advance-tax entries (a credit shows as a minus line)."
         )
-        bs_html_file = gr.File(label="Balance sheet HTML export", file_types=[".html", ".htm"])
+        bs_html_file = gr.File(label="Balance sheet HTML export", file_types=[".html", ".htm"], interactive=True)
         foreign_report_file = gr.File(
             label="Foreign broker consolidated report (optional -- only if this entity "
             "holds foreign broker investments)",
             file_types=[".xlsx"],
+            interactive=True,
         )
         with gr.Row():
             prefill_btn = gr.Button("Prefill from book")

@@ -1548,6 +1548,7 @@ def render(container_tab=None) -> None:
                     audit_case_cb = gr.Checkbox(
                         label="Extended due date -- s.139(1) due date is 31 Oct, not 31 Jul",
                         value=False,
+                        interactive=True,
                     )
                     audit_case_by_ay_box = gr.Textbox(
                         label="Extended due date by AY (one per line, 'AY = true|false')",
@@ -1604,6 +1605,7 @@ def render(container_tab=None) -> None:
                         label="Partner of a firm or LLP", value=False,
                         info="Individuals only. Shows the partner fields. Not saved; unticking only hides them, "
                              "it never clears a value.",
+                             interactive=True,
                     )
                     partner_admission_box = gr.Textbox(
                         label="Date admitted as partner (YYYY-MM-DD, optional)", interactive=True,
@@ -1625,6 +1627,7 @@ def render(container_tab=None) -> None:
                             value=False,
                             info="Off: the broker report's foreign dividends are ADDED to Other Sources. "
                                  "On: the book already records them, so they stay out of the total.",
+                                 interactive=True,
                         )
                         fdb_by_ay_box = gr.Textbox(
                             label="Foreign dividends already in the book by AY (one per line, 'AY = true|false')",
@@ -1716,7 +1719,7 @@ def render(container_tab=None) -> None:
 
                     gr.Markdown("---\n**Delete** (double-confirm required):")
                     with gr.Row():
-                        confirm_1_cb = gr.Checkbox(label="I understand this removes the entity from entities.yaml", value=False)
+                        confirm_1_cb = gr.Checkbox(label="I understand this removes the entity from entities.yaml", value=False, interactive=True)
                         confirm_2_cb = gr.Checkbox(label="I confirm I want to delete this entity", value=False, interactive=False)
                     delete_btn = gr.Button("Delete Entity", variant="stop", interactive=False)
         with gr.Tab("All entities") as all_tab:

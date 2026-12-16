@@ -1202,6 +1202,7 @@ def render(container_tab=None) -> None:
     _payload_box = gr.Textbox(
         value="", show_label=False, container=False, lines=1,
         elem_id=f"{APP_ID}-payload-box",
+        interactive=True,
     )
 
     load_btn.click(
