@@ -42,29 +42,29 @@ def test_state_0_nothing_run():
 def test_state_1_part1_done():
     d = v.describe(P1, "2025-26")
     assert d.stage == 1 and d.tone == v.BLUE
-    assert d.status == "Part 1 done 12 Dec 14:23. Next: close the books in GnuCash, then Run Part 2."
+    assert d.status == "Part 1 done 12 Dec 14:23. Next: close the books in GnuCash, then press the check button."
     assert (d.p1_badge, d.p1_button, d.you_badge, d.p2_badge, d.p2_button) == (
-        "DONE", "Re-run", "NEXT - YOU", "THEN", "Run Part 2")
-    assert d.p2_enabled is True and d.p1_when == "Last run 12 Dec 14:23, passed"
+        "DONE", "Re-run", "NEXT - YOU", "THEN", "List what can be cleaned up")
+    assert d.p2_enabled is False and d.chk_enabled is True and d.p1_when == "Last run 12 Dec 14:23, passed"
 
 
 def test_state_2_check_failed():
     d = v.describe(FAILED, "2025-26")
     assert d.stage == 2 and d.tone == v.AMBER
-    assert "Part 2 stopped 12 Dec 15:02" in d.status
+    assert "The check stopped 12 Dec 15:02" in d.status
     assert "the 2026-27 book is not closed for 2025-26" in d.status
-    assert d.status.endswith("close it in GnuCash, then Run Part 2 again.".replace("close", "Close", 1))
-    assert (d.you_badge, d.p2_badge, d.p2_button) == ("NOT YET", "CHECK FAILED", "Run Part 2 again")
-    assert d.p2_when == "Last run 12 Dec 15:02, stopped at the check"
-    assert "Failed:" in v.part2_html(d)
+    assert d.status.endswith("Close it in GnuCash, then press Check again.")
+    assert (d.you_badge, d.p2_badge, d.chk_button) == ("NOT YET", "THEN", "Check again")
+    assert d.p2_enabled is False and d.chk_enabled is True and d.chk_primary is True
 
 
 def test_state_3_all_done():
     d = v.describe(DONE, "2025-26")
     assert d.stage == 3 and d.tone == v.GREEN
-    assert d.status == "All done 12 Dec 15:40. Run the clean-up script when you are ready."
-    assert (d.you_badge, d.p2_badge, d.p2_button) == ("DONE (CHECKED)", "DONE", "Re-run")
-    assert d.p2_when == "Last run 12 Dec 15:40, passed"
+    assert d.status == "Closed and checked 12 Dec 15:40. Next: list what can be cleaned up."
+    assert (d.you_badge, d.p2_badge, d.p2_button) == ("DONE (CHECKED)", "NEXT", "List what can be cleaned up")
+    assert d.chk_when == "Closed, checked 12 Dec 15:40" and d.chk_button == "Check again"
+    assert d.p2_enabled is True and d.chk_primary is False
 
 
 def test_tone_is_in_the_status_html():
@@ -129,32 +129,39 @@ def test_part1_stops_when_step2_stops():
     assert not r.ok and s.calls == ["1", "2"]
 
 
-# ---- Part 2: needs Part 1; step 5 never runs when the check fails ---------------------------
+# ---- the check (step 4) and the clean-up (step 5): each runs only its own step ---------------------
 
-def test_part2_refuses_before_part1_passed():
+def test_check_refuses_before_part1_passed():
     for st in (EMPTY, _state(**{"1": (True, T1)}), _state(**{"2": (True, T1)})):
         s = Steps({"4": "Step 4 passed", "5": "Step 5"})
-        r = v.run_part2(s, lambda st=st: st, "2025-26")
+        r = v.run_check(s, lambda st=st: st, "2025-26")
         assert not r.ok and s.calls == [] and "Run Part 1" in r.body
 
 
-def test_part2_runs_check_then_cleanup():
+def test_check_runs_step4_only():
     s = Steps({"4": "Step 4 passed: the new book is closed.", "5": "Step 5: clean-up list."})
-    r = v.run_part2(s, lambda: P1, "2025-26")
-    assert r.ok and s.calls == ["4", "5"]
+    r = v.run_check(s, lambda: P1, "2025-26")
+    assert r.ok and s.calls == ["4"]
 
 
-def test_part2_cleanup_does_not_run_when_the_check_fails():
+def test_a_failed_check_is_not_ok_and_makes_no_clean_up_list():
     s = Steps({"4": "FAIL: step 4 did not pass. 2025-26 is NOT marked done.", "5": "Step 5"})
-    r = v.run_part2(s, lambda: P1, "2025-26")
+    r = v.run_check(s, lambda: P1, "2025-26")
     assert not r.ok and s.calls == ["4"] and r.cleanup_script is None
-    assert "stopped at the check" in r.heading and "not made" in r.body
 
 
-def test_part2_returns_the_cleanup_script_path():
+def test_cleanup_refuses_until_the_check_passed():
+    for st in (EMPTY, P1, FAILED):
+        s = Steps({"4": "Step 4 passed", "5": "Step 5"})
+        r = v.run_cleanup(s, lambda st=st: st, "2025-26")
+        assert not r.ok and s.calls == [] and "check" in r.body
+
+
+def test_cleanup_runs_step5_only_and_returns_the_script_path():
     from agents.outputs import ReplyWithOutputs, extra_output
     s = Steps({"4": "Step 4 passed", "5": ReplyWithOutputs("list", [extra_output("cleanup_script", "x.ps1")])})
-    assert v.run_part2(s, lambda: P1, "2025-26").cleanup_script == "x.ps1"
+    r = v.run_cleanup(s, lambda: DONE, "2025-26")
+    assert r.ok and s.calls == ["5"] and r.cleanup_script == "x.ps1"
 
 
 # ---- wired to the real agent: saved state in, one entity or year never leaks to another ---------
@@ -226,7 +233,8 @@ def test_part2_button_starts_off_without_part1(tmp_path, monkeypatch):
         year_end.render(_skill())
     btns = {b.value: b for b in demo.blocks.values() if isinstance(b, gr.Button)}
     assert btns["Run Part 1"].interactive is not False
-    assert btns["Run Part 2"].interactive is False
+    assert btns["I have closed them - check now"].interactive is False
+    assert btns["List what can be cleaned up"].interactive is False
     assert {"Stop", "Reset"} <= set(btns)
 
 
@@ -265,7 +273,7 @@ def test_year_end_close_no_longer_shows_the_generic_step_select(tmp_path, monkey
     labels = _labels(demo)
     assert not any("Step to run" in x for x in labels)
     assert not any(isinstance(b, gr.Dropdown) and "0 - Show where" in str(b.choices) for b in demo.blocks.values())
-    assert {b.value for b in demo.blocks.values() if isinstance(b, gr.Button)} >= {"Run Part 1", "Run Part 2"}
+    assert {b.value for b in demo.blocks.values() if isinstance(b, gr.Button)} >= {"Run Part 1", "I have closed them - check now", "List what can be cleaned up"}
 
 
 def test_report_and_download_paths_cannot_leave_the_outputs_folder(tmp_path, monkeypatch):

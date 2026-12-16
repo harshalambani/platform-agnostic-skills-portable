@@ -379,6 +379,12 @@ def step2(c: Ctx, state: dict) -> str:
 
     # Check every stop condition before anything is created.
     if new_book.exists() and not _same_bytes(c.book, new_book):
+        if _passed(state, 2):
+            # YE-06: step 2 already carried this book over, so the difference is the work done
+            # in the new book since (the close). Never suggest throwing that away.
+            raise Stop(f"The {c.next_fy} book was already carried over for {c.fy} and has changed "
+                       f"since ({new_book}). Nothing was changed. If you have closed the books in "
+                       "it, press the check button on the You card.")
         raise Stop(f"{new_book} is already there and differs from the closing book. "
                    "Nothing was overwritten. Look at both files and decide. "
                    "If an earlier copy was interrupted, recycle that file and re-run.")
@@ -487,6 +493,12 @@ def step5(c: Ctx, state: dict, output_path: str) -> str:
     script_path = Path(output_path).with_name(Path(output_path).stem + "-cleanup.ps1")
     script_path.write_bytes(cleanup.build_script(usable).encode("ascii"))
     lines.append(f"Recycle Bin script (you run it; each file goes to the Recycle Bin): {script_path}")
+    if usable:
+        lines += ["", "To run it, open Windows PowerShell and paste these two lines (pasting the path "
+                  "on its own only prints it):", "", "```",
+                  'cd "$env:USERPROFILE\\Downloads"',
+                  f'powershell -NoProfile -ExecutionPolicy Bypass -File ".\\{script_path.name}"',
+                  "```", "", "You should see one Recycled line per file."]
     if skipped:
         lines += ["", "Not in the script - recycle by hand (the path has characters the script cannot hold safely):",
                   "", "| What | Path | Size (bytes) | Date |", "|---|---|---|---|"]
