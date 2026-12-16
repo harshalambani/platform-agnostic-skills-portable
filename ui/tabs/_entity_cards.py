@@ -379,16 +379,16 @@ def render_entity_cards(entity_dd, container_tab=None) -> None:
         folder_dd = gr.Dropdown(label="Bank and card", choices=_folder_choices(), value=None, interactive=True)
         holder_dd = gr.Dropdown(label="Holder (entity)", choices=[("(not set)", "")], value="", interactive=True)
     with gr.Row():
-        last4_tb = gr.Textbox(label="Last 4 digits", placeholder="four digits, e.g. 1234", max_length=24)
-        active_cb = gr.Checkbox(label="Active", value=True)
+        last4_tb = gr.Textbox(label="Last 4 digits", placeholder="four digits, e.g. 1234", max_length=24, interactive=True)
+        active_cb = gr.Checkbox(label="Active", value=True, interactive=True)
     account_tb = gr.Textbox(
         label="Card sub-account (optional)",
         placeholder="Expense:Withdrawals:Credit Card Payment:<card>; blank = the card is not split",
-        max_length=200)
+        max_length=200, interactive=True)
     with gr.Row():
         save_btn = gr.Button("Save card", variant="primary")
         refresh_btn = gr.Button("Refresh", scale=0, min_width=100)
-    confirm_cb = gr.Checkbox(label="Yes, delete the selected card from the list", value=False)
+    confirm_cb = gr.Checkbox(label="Yes, delete the selected card from the list", value=False, interactive=True)
     delete_btn = gr.Button("Delete selected card", variant="stop")
 
     outs = [list_md, card_dd, holder_dd, folder_dd, last4_tb, active_cb, account_tb]
@@ -410,9 +410,9 @@ def render_global(container_tab=None, inner_tab=None) -> None:
                 "is refused there.")
     with gr.Row():
         split_tb = gr.Textbox(label="Split from date (ccp_split_from)", placeholder="YYYY-MM-DD; blank = no split",
-                              max_length=10)
+                              max_length=10, interactive=True)
         prepay_tb = gr.Textbox(label="Corporate card prepayment account (prepayment_account)",
-                               placeholder="a Drawings account; blank = none", max_length=200)
+                               placeholder="a Drawings account; blank = none", max_length=200, interactive=True)
     save_top_btn = gr.Button("Save split settings")
     top_status = gr.Markdown("")
     no_holder_md = gr.Markdown("_Open this tab to load the card list._")

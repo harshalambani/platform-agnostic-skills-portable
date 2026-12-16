@@ -542,6 +542,7 @@ def render(container_tab=None) -> None:
             value=initial_reviews[0][1] if initial_reviews else None,
             allow_custom_value=True,
             scale=4,
+            interactive=True,
         )
         refresh_btn = gr.Button("↻", scale=0, min_width=40)
         # A path textbox, not a gr.File: the book is a live file opened
@@ -555,6 +556,7 @@ def render(container_tab=None) -> None:
             lines=1,
             max_lines=1,
             scale=4,
+            interactive=True,
         )
         gnucash_browse_btn = gr.Button("Browse...", scale=0, min_width=110)
 
@@ -638,6 +640,7 @@ def render(container_tab=None) -> None:
     _payload_box = gr.Textbox(
         value="", show_label=False, container=False, lines=1,
         elem_id=f"{APP_ID}-payload-box",
+        interactive=True,
     )
 
     load_btn.click(

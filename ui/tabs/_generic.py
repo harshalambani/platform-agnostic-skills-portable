@@ -2054,6 +2054,7 @@ def render(skill: SkillInfo, container_tab=None) -> None:
                             max_lines=1,
                             scale=5,
                             **_help.maybe_info(gr.Textbox, _info.get(inp.name)),
+                            interactive=True,
                         )
                         _brbtn = gr.Button("Browse…", scale=0, min_width=110)
                     browse_buttons.append((_brbtn, comp, inp, False))
@@ -2068,6 +2069,7 @@ def render(skill: SkillInfo, container_tab=None) -> None:
                             height=_SINGLE_FILE_HEIGHT,
                             scale=5,
                             **_help.maybe_info(gr.File, _info.get(inp.name)),
+                            interactive=True,
                         )
                         _brbtn = gr.Button("Browse…", scale=0, min_width=110)
                     browse_buttons.append((_brbtn, comp, inp, False))
@@ -2122,6 +2124,7 @@ def render(skill: SkillInfo, container_tab=None) -> None:
                             max_lines=10,
                             scale=5,
                             **_help.maybe_info(gr.Textbox, _info.get(inp.name)),
+                            interactive=True,
                         )
                         _brbtn = gr.Button("Browse…", scale=0, min_width=110)
                     browse_buttons.append((_brbtn, comp, inp, True))
@@ -2134,6 +2137,7 @@ def render(skill: SkillInfo, container_tab=None) -> None:
                             type="filepath",
                             scale=5,
                             **_help.maybe_info(gr.File, _info.get(inp.name)),
+                            interactive=True,
                         )
                         _brbtn = gr.Button("Browse…", scale=0, min_width=110)
                     browse_buttons.append((_brbtn, comp, inp, True))
@@ -2228,6 +2232,7 @@ def render(skill: SkillInfo, container_tab=None) -> None:
                                 placeholder="Browse... to a folder, or paste the full folder path",
                                 scale=5,
                                 **_help.maybe_info(gr.Textbox, _info.get(inp.name)),
+                                interactive=True,
                             )
                         _fbtn = gr.Button("Browse…", scale=0, min_width=110)
                     folder_buttons.append((_fbtn, comp, inp))
@@ -2236,18 +2241,21 @@ def render(skill: SkillInfo, container_tab=None) -> None:
                         label=inp.label,
                         value=str(getattr(inp, "default", "")).strip().lower() in ("1", "true", "yes", "on"),
                         **_help.maybe_info(gr.Checkbox, _info.get(inp.name)),
+                        interactive=True,
                     )
                 elif inp.type == "password":
                     comp = gr.Textbox(
                         label=inp.label,
                         type="password",
                         **_help.maybe_info(gr.Textbox, _info.get(inp.name)),
+                        interactive=True,
                     )
                 else:  # text
                     comp = gr.Textbox(
                         label=inp.label,
                         value=getattr(inp, "default", "") or None,
                         **_help.maybe_info(gr.Textbox, _info.get(inp.name)),
+                        interactive=True,
                     )
                 input_components.append(comp)
                 input_by_name[inp.name] = comp
