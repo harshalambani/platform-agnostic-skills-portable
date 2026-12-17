@@ -68,7 +68,7 @@ requires:
 
 help:
   overview: >
-    Year-end for one entity and one closing year, as a checklist: Part 1 (prepare the next year), then you close the books in GnuCash, then Part 2 (check and clean up). Folders come only from the
+    Year-end for one entity and one closing year, as a checklist: Part 1 (prepare the next year), then you close the books in GnuCash and press the check button, then Part 2 (clean up). Folders come only from the
     Entities tab, and the closing year's book is the one the book registry
     holds for that entity and year. Set the two roots once on the "All
     entities" sub-tab (Year-end roots: "Drive Accounts root" and "GnuCash
@@ -129,8 +129,8 @@ help:
   outputs:
     folder: "Data/outputs/"
     files:
-      - name: "<entity>_<year>_Part1_Year-End-Close.md or <entity>_<year>_Part2_Year-End-Close.md"
-        tooltip: "What the part did or why it stopped."
+      - name: "<entity>_<year>_Part1_Year-End-Close.md, <entity>_<year>_Check_Year-End-Close.md or <entity>_<year>_Part2_Year-End-Close.md"
+        tooltip: "What the part or the check did, or why it stopped."
       - name: "<entity>_<year>_Part2_Year-End-Close-cleanup.ps1"
         tooltip: "Part 2 only, after the check passes. Sends the listed files to the Recycle Bin when you run it in PowerShell (see the steps)."
   tips: >
@@ -144,7 +144,7 @@ help:
     - problem: "Part 1 stops: step 1 says the Drive year folder is not there."
       fix: "The closing year's folder (for example 2025-26) does not exist under the Drive Accounts root and step 1 does not create it. Create it with the entity's folder name inside, or check the Drive Accounts root, then run Part 1 again. Nothing was copied."
     - problem: "It says a lock file is in the folder."
-      fix: "A book is open in GnuCash. Close GnuCash and run the part again."
+      fix: "A book is open in GnuCash. Close GnuCash, then run the part or the check again."
     - problem: "It says no books - not part of year-end."
       fix: "The entity has no registered book for that year. Nothing was created."
     - problem: "Step 2 says a learned-rules file is already there and differs."
