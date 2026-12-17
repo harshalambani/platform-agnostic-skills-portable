@@ -352,3 +352,18 @@ def test_neither_the_reply_nor_the_help_source_mentions_downloads(env):         
     assert "Downloads" not in _cleanup(env).body
     yaml_text = (Path(ye.__file__).parent / "skill.yaml").read_text(encoding="utf-8")
     assert "Downloads" not in yaml_text and "USERPROFILE" not in yaml_text
+
+
+def test_help_describes_the_check_as_its_own_button_and_names_every_report():
+    """DOC-15: the help must match the screen: the check is not part of Part 2, and each
+    button's report file is listed."""
+    import yaml
+    root = Path(__file__).resolve().parents[1]
+    raw = (root / "src" / "agents" / "skill_year_end_close" / "skill.yaml").read_text(encoding="utf-8")
+    page = (root / "docs" / "user-guide" / "skill_year_end_close.md").read_text(encoding="utf-8")
+    for text in (" ".join(raw.split()), " ".join(page.split())):
+        assert "check and clean up" not in text.lower() and "Run Part 2" not in text
+        assert "press the check button, then Part 2 (clean up)" in text
+    files = " ".join(f["name"] for f in yaml.safe_load(raw)["help"]["outputs"]["files"])
+    for part in ("Part1", "Check", "Part2"):
+        assert f"<entity>_<year>_{part}_Year-End-Close.md" in files
