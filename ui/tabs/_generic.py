@@ -1938,7 +1938,7 @@ def render(skill: SkillInfo, container_tab=None) -> None:
         importlib.import_module(_screen).render(skill, container_tab=container_tab)
         return
     # Banner: description + native binary status.
-    desc = skill.description.strip()
+    desc = _help._escape_md(skill.description.strip())   # DOC-16: a <placeholder> must show as text
     llm_badge = "🧠 AI-powered" if skill.requires.llm else "⚙️ Deterministic"
     badges = f"`{llm_badge}`"
     if skill.requires.network:

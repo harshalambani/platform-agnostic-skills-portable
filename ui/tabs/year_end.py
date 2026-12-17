@@ -89,7 +89,7 @@ def _record(entity: str, fy: str, result: str, why: str, secs: float, out: str) 
 
 
 def render(skill: "SkillInfo", container_tab=None) -> None:
-    gr.Markdown(f"## {skill.display_name}  `⚙️ Deterministic`\n\n{skill.description.strip()}")
+    gr.Markdown(f"## {skill.display_name}  `⚙️ Deterministic`\n\n{_help._escape_md(skill.description.strip())}")
     _help.render_inline(skill)
 
     ents = _generic._resolve_options_from("itr_entities")

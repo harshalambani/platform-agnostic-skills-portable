@@ -234,3 +234,73 @@ def test_a_tooltip_is_passed_to_info_unchanged(helped):    # NEGATIVE: never &lt
     s = next(x for x in helped if x.name == "Parser Generator")
     s = _with(s, inputs=(dataclasses.replace(s.help.inputs[1], tooltip="", accepts="A new parse_<format>.py"),))
     assert _help.input_info_map(s)[s.help.inputs[0].name] == "A new parse_<format>.py"
+
+
+# --- the description line above the help panel (banner) -----------------------------------
+
+def _banner(skill) -> str:
+    """The banner Markdown the real screen code draws for `skill` (generic screen, or the
+    Year-End Close screen for that skill)."""
+    from ui.tabs import _generic, year_end
+    with gr.Blocks() as demo:
+        if skill.name == "year_end_close":
+            year_end.render(skill)
+        else:
+            _generic.render(skill)
+    md = [b.value for b in demo.blocks.values()
+          if isinstance(b, gr.Markdown) and isinstance(b.value, str) and b.value.startswith("## ")]
+    assert md, "no banner was drawn"
+    return md[0]
+
+
+def _all_skills():
+    return [s for s in webui._discover_skills() if s.name not in _help_skip_screens()]
+
+
+def _help_skip_screens():
+    from ui.tabs import _generic
+    # screens that draw their own page and have no description banner of this shape
+    return {n for n in _generic._CUSTOM_SCREENS if n != "year_end_close"}
+
+
+def test_parser_generators_banner_shows_its_placeholders_and_last_sentence():
+    s = next(x for x in webui._discover_skills() if x.name == "Parser Generator")
+    shown = visible(_banner(s))
+    assert "<X>" in shown and "<format>" in shown
+    last = s.description.strip().split(". ")[-1].rstrip(".")
+    assert last in shown
+
+
+def test_a_placeholder_in_any_skills_description_is_visible_on_its_screen():
+    skills = _all_skills()
+    assert skills
+    for s in skills:
+        s2 = dataclasses.replace(s, description="Start <GnuCash root> & go. The end.")
+        shown = visible(_banner(s2))
+        assert "Start <GnuCash root> & go. The end." in shown, s.name
+
+
+def test_the_network_badge_is_still_a_real_tag_not_visible_text():    # NEGATIVE
+    s = next(x for x in webui._discover_skills() if x.name == "Parser Generator")
+    s = dataclasses.replace(s, description="Open <X> now.",
+                            requires=dataclasses.replace(s.requires, network=True))
+    banner = _banner(s)
+    assert "<span style=" in banner and "Network access</span>" in banner
+    shown = visible(banner)
+    assert "Network access" in shown and "<span" not in shown and "background:" not in shown
+    assert "Open <X> now." in shown
+
+
+def test_the_banner_is_escaped_once_only():    # NEGATIVE
+    s = next(x for x in webui._discover_skills() if x.name == "Parser Generator")
+    banner = _banner(dataclasses.replace(s, description="a <b> & c"))
+    assert "a &lt;b> &amp; c" in banner
+    assert "&amp;lt;" not in banner and "&amp;amp;" not in banner
+
+
+def test_a_description_with_no_bracket_or_ampersand_gives_a_byte_identical_banner(monkeypatch):
+    plain = [s for s in _all_skills() if "<" not in s.description and "&" not in s.description]
+    assert plain
+    new = {s.name: _banner(s) for s in plain}
+    monkeypatch.setattr(_help, "_escape_md", lambda t: t)
+    assert new == {s.name: _banner(s) for s in plain}
