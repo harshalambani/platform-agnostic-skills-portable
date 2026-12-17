@@ -1,7 +1,7 @@
 """ui/tabs/year_end.py -- YE-04: the Year-End Close screen as a step checklist.
 
-Part 1 (steps 1 and 2), then "You" (close the books in GnuCash), then Part 2
-(steps 4 and 5). The screen is wiring and display only: every step is still run
+Part 1 (steps 1 and 2), then "You" (close the books in GnuCash, then press the
+check button: step 4), then Part 2 (step 5, the clean-up list). The screen is wiring and display only: every step is still run
 by agents.skill_year_end_close (``run``), with all its guards, and the status and
 badges are read from the run state that agent already saves per entity and year
 (see ui/_year_end_view.py). Reset clears the result panel only; the saved run
@@ -118,6 +118,8 @@ def render(skill: "SkillInfo", container_tab=None) -> None:
             p1 = gr.HTML(view.part1_html(v0))
             btn1 = gr.Button(v0.p1_button, variant="primary" if v0.p1_primary else "secondary", min_width=120)
             you = gr.HTML(view.you_html(v0))
+            btn_chk = gr.Button(v0.chk_button, variant="primary" if v0.chk_primary else "secondary",
+                                interactive=v0.chk_enabled, min_width=120)
             p2 = gr.HTML(view.part2_html(v0))
             btn2 = gr.Button(v0.p2_button, variant="primary" if v0.p2_primary else "secondary",
                              interactive=v0.p2_enabled, min_width=120)
@@ -127,12 +129,12 @@ def render(skill: "SkillInfo", container_tab=None) -> None:
         with gr.Column(scale=10):
             gr.Markdown("**Result**")
             res_head = gr.Markdown("")
-            res_body = gr.Markdown("")
+            res_body = gr.Markdown("", elem_id="ye-result-body")
             dl_report = gr.DownloadButton(skill.output.download_label or "Download Year-End Report",
                                           interactive=False)
             dl_script = gr.DownloadButton("Download clean-up script (PowerShell)", interactive=False)
 
-    panels = [status, p1, btn1, you, p2, btn2]
+    panels = [status, p1, btn1, you, btn_chk, p2, btn2]
 
     def _panels(entity, year):
         v = _view_for(entity, year)
@@ -141,6 +143,8 @@ def render(skill: "SkillInfo", container_tab=None) -> None:
             gr.update(value=view.part1_html(v)),
             gr.update(value=v.p1_button, variant="primary" if v.p1_primary else "secondary"),
             gr.update(value=view.you_html(v)),
+            gr.update(value=v.chk_button, interactive=v.chk_enabled,
+                      variant="primary" if v.chk_primary else "secondary"),
             gr.update(value=view.part2_html(v)),
             gr.update(value=v.p2_button, interactive=v.p2_enabled,
                       variant="primary" if v.p2_primary else "secondary"),
@@ -171,8 +175,10 @@ def render(skill: "SkillInfo", container_tab=None) -> None:
 
         if part == "Part1":
             res = view.run_part1(run_step, year)
+        elif part == "Check":
+            res = view.run_check(run_step, lambda: ye.load_state(state_dir, entity, year), year)
         else:
-            res = view.run_part2(run_step, lambda: ye.load_state(state_dir, entity, year), year)
+            res = view.run_cleanup(run_step, lambda: ye.load_state(state_dir, entity, year), year)
         body = res.body
         try:
             out.parent.mkdir(parents=True, exist_ok=True)
@@ -189,8 +195,9 @@ def render(skill: "SkillInfo", container_tab=None) -> None:
 
     outs = panels + [res_head, res_body, dl_report, dl_script]
     ev1 = btn1.click(lambda e, y: _run("Part1", e, y), inputs=[ent, fy], outputs=outs)
+    ev_chk = btn_chk.click(lambda e, y: _run("Check", e, y), inputs=[ent, fy], outputs=outs)
     ev2 = btn2.click(lambda e, y: _run("Part2", e, y), inputs=[ent, fy], outputs=outs)
-    stop_btn.click(lambda: None, cancels=[ev1, ev2])
+    stop_btn.click(lambda: None, cancels=[ev1, ev_chk, ev2])
 
     def _reset():
         """Back to the form's opening values and a blank result panel. Saved run state is not touched."""

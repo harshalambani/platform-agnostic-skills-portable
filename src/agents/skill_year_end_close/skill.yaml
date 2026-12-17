@@ -30,7 +30,7 @@ inputs:
     required: true
   - name: "step"
     type: "select"
-    label: "Step (not used on this screen: Run Part 1 and Run Part 2 pick the steps)"
+    label: "Step (not used on this screen: the buttons pick the steps)"
     options:
       - "0 - Show where this year-end run stands"
       - "1 - Copy the final book to the Drive year folder"
@@ -96,11 +96,13 @@ help:
     checks that the rule counts match, registers the book, and adds a Drive
     shortcut. A learned-rules file is never overwritten: if a different one is already
     there, step 1 saves the copy under a time-stamped name and step 2 leaves the file as it is and warns you. A file that is not there is simply skipped. The middle card, You, is yours: close the books in the new year's book in
-    GnuCash. It has no button. Part 2 runs step 4 and then step 5 (step 5 never runs if the check fails). Step 4 opens the new book read-only and checks that every
+    GnuCash, then save and shut GnuCash and press "I have closed them - check now": that runs step 4 straight away. Part 2 runs step 5 only and stays off until the check has passed for this entity and year. Step 4 opens the new book read-only and checks that every
     Income and Expense account is zero at 31 March and that closing entries
     dated 31 March exist; only then is the year marked done. Step 5 lists the
     backups, logs and the old shortcut, and writes a Recycle Bin script for
-    you to run. The skill never deletes, moves, overwrites or edits a book,
+    you to run: open Windows PowerShell and paste the two lines shown in the Result
+    panel (pasting the script's path on its own only prints it). You should see one
+    Recycled line per file. The skill never deletes, moves, overwrites or edits a book,
     and stops while any lock file is in the GnuCash folders.
   when_to_use: >
     At the end of a financial year, once the last entries are in the final
@@ -115,21 +117,22 @@ help:
       accepts: "One of the years around today: the current Indian financial year, the 3 before it and the 2 after it, newest first. Pick Other (type a year) to type another as YYYY-YY with consecutive years (2027-28). The list moves on every 1 April."
       gotchas: "This is the financial year, not the assessment year. It opens on the year before the current one, because that is the year you close."
     - name: "step"
-      tooltip: "Not used on this screen: Run Part 1 and Run Part 2 pick the steps."
+      tooltip: "Not used on this screen: the buttons pick the steps."
       accepts: "Nothing to fill in."
-      gotchas: "A step that stops changes nothing it was not asked to, and Part 2 stays off until Part 1 has passed for the entity and year shown."
+      gotchas: "A step that stops changes nothing it was not asked to, and the check button stays off until Part 1 has passed, and Part 2 until the check has passed, for the entity and year shown."
   steps:
     - "Pick the entity and the closing year. The Where you are line says what to do next."
     - "Press Run Part 1: it copies the final book to the Drive year folder, then carries it into the next year."
-    - "Close the books in the NEW year's book in GnuCash (the You card). It has no button."
-    - "Press Run Part 2: it checks the new book is closed, and only when that passes lists what can be cleaned up. Run the script it writes if you agree with the list."
+    - "Close the books in the NEW year's book in GnuCash, then save and shut GnuCash (the You card)."
+    - "Press I have closed them - check now on the You card: it checks the new book is closed at once. If it is not closed, the Result panel lists the accounts not at zero; close them and press Check again."
+    - "When the check has passed, press List what can be cleaned up (Part 2). Open Windows PowerShell and paste the two lines shown in the Result panel (no download needed). You should see one Recycled line per file."
   outputs:
     folder: "Data/outputs/"
     files:
       - name: "<entity>_<year>_Part1_Year-End-Close.md or <entity>_<year>_Part2_Year-End-Close.md"
         tooltip: "What the part did or why it stopped."
       - name: "<entity>_<year>_Part2_Year-End-Close-cleanup.ps1"
-        tooltip: "Part 2 only, after the check passes. Sends the listed files to the Recycle Bin when you run it."
+        tooltip: "Part 2 only, after the check passes. Sends the listed files to the Recycle Bin when you run it in PowerShell (see the steps)."
   tips: >
     The Where you are line and the badges come from what was saved for the
     entity and year shown, so another entity or year never shows them. Reset
@@ -146,5 +149,9 @@ help:
       fix: "The entity has no registered book for that year. Nothing was created."
     - problem: "Step 2 says a learned-rules file is already there and differs."
       fix: "The new book's folder already holds a mapping rules or 26AS learnings file that is not the same as the old book's. It was left as it is. Compare the two files, keep the one you want, and the new book will use that one."
-    - problem: "Part 2 stops: the check (step 4) does not pass."
-      fix: "Run the 31 March close in the new year's book, save, close GnuCash, and press Run Part 2 again. The clean-up list is not made until the check passes."
+    - problem: "The check says the new book is not closed."
+      fix: "Run the 31 March close in the new year's book, save, close GnuCash, and press Check again. The clean-up button stays off until the check passes."
+    - problem: "Re-run on Part 1 says the new book was already carried over and has changed since."
+      fix: "That is expected after you have closed the books in the new book. Nothing was changed. Do not re-run Part 1; press the check button instead."
+    - problem: "Pasting the clean-up script's path in quotes only prints the path."
+      fix: "Run it with PowerShell: open Windows PowerShell and paste the two lines shown in the Result panel (no download needed). You should see one Recycled line per file."
