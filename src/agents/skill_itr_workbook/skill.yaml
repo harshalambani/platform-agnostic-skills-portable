@@ -181,7 +181,9 @@ help:
     an earlier year was not closed. A year-end close made with GnuCash's own
     Close Book on 31 March of the year is left out, so income and expense read
     as they stood before the close. When the entity also has the NEXT year's book registered, it is read
-    (read only) for entries dated after 31 March: self-assessment tax paid there is added to Taxes Paid and
+    (read only) for entries dated after 31 March. Self-assessment tax is counted by payment date: payments from
+    1 April to the next 31 March, plus an entry dated 31 March; a payment dated earlier inside the year is
+    normally last year's tax, so it is listed under "Paid during the year" and not counted. Tax paid after year end is added to Taxes Paid and
     shown with its dates under "Paid after year end"; advance tax dated after 31 March is listed for review
     only, never credited and never counted in the 234C instalments; and a "Check: dated after year end" list
     shows income postings that look late-booked (interest, dividend, partner pay, anything with TDS) or are

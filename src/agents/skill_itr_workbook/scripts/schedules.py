@@ -1010,6 +1010,11 @@ class TaxesPaidSchedule:
     #: anything, never in the 234C windows, never in any income figure.
     later_note: str = ""
     sat_after_year_end: list = field(default_factory=list)       # [{date, path, description, amount}]
+    #: Self-assessment tax is counted by PAYMENT date: dated 1 April to the next 31 March (the list above)
+    #: plus an entry dated exactly the filing 31 March (`sat_on_year_end`). A payment dated earlier inside
+    #: the year is normally the PREVIOUS year's tax: listed in `sat_in_year_not_counted`, never counted.
+    sat_on_year_end: list = field(default_factory=list)
+    sat_in_year_not_counted: list = field(default_factory=list)
     advance_after_year_end: list = field(default_factory=list)   # same shape, review only
     income_review_after_year_end: list = field(default_factory=list)   # [{date, path, description, amount, why}]
     income_review_threshold: float = 0.0
@@ -1232,11 +1237,28 @@ def build_taxes_paid(
     adv_signed = round(_signed_paid_tag(resolved, node_by_guid, "TAXPAID_ADV"), 2)
     adv = max(0.0, adv_signed)
     adv_year_credit = -adv_signed if adv_signed < -0.005 else 0.0
-    sat = abs(_sum_tag(resolved, node_by_guid, "TAXPAID_SAT"))
-    # ITR-31 Part B: self-assessment tax paid after 31 March, from the next year's book. Only postings
-    # dated after the year end, so nothing the year's own tree already holds is counted twice.
+    # ITR-31 Part B: self-assessment tax is counted by payment date (see TaxesPaidSchedule.sat_on_year_end).
     sat_after = list(later.sat_paid) if later is not None else []
-    sat = round(sat + sum(r["amount"] for r in sat_after), 2)
+    sat_on_year_end: list = []
+    sat_not_counted: list = []
+    if book is not None and year_key:
+        sat_guids = {g for g, leaf in resolved.items() if leaf.tag == "TAXPAID_SAT"}
+        if later is not None:
+            sat_guids |= later.sat_guids
+        y_start, y_end = fy_window(year_key)
+        for t in book.transactions:
+            if not (y_start <= t.date_posted <= y_end):
+                continue
+            for sp in t.splits:
+                if sp.account_guid in sat_guids:
+                    acct = book.accounts.get(sp.account_guid)
+                    rec = {"date": t.date_posted, "path": acct.path if acct else sp.account_guid,
+                           "description": t.description, "amount": round(float(sp.value), 2)}
+                    (sat_on_year_end if t.date_posted == y_end else sat_not_counted).append(rec)
+        sat_base = sum(r["amount"] for r in sat_on_year_end)
+    else:
+        sat_base = abs(_sum_tag(resolved, node_by_guid, "TAXPAID_SAT"))   # no dated postings to go by
+    sat = round(sat_base + sum(r["amount"] for r in sat_after), 2)
     tds_sal = abs(_sum_tag(resolved, node_by_guid, "TAXPAID_TDS_SALARY"))
     tds_int = abs(_sum_tag(resolved, node_by_guid, "TAXPAID_TDS_INTEREST"))
     tds_div = abs(_sum_tag(resolved, node_by_guid, "TAXPAID_TDS_DIVIDEND"))
@@ -1338,7 +1360,8 @@ def build_taxes_paid(
         advance_tax_window_nets=adv_nets, advance_tax_year_credit=adv_year_credit,
         unclassified_sections=unclassified_sections,
         later_note=(later.note if later is not None else ""),
-        sat_after_year_end=sat_after,
+        sat_after_year_end=sat_after, sat_on_year_end=sat_on_year_end,
+        sat_in_year_not_counted=sorted(sat_not_counted, key=lambda r: (r["date"], r["path"])),
         advance_after_year_end=(list(later.adv_review) if later is not None else []),
         income_review_after_year_end=(list(later.income_review) if later is not None else []),
         income_review_threshold=(later.threshold if later is not None else 0.0),

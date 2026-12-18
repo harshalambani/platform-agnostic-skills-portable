@@ -69,35 +69,77 @@ def _entities(tmp_path, books):
 
 # --- the base: what the filing year alone shows -----------------------------------------------
 
-def test_the_year_alone_has_the_year_figures():
+def test_the_year_alone_counts_only_the_31_march_entry():
     tp = _taxes()
-    assert tp.self_assessment_tax == 2000.0 and tp.advance_tax == 3000.0 and tp.total == 5000.0 + 100.0
+    assert tp.self_assessment_tax == 1500.0 and tp.advance_tax == 3000.0 and tp.total == 4500.0 + 100.0
+    assert [(r["date"], r["amount"]) for r in tp.sat_on_year_end] == [(date(2025, 3, 31), 1500.0)]
     assert tp.sat_after_year_end == [] and tp.advance_after_year_end == []
 
 
-# --- B1: self-assessment tax after year end is added -----------------------------------------
+# --- B1: self-assessment tax is counted by payment date ----------------------------------------
+
+def test_in_year_sat_before_31_march_is_not_counted_and_is_listed():          # NEGATIVE
+    tp = _taxes()
+    assert [(r["date"], r["amount"]) for r in tp.sat_in_year_not_counted] == [
+        (date(2024, 7, 15), 2500.0), (date(2025, 3, 20), 2000.0)]
+    assert tp.self_assessment_tax == 1500.0                                   # not 2500 + 2000 + 1500
+
 
 def test_sat_after_year_end_is_added_with_its_date(tmp_path):
     tp = _taxes(_findings(tmp_path, [("2025-05-10", "SAT", [("sat", 4500.0), ("bank", -4500.0)])]))
-    assert tp.self_assessment_tax == 2000.0 + 4500.0
-    assert tp.total == 5100.0 + 4500.0
+    assert tp.self_assessment_tax == 1500.0 + 4500.0
+    assert tp.total == 4600.0 + 4500.0
     assert [(r["date"], r["amount"]) for r in tp.sat_after_year_end] == [(date(2025, 5, 10), 4500.0)]
 
 
-def test_sat_dated_before_1_april_is_not_counted_twice(tmp_path):    # the next book is a copy of the year
+def test_a_31_march_entry_is_counted_once_though_the_next_book_holds_it_too(tmp_path):   # NEGATIVE
     tp = _taxes(_findings(tmp_path, [("2025-05-10", "SAT", [("sat", 4500.0), ("bank", -4500.0)])]))
-    assert [r["date"] for r in tp.sat_after_year_end] == [date(2025, 5, 10)]     # not the 20 Mar payment
-    assert tp.self_assessment_tax == 6500.0                                      # not 2000 + 2000 + 4500
+    assert [r["date"] for r in tp.sat_after_year_end] == [date(2025, 5, 10)]
+    assert tp.self_assessment_tax == 6000.0                                   # 1500 + 4500, not 1500 + 1500 + 4500
     only_copy = _taxes(_findings(tmp_path, []))
-    assert only_copy.self_assessment_tax == 2000.0 and only_copy.sat_after_year_end == []
+    assert only_copy.self_assessment_tax == 1500.0 and only_copy.sat_after_year_end == []
 
 
-def test_no_next_book_means_no_change_to_taxes_paid():
-    base = _taxes()
+def test_sat_after_the_next_31_march_is_not_counted(tmp_path):               # NEGATIVE
+    tp = _taxes(_findings(tmp_path, [("2025-05-10", "SAT", [("sat", 4500.0), ("bank", -4500.0)]),
+                                      ("2026-04-02", "SAT", [("sat", 700.0), ("bank", -700.0)])]))
+    assert tp.self_assessment_tax == 6000.0 and [r["amount"] for r in tp.sat_after_year_end] == [4500.0]
+
+
+def test_a_sat_account_with_no_balance_in_the_year_is_found_in_the_next_book(tmp_path):   # NEGATIVE
+    after = [("2025-06-01", "SAT", [("sat_new", 800.0), ("bank", -800.0)])]
+    entries = {G("sat_new"): configs.MappingEntry(guid=G("sat_new"), path="Expense/Self Assessment Tax 2",
+                                                   tag="TAXPAID_SAT")}
+    later = _later(tmp_path, after)
+    without = lb.collect(later, "n", FY, _resolved())                       # the year's tree alone cannot see it
+    assert without.sat_paid == []
+    found = lb.collect(later, "n", FY, _resolved(), entries)
+    assert [r["amount"] for r in found.sat_paid] == [800.0]
+    assert _taxes(found).self_assessment_tax == 1500.0 + 800.0
+
+
+def test_the_mapping_is_applied_by_its_own_rules_never_by_name(tmp_path):    # NEGATIVE
+    after = [("2025-06-01", "SAT", [("sat_new", 800.0), ("bank", -800.0)])]
+    other = {G("sat_new"): configs.MappingEntry(guid=G("sat_new"), path="x", tag="PERSONAL")}
+    found = lb.collect(_later(tmp_path, after), "n", FY, _resolved(), other)
+    assert found.sat_paid == []                      # called "Self Assessment Tax 2" but mapped otherwise
+
+
+def test_no_next_book_counts_the_31_march_entries_only():                    # NEGATIVE
     none = _taxes(lb.collect(None, "no next book", FY, _resolved()))
-    assert (none.self_assessment_tax, none.advance_tax, none.total) == (base.self_assessment_tax,
-                                                                         base.advance_tax, base.total)
-    assert none.later_note == "no next book" and none.sat_after_year_end == []
+    assert none.self_assessment_tax == 1500.0 and none.sat_after_year_end == []
+    assert len(none.sat_in_year_not_counted) == 2
+    assert none.later_note == "no next book"
+
+
+def test_the_interest_inputs_do_not_move(tmp_path):                          # NEGATIVE: 234A/B/C stay as they are
+    base = _taxes(lb.collect(None, "n", FY, _resolved()))
+    tp = _taxes(_findings(tmp_path, [("2025-05-10", "SAT", [("sat", 4500.0), ("bank", -4500.0)])]))
+    fields = ("advance_tax", "advance_tax_cumulative", "advance_tax_window_nets", "tds_salary", "tds_interest",
+              "tds_dividend", "tds_partner", "tds_other", "tcs")
+    assert [getattr(tp, f) for f in fields] == [getattr(base, f) for f in fields]
+    import inspect
+    assert "self_assessment_tax" not in inspect.getsource(sch.build_interest_234)
 
 
 # --- B1: advance tax after year end is listed only --------------------------------------------
@@ -221,3 +263,13 @@ def test_a_small_posting_that_carries_tds_is_listed(tmp_path):
     assert [(r["path"], r["why"]) for r in f.income_review] == [("Income/Consulting", "carries TDS")]
     plain = _findings(tmp_path, [("2025-05-09", "Small fee", [("bank", 500.0), ("consulting", -500.0)])])
     assert plain.income_review == []
+
+
+def test_the_sheet_lists_in_year_sat_as_not_counted_with_dates():
+    tp = _taxes()
+    import write_workbook as ww
+    wb = Workbook()
+    ww.write_taxes_paid_sheet(wb, tp)
+    text = "\n".join(str(c.value) for row in wb["TaxesPaid"].iter_rows() for c in row if c.value is not None)
+    assert "Paid during the year: probably last year's tax, NOT counted" in text
+    assert "2024-07-15" in text and "2025-03-20" in text

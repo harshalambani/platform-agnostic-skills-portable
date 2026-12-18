@@ -1057,6 +1057,7 @@ LATER_ACCOUNTS = {          # key -> (name, type, parent key)
     "consulting": ("Consulting", "INCOME", "income"),
     "expense": ("Expense", "EXPENSE", "root"), "adv": ("Advance Tax", "EXPENSE", "expense"),
     "sat": ("Self Assessment Tax", "EXPENSE", "expense"),
+    "sat_new": ("Self Assessment Tax 2", "EXPENSE", "expense"),    # no balance in the filing year
 }
 
 
@@ -1066,7 +1067,7 @@ def later_guid(key: str) -> str:
 
 def build_later_book(after: list | None = None) -> str:
     """A made-up book for FY 2024-25 (salary and rent every month, one interest credit, advance tax
-    10 Sep 2024 Rs 3000, self-assessment tax 20 Mar 2025 Rs 2000) PLUS ``after``: entries dated after
+    10 Sep 2024 Rs 3000, self-assessment tax Rs 2500 on 15 Jul 2024, Rs 2000 on 20 Mar 2025 and Rs 1500 on 31 Mar 2025) PLUS ``after``: entries dated after
     31 Mar 2025, each ``(iso_date, description, [(account key, signed value), ...])``. With ``after``
     empty it is the filing year's book; with entries it is the next year's book (a copy plus new ones)."""
     acc = [_gnc_account(later_guid(k), name, typ, later_guid(parent) if parent else None)
@@ -1083,7 +1084,9 @@ def build_later_book(after: list | None = None) -> str:
         put(f"rent{m}", f"{y}-{mm:02d}-05", "Rent received", [("bank", 20000.0), ("rent", -20000.0)])
     put("int1", "2024-06-30", "Bank interest", [("bank", 900.0), ("tdsrec", 100.0), ("interest", -1000.0)])
     put("adv1", "2024-09-10", "Advance tax", [("adv", 3000.0), ("bank", -3000.0)])
+    put("sat0", "2024-07-15", "Self assessment tax (last year's)", [("sat", 2500.0), ("bank", -2500.0)])
     put("sat1", "2025-03-20", "Self assessment tax", [("sat", 2000.0), ("bank", -2000.0)])
+    put("sat2", "2025-03-31", "Self assessment tax, year-end entry", [("sat", 1500.0), ("bank", -1500.0)])
     for i, (day, desc, legs) in enumerate(after or []):
         put(f"after{i}", day, desc, legs)
     return _gnc_document(acc, txns)

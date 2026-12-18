@@ -17,6 +17,9 @@ from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
+import book_tree
+import configs
+import mapping as mapping_engine
 import parse_gnucash as pg
 
 #: Income postings dated after the year end are listed for review when they are on a late-booked kind
@@ -89,16 +92,28 @@ def _tag_guids(resolved: dict, tag: str) -> set:
     return {g for g, leaf in resolved.items() if leaf.tag == tag}
 
 
-def tax_postings_after_year_end(later: LaterBook, year_key: str, resolved: dict, tag: str) -> list[dict]:
-    """Postings on the accounts tagged ``tag`` dated after the filing 31 March, from the next book.
+def tagged_guids(book: pg.Book, as_of: date, entries: dict, tag: str) -> set:
+    """Guids of the accounts ``entries`` (the mapping's own entries) tag ``tag``, found with the mapping's
+    own nearest-ancestor rule over the book's whole tree INCLUDING accounts with no balance. Never guessed
+    from names. Raises if the mapping cannot be applied to this book."""
+    tree = book_tree.tree_from_book(book, as_of, keep_zero=True)
+    result = mapping_engine.resolve_tree(tree, configs.MappingLoadResult(entries=entries, warnings=[]))
+    return {g for g, leaf in result.resolved.items() if leaf.tag == tag}
+
+
+def tax_postings_after_year_end(later: LaterBook, year_key: str, resolved: dict, tag: str,
+                                guids: set | None = None) -> list[dict]:
+    """Postings on the accounts tagged ``tag`` dated after the filing 31 March (and up to the next 31 March),
+    from the next book. ``guids`` overrides the accounts found in ``resolved``.
 
     ``amount`` is money paid (a payment is plus, a refund or reversal is minus): the raw debit-positive
     split value, which is the "paid" sign for every account type. Sorted by date."""
     end = pg.fy_window(year_key)[1]
-    guids = _tag_guids(resolved, tag)
+    next_end = pg.fy_window(next_fy(year_key))[1]
+    guids = _tag_guids(resolved, tag) if guids is None else guids
     out: list[dict] = []
     for t in later.book.transactions:
-        if t.date_posted <= end:
+        if t.date_posted <= end or t.date_posted > next_end:
             continue
         for sp in t.splits:
             if sp.account_guid in guids:
@@ -169,14 +184,29 @@ class LaterFindings:
     adv_review: list = field(default_factory=list)    # listed only
     income_review: list = field(default_factory=list)  # listed only
     threshold: float = REVIEW_THRESHOLD
+    sat_guids: set = field(default_factory=set)       # accounts tagged self-assessment tax, incl. zero balance
 
 
-def collect(later: LaterBook | None, note: str, year_key: str, resolved: dict) -> LaterFindings:
+def collect(later: LaterBook | None, note: str, year_key: str, resolved: dict,
+            mapping_entries: dict | None = None) -> LaterFindings:
+    """``mapping_entries`` (the run's mapping) lets an account with no balance in the filing year be found
+    in the next book by the mapping's own rules. Without it only the year's own tagged accounts are used."""
     if later is None:
         return LaterFindings(note=note)
+    sat = _tag_guids(resolved, SAT_TAG)
+    adv = _tag_guids(resolved, ADV_TAG)
+    if mapping_entries:
+        try:
+            as_of = later.latest or pg.fy_window(year_key)[1]
+            sat |= tagged_guids(later.book, as_of, mapping_entries, SAT_TAG)
+            adv |= tagged_guids(later.book, as_of, mapping_entries, ADV_TAG)
+        except Exception:  # noqa: BLE001 -- said out loud below, never silent
+            note += (" The mapping could not be applied to the next year's book, so only accounts that already "
+                     "had a balance in the year were looked at for tax paid.")
     return LaterFindings(
         note=note,
-        sat_paid=tax_postings_after_year_end(later, year_key, resolved, SAT_TAG),
-        adv_review=tax_postings_after_year_end(later, year_key, resolved, ADV_TAG),
+        sat_paid=tax_postings_after_year_end(later, year_key, resolved, SAT_TAG, sat),
+        adv_review=tax_postings_after_year_end(later, year_key, resolved, ADV_TAG, adv),
         income_review=review_income_after_year_end(later, year_key, resolved),
+        sat_guids=sat,
     )

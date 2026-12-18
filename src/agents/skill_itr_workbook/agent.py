@@ -686,7 +686,8 @@ def _build_and_write_workbook(
     if year_key:
         later_book_obj, later_note = later_book_mod.load_later_book(
             entity.key if entity.key != "UNKNOWN" else None, year_key, entities_path)
-        later_findings = later_book_mod.collect(later_book_obj, later_note, year_key, result.resolved)
+        later_findings = later_book_mod.collect(later_book_obj, later_note, year_key, result.resolved,
+                                                mapping_entries)
         later_lines.append(later_note)
         if later_findings.sat_paid:
             total_sat = sum(r["amount"] for r in later_findings.sat_paid)
@@ -750,6 +751,13 @@ def _build_and_write_workbook(
     ]
     lines.extend(regime_lines)
     lines.extend(later_lines)
+    not_counted = model.taxes_paid.sat_in_year_not_counted
+    if not_counted:
+        lines.append(
+            f"Self-assessment tax: {len(not_counted)} posting(s), Rs {sum(r['amount'] for r in not_counted):,.2f}, "
+            "are dated inside the year before 31 March. That is normally last year's tax paid in this year, so "
+            "it is NOT counted (listed with dates on the TaxesPaid sheet). Tax is counted by payment date: "
+            "1 April to the next 31 March, plus an entry dated 31 March.")
     if model.mapping_empty:
         lines.append(
             f"{presentation.EMPTY_MAPPING_ERROR_MARKER} -- workbook written but every figure is "
