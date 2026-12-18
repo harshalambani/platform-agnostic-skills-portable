@@ -153,15 +153,15 @@ def test_progress_says_n_of_total():
 # --- end to end through agent.run -------------------------------------------
 
 def _html(tmp_path):
-    p = tmp_path / "bs.html"
-    p.write_text(fixture_gen.build_syn_ind_html(), encoding="utf-8")
+    p = tmp_path / "syn_ind.gnucash"
+    fixture_gen.write_syn_ind_book(p)
     return str(p)
 
 
 def _run(tmp_path, mapping=None, entity_key=None, config=None):
     out = tmp_path / "out.xlsx"
     summary = agent.run(
-        _html(tmp_path), str(out), mapping_file=mapping, entities_path=str(ENTITIES_EXAMPLE),
+        str(out), book_file=_html(tmp_path), ay="2024-25", mapping_file=mapping, entities_path=str(ENTITIES_EXAMPLE),
         entity_key=entity_key, scrips_path=str(SCRIPS_EXAMPLE), config_path=config or "no-such-config.yaml",
     )
     return summary, out
@@ -216,7 +216,7 @@ def test_partially_mapped_run_has_no_empty_mapping_banner(tmp_path, monkeypatch)
 def test_empty_mapping_exit_code_is_nonzero(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(suggest, "_is_cancelled", lambda: False)
     monkeypatch.setattr(suggest, "_ask", lambda *a: None)
-    rc = agent.main([_html(tmp_path), str(tmp_path / "o.xlsx"), "--entities-path", str(ENTITIES_EXAMPLE),
+    rc = agent.main([str(tmp_path / "o.xlsx"), "--book-file", _html(tmp_path), "--ay", "2024-25", "--entities-path", str(ENTITIES_EXAMPLE),
                      "--scrips-path", str(SCRIPS_EXAMPLE)])
     assert rc == 1
 

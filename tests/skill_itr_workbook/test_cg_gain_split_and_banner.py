@@ -278,7 +278,7 @@ def test_main_exits_nonzero_and_prints_stderr_when_marker_present(monkeypatch, c
         agent, "run",
         lambda *a, **kw: f"STATUS: OK\n\n{presentation.CG_RECONCILIATION_ERROR_MARKER} (diff 42.00) -- DO NOT FILE without review.",
     )
-    rc = agent.main(["bs.html", "out.xlsx"])
+    rc = agent.main(["out.xlsx"])
     assert rc == 1
     captured = capsys.readouterr()
     assert "ERROR" in captured.err
@@ -287,7 +287,7 @@ def test_main_exits_nonzero_and_prints_stderr_when_marker_present(monkeypatch, c
 
 def test_main_exits_zero_when_marker_absent(monkeypatch, capsys):
     monkeypatch.setattr(agent, "run", lambda *a, **kw: "STATUS: OK\n\nWorkbook: full schedule model built.")
-    rc = agent.main(["bs.html", "out.xlsx"])
+    rc = agent.main(["out.xlsx"])
     assert rc == 0
     captured = capsys.readouterr()
     assert captured.err == ""
@@ -343,7 +343,7 @@ def test_main_exits_zero_when_unclassified_section_marker_present(monkeypatch, c
             "(section(s) 195, Rs 2,000.00 TDS at stake) -- review before filing."
         ),
     )
-    rc = agent.main(["bs.html", "out.xlsx"])
+    rc = agent.main(["out.xlsx"])
     assert rc == 0
     captured = capsys.readouterr()
     assert presentation.TAXES_PAID_UNCLASSIFIED_SECTION_WARNING_MARKER in captured.err

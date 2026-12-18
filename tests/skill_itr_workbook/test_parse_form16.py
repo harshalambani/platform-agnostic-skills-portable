@@ -226,14 +226,13 @@ def test_agent_run_regime_undetermined_flags_when_no_override(tmp_path):
     gap loudly via REGIME_UNDETERMINED_WARNING_MARKER, never silently."""
     import presentation
 
-    html_path = tmp_path / "syn_ind.html"
-    html_path.write_text(fixture_gen.build_syn_ind_html(), encoding="utf-8")
+    html_path = tmp_path / "syn_ind.gnucash"
+    fixture_gen.write_syn_ind_book(html_path)
     form16_path = tmp_path / "form16_no_election.pdf"
     form16_path.write_bytes(fixture_gen.build_syn_ind_form16_pdf(regime_election=None))
     out_path = tmp_path / "out.xlsx"
 
-    summary = agent.run(
-        str(html_path), str(out_path),
+    summary = agent.run(str(out_path), book_file=str(html_path), ay="2024-25",
         mapping_file=str(SYN_IND_MAPPING), form16_pdf=str(form16_path),
     )
     assert "Form16: regime NOT determinable" in summary
@@ -247,15 +246,14 @@ def test_agent_run_regime_override_wins_and_disagreement_surfaced(tmp_path):
     must be surfaced in the run summary, never swallowed."""
     import presentation
 
-    html_path = tmp_path / "syn_ind.html"
-    html_path.write_text(fixture_gen.build_syn_ind_html(), encoding="utf-8")
+    html_path = tmp_path / "syn_ind.gnucash"
+    fixture_gen.write_syn_ind_book(html_path)
     form16_path = tmp_path / "form16_old.pdf"
     # Form 16 states "Yes" (opted out -> old regime); override to "new".
     form16_path.write_bytes(fixture_gen.build_syn_ind_form16_pdf(regime_election="Yes"))
     out_path = tmp_path / "out.xlsx"
 
-    summary = agent.run(
-        str(html_path), str(out_path),
+    summary = agent.run(str(out_path), book_file=str(html_path), ay="2024-25",
         mapping_file=str(SYN_IND_MAPPING), form16_pdf=str(form16_path),
         regime_override="new",
     )
@@ -407,14 +405,13 @@ def test_cross_check_form16_26as_salary_empty_when_nothing_to_compare():
 # ---------------------------------------------------------------------------
 
 def test_agent_run_form16_ok_on_syn_ind_with_mapping(tmp_path):
-    html_path = tmp_path / "syn_ind.html"
-    html_path.write_text(fixture_gen.build_syn_ind_html(), encoding="utf-8")
+    html_path = tmp_path / "syn_ind.gnucash"
+    fixture_gen.write_syn_ind_book(html_path)
     form16_path = tmp_path / "form16.pdf"
     form16_path.write_bytes(fixture_gen.build_syn_ind_form16_pdf())
     out_path = tmp_path / "out.xlsx"
 
-    summary = agent.run(
-        str(html_path), str(out_path),
+    summary = agent.run(str(out_path), book_file=str(html_path), ay="2024-25",
         mapping_file=str(SYN_IND_MAPPING), form16_pdf=str(form16_path),
     )
     assert "STATUS: OK" in summary
@@ -425,28 +422,27 @@ def test_agent_run_form16_ok_on_syn_ind_with_mapping(tmp_path):
 
 
 def test_agent_run_form16_without_mapping_skips_cross_check(tmp_path):
-    html_path = tmp_path / "syn_ind.html"
-    html_path.write_text(fixture_gen.build_syn_ind_html(), encoding="utf-8")
+    html_path = tmp_path / "syn_ind.gnucash"
+    fixture_gen.write_syn_ind_book(html_path)
     form16_path = tmp_path / "form16.pdf"
     form16_path.write_bytes(fixture_gen.build_syn_ind_form16_pdf())
     out_path = tmp_path / "out.xlsx"
 
-    summary = agent.run(str(html_path), str(out_path), form16_pdf=str(form16_path))
+    summary = agent.run(str(out_path), book_file=str(html_path), ay="2024-25", form16_pdf=str(form16_path))
     assert "Book<->Form16 cross-check: no mapping_file supplied -- skipped." in summary
 
 
 def test_agent_run_form16_encrypted_needs_pan(tmp_path):
-    html_path = tmp_path / "syn_ind.html"
-    html_path.write_text(fixture_gen.build_syn_ind_html(), encoding="utf-8")
+    html_path = tmp_path / "syn_ind.gnucash"
+    fixture_gen.write_syn_ind_book(html_path)
     form16_path = tmp_path / "form16_enc.pdf"
     form16_path.write_bytes(fixture_gen.build_syn_ind_form16_pdf(encrypted=True))
     out_path = tmp_path / "out.xlsx"
 
-    summary = agent.run(str(html_path), str(out_path), form16_pdf=str(form16_path))
+    summary = agent.run(str(out_path), book_file=str(html_path), ay="2024-25", form16_pdf=str(form16_path))
     assert "Form16: PARSE ERROR" in summary
 
-    summary_ok = agent.run(
-        str(html_path), str(out_path), form16_pdf=str(form16_path),
+    summary_ok = agent.run(str(out_path), book_file=str(html_path), ay="2024-25", form16_pdf=str(form16_path),
         form16_pan=fixture_gen.SYN_IND_FORM16_PAN,
     )
     assert "Form16: PARSE ERROR" not in summary_ok
@@ -458,34 +454,31 @@ def test_agent_run_form16_encrypted_pan_auto_derived_from_entity(tmp_path):
     an entity (entity_key + entities_path) whose PAN matches the encrypted
     Form 16's password, the PDF decrypts without form16_pan being passed
     explicitly at all."""
-    html_path = tmp_path / "syn_ind.html"
-    html_path.write_text(fixture_gen.build_syn_ind_html(), encoding="utf-8")
+    html_path = tmp_path / "syn_ind.gnucash"
+    fixture_gen.write_syn_ind_book(html_path)
     form16_path = tmp_path / "form16_enc.pdf"
     form16_path.write_bytes(fixture_gen.build_syn_ind_form16_pdf(encrypted=True))
     out_path = tmp_path / "out.xlsx"
 
-    summary = agent.run(
-        str(html_path), str(out_path), form16_pdf=str(form16_path),
+    summary = agent.run(str(out_path), book_file=str(html_path), ay="2024-25", form16_pdf=str(form16_path),
         entities_path=str(ROOT / "bundling" / "canonical" / "itr" / "entities.example.yaml"), entity_key="SYN-IND",
     )
     assert "Form16: PARSE ERROR" not in summary
     assert "internal consistency OK" in summary
 
 
-def test_agent_run_year_mismatch_hard_fails(tmp_path):
+def test_agent_run_year_without_entries_hard_fails(tmp_path):
     """Batch 7: the `ay` dropdown's selected income year must agree with the
     year inferred from the Balance Sheet HTML's own as-of date (SYN-IND's
     fixture HTML is dated 31-03-2025 -> income year '2024-25'). A mismatch
     is a real misfiling risk, so it hard-fails: ERROR summary, stub
     workbook only -- the full schedule build never even attempts to run."""
-    html_path = tmp_path / "syn_ind.html"
-    html_path.write_text(fixture_gen.build_syn_ind_html(), encoding="utf-8")
+    html_path = tmp_path / "syn_ind.gnucash"
+    fixture_gen.write_syn_ind_book(html_path)
     out_path = tmp_path / "out.xlsx"
 
-    summary = agent.run(
-        str(html_path), str(out_path), mapping_file=str(SYN_IND_MAPPING), ay="2025-26",
-    )
-    assert "ERROR: selected Assessment Year does not match" in summary
+    summary = agent.run(str(out_path), book_file=str(html_path), mapping_file=str(SYN_IND_MAPPING), ay="2025-26")
+    assert "ERROR:" in summary and "has no entries dated in FY 2025-26" in summary
     assert "Workbook: full schedule model built" not in summary
 
     import openpyxl
@@ -493,22 +486,21 @@ def test_agent_run_year_mismatch_hard_fails(tmp_path):
     assert wb.sheetnames == ["Reconciliation"]  # stub workbook only
 
 
-def test_agent_run_year_match_does_not_hard_fail(tmp_path):
-    html_path = tmp_path / "syn_ind.html"
-    html_path.write_text(fixture_gen.build_syn_ind_html(), encoding="utf-8")
+def test_agent_run_year_with_entries_does_not_hard_fail(tmp_path):
+    html_path = tmp_path / "syn_ind.gnucash"
+    fixture_gen.write_syn_ind_book(html_path)
     out_path = tmp_path / "out.xlsx"
 
-    summary = agent.run(
-        str(html_path), str(out_path), mapping_file=str(SYN_IND_MAPPING), ay="2024-25",
-    )
-    assert "ERROR: selected Assessment Year does not match" not in summary
+    summary = agent.run(str(out_path), book_file=str(html_path), mapping_file=str(SYN_IND_MAPPING), ay="2024-25")
+    assert "ERROR:" not in summary
+    assert "Workbook: full schedule model built" in summary
 
 
 def test_agent_run_no_form16_pdf_supplied(tmp_path):
-    html_path = tmp_path / "syn_ind.html"
-    html_path.write_text(fixture_gen.build_syn_ind_html(), encoding="utf-8")
+    html_path = tmp_path / "syn_ind.gnucash"
+    fixture_gen.write_syn_ind_book(html_path)
     out_path = tmp_path / "out.xlsx"
-    summary = agent.run(str(html_path), str(out_path))
+    summary = agent.run(str(out_path), book_file=str(html_path), ay="2024-25")
     assert "Form16: no form16_pdf supplied -- skipped." in summary
 
 

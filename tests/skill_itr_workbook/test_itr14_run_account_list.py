@@ -72,10 +72,10 @@ BOOK = [
 # --- the run writes its list ---------------------------------------------------------
 
 def _run_workbook(tmp_path, mapping):
-    html = tmp_path / "bs.html"
-    html.write_text(fixture_gen.build_syn_ind_html(), encoding="utf-8")
+    html = tmp_path / "syn_ind.gnucash"
+    fixture_gen.write_syn_ind_book(html)
     out = tmp_path / "out.xlsx"
-    agent.run(str(html), str(out), mapping_file=str(mapping), entities_path=str(ENTITIES_EXAMPLE),
+    agent.run(str(out), book_file=str(html), ay="2024-25", mapping_file=str(mapping), entities_path=str(ENTITIES_EXAMPLE),
               entity_key="SYN-IND", scrips_path=str(SCRIPS_EXAMPLE), config_path="no-such-config.yaml")
     return sorted(tmp_path.glob("*-run-accounts.json"))
 

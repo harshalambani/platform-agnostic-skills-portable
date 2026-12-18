@@ -153,7 +153,7 @@ def test_output_name_does_not_follow_entity_to_the_top():
     expect_first = {
         "skill_partner_comp_recon": "firm_documents",
         "skill_26as_journal": "xlsx_path",
-        "skill_itr_workbook": "bs_html",
+        "skill_itr_workbook": "form16_pdf",
         "skill_gnucash_pipeline": "bank",
     }
     for name, first in expect_first.items():

@@ -35,3 +35,34 @@
 - guid: cd3bba82ab4dbdba3bc02d6b8f97ff76
   path: "Expense/TDS on Salary"
   tag: TAXPAID_TDS_SALARY
+# ITR-31: the account tree now comes from the book, so the book-only accounts are tagged too.
+- guid: 11347731afb8b3dd35489684e8d95ee1
+  path: "Assets/Zerodha"
+  tag: AL_CASH_BANK
+- guid: 09a5b7396a1ef1c5d771815f2831f499
+  path: "Assets/Investments/AmbiguousCo Ltd"
+  tag: AL_SECURITIES
+- guid: c64688c5f13b38be7daba23b44978a18
+  path: "Assets/Investments/ViolatorCo Ltd"
+  tag: AL_SECURITIES
+- guid: 1a17514ec977cad84d4025b836c8acbc
+  path: "Income/Long Term Capital Gain"
+  tag: CG_LT_CONTROL
+- guid: 95cacdcc5ca022f17aab78512a2fc450
+  path: "Income/Short Term Capital Gain"
+  tag: CG_ST_CONTROL
+- guid: e52fea70be279252f142e564e59d26c6
+  path: "Income/Dividend - Shares"
+  tag: OS_DIVIDEND
+- guid: af373958452822649830e44427bdd23f
+  path: "Income/Interest - NBFC"
+  tag: OS_INTEREST_NBFC
+- guid: fab4b710bbe99c8ce0fa6279cd079c5d
+  path: "Income/Interest - Savings Bank"
+  tag: OS_INTEREST_SB
+- guid: f1ffe4e60e8db261e99de7e69fd65434
+  path: "Income/Interest - Bank FD"
+  tag: OS_INTEREST_BANK
+- guid: 7c879303d80ee2303d8f7fbb813bce87
+  path: "Expense/TDS on Dividend"
+  tag: TAXPAID_TDS_DIVIDEND

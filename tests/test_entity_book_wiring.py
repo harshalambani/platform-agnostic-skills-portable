@@ -11,7 +11,7 @@ Guards two things that are easy to get wrong when editing a skill.yaml:
    UI-only, which is what lets them lead the form without hijacking the
    filename -- these tests pin that: a consumed entity select is never the
    first consumed input (ITR Workbook is the one skill that does consume
-   its entity, and `bs_html` leads it), and each entity select is declared
+   its entity, and the first file box leads it), and each entity select is declared
    above the book field it fills.
 
 2. Dangling book_from: every `book_from` value must name another input that

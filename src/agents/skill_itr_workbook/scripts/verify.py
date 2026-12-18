@@ -1,11 +1,11 @@
 """
-verify.py -- book <-> HTML cross-check (plan section 1.2, point 4) and the
+verify.py -- the year totals check (plan section 1.2, point 4; ITR-31) and the
 Book<->Form16 cross-checks (plan section 6.2).
 
-For every income/expense account GUID present in BOTH the parsed eguile HTML
-(leaf nodes under the Retained Earnings section) and the .gnucash book, the
-book-derived FY sum must equal the HTML's Retained-Earnings line for that
-GUID (+/- 0.01). Only leaf accounts are compared -- subtotal/branch rows are
+For every income/expense leaf of the book's account tree (under Retained
+Earnings), the balance to 31 March must equal the year's own activity
+(+/- 0.01). A mismatch means an earlier year was never closed, or a closing
+entry sits in the year. Only leaf accounts are compared -- subtotal/branch rows are
 already covered by parse_eguile's own "Total X == sum of children" identity
 check and would require a recursive book-side roll-up to compare meaningfully.
 
@@ -65,17 +65,17 @@ def cross_check(
 
 def summarize(results: list[CrossCheckResult]) -> str:
     if not results:
-        return "Book<->HTML cross-check: no matching GUIDs found (nothing to compare)."
+        return "Year totals check: no income/expense accounts to compare."
     mismatches = [r for r in results if not r.ok]
-    lines = [f"Book<->HTML cross-check: {len(results)} account(s) compared, "
+    lines = [f"Year totals check (balance to 31 March vs the year's own activity): {len(results)} account(s) compared, "
              f"{len(mismatches)} mismatch(es)."]
     for r in mismatches:
         lines.append(
-            f"  MISMATCH {r.name} ({r.guid}): HTML={r.html_total:.2f} "
-            f"Book={r.book_total:.2f} diff={r.html_total - r.book_total:.2f}"
+            f"  MISMATCH {r.name} ({r.guid}): balance={r.html_total:.2f} "
+            f"year activity={r.book_total:.2f} diff={r.html_total - r.book_total:.2f}"
         )
     if not mismatches:
-        lines.append("  OK -- all compared accounts reconcile.")
+        lines.append("  OK -- every income/expense balance is the year's own activity.")
     return "\n".join(lines)
 
 

@@ -1,13 +1,12 @@
 """
 agent.py -- ITR Workbook -- DIRECT mode, no LLM in the deterministic core.
 
-Batch 1 of 7: parses the eguile Balance Sheet HTML into an account tree and
+Batch 1 of 7: builds the account tree (since ITR-31 from the GnuCash book) and
 runs the built-in identity checks (pattern: skill_26as/agent.py).
-Batch 2 of 7: when the optional .gnucash book_file is supplied, also parses
-it and runs the book<->HTML cross-check (plan section 1.2, point 4), printed
-alongside the HTML-only verification summary.
+Batch 2 of 7: the book is cross-checked against the year's own activity
+(plan section 1.2, point 4; since ITR-31 the "Year totals check").
 Batch 3 of 7: when the optional mapping_file is supplied, resolves every
-HTML leaf to a tag (scripts/mapping.py, nearest-ancestor). Any unmapped
+account leaf to a tag (scripts/mapping.py, nearest-ancestor). Any unmapped
 leaf blocks the run (status BLOCKED-FOR-REVIEW, plan section 4.1
 fail-loud + learning loop): an LLM tag suggestion is attempted for each
 (scripts/suggest.py, degrades to no-suggestion with no endpoint
@@ -25,7 +24,7 @@ encrypted certificate (TRACES convention: password == employee PAN) --
 never stored, used only for this one parse call.
 Batch 6 of 7: when mapping_file resolves every leaf (STATUS OK), builds the
 full schedule model (scripts/schedules.py, fed by scripts/rules.py's
-tax-rules config for the FY inferred from the HTML) and writes the
+tax-rules config for the picked FY) and writes the
 standardized, formula-driven ITR workbook (scripts/write_workbook.py) --
 14 sheets, Computation cells all `='<sheet>'!<cell>` formulas, a
 both-regimes tax-block comparison keyed off the Entity sheet's regime
@@ -42,9 +41,8 @@ Batch 7 of 7 (final): entity/ay/regime dropdowns land in skill.yaml
 run() params). The entity is now resolved up front, so an encrypted
 Form 16's decrypt password auto-derives from the resolved entity's PAN
 (form16_pan removed as a UI input, still available as a programmatic
-override). A selected `ay` that disagrees with the HTML's own inferred
-income year hard-fails the run rather than silently building against the
-wrong year's rules.
+override). The picked `ay` is the filing year (since ITR-31 it is required and the
+book is read for exactly that year).
 Batch 8: entities_path/rules_dir/scrips_path are now anchored (by the UI's
 `{data_root}` run_args token, see ui/tabs/_generic.py) to the same data root
 ui/_config.data_root_dir() resolves in both source and frozen builds, fixing
@@ -69,8 +67,19 @@ items are never assumed to reduce tax) -- both loudly labelled, neither
 presented as filing-ready. STATUS is now "BUILT -- N REVIEW ITEM(S)" (N>0)
 instead of BLOCKED-FOR-REVIEW; the <output>-proposed-mappings.yaml
 learning-loop snippet is still written whenever N>0. Hard-error paths
-(unparseable HTML, unresolved entity, AY-vs-HTML mismatch, mapping
+(unreadable book, unresolved entity, no entries in the year, mapping
 VALIDATION ERROR) are unchanged -- still stub + ERROR, no workbook.
+
+ITR-31: the balance-sheet HTML export is gone. The account tree is worked out
+from the entity's GnuCash book for the picked Year, read up to 31 March of that
+year (scripts/book_tree.py, the reader the Advance Tax screen uses). The year
+comes from the Year dropdown alone; a book with no entries in the year, a
+blank Year, or no book for the entity and year each stop the run (stub + ERROR).
+The old HTML-only checks became book checks: the export's own date -> the year's
+coverage of the book, the export's Imbalance row -> the book's Imbalance / Orphan
+accounts, the truncated-file rule -> a WARNING when the last entry in the year
+is a month or more before the year end, and the book<->HTML cross-check -> each
+income/expense balance against the year's own activity.
 """
 from __future__ import annotations
 
@@ -92,7 +101,8 @@ except Exception:  # noqa: BLE001 - never stop a script from starting
     pass
 from agents import _paths  # noqa: E402
 _paths.ensure_scripts("skill_itr_workbook")
-from parse_eguile import parse_file, verify  # noqa: E402
+from parse_eguile import verify  # noqa: E402
+import book_tree  # noqa: E402
 import parse_gnucash as pg  # noqa: E402
 import parse_form16  # noqa: E402
 import verify as book_verify  # noqa: E402
@@ -110,10 +120,8 @@ import run_accounts  # noqa: E402
 import foreign_tax as foreign_tax_engine  # noqa: E402
 from openpyxl.utils.exceptions import InvalidFileException  # noqa: E402
 
-_AS_OF_RE = re.compile(r"Balance Sheet \(eguile\)[^0-9]*(\d{2})-(\d{2})-(\d{4})")
-
 OK = "OK"
-BLOCKED_FOR_REVIEW = "BLOCKED-FOR-REVIEW"   # hard-error paths only (bad HTML, unresolved
+BLOCKED_FOR_REVIEW = "BLOCKED-FOR-REVIEW"   # hard-error paths only (bad book, unresolved
                                              # entity, AY mismatch, mapping VALIDATION ERROR) --
                                              # unmapped leaves no longer route here (2026-07-16
                                              # Part 1: best-effort build-with-call-outs instead).
@@ -121,16 +129,18 @@ BUILT_WITH_REVIEW_PREFIX = "BUILT --"
 CANCELLED = "CANCELLED"   # user pressed Stop mid-run: no workbook is built (ITR-01)
 
 
-def _infer_year_key(bs_html: str) -> str | None:
-    """Read the eguile HTML's 'Balance Sheet (eguile) 31-03-YYYY' as-of date
-    and derive the canonical income-year key (plan section 5.1, D19), e.g.
-    31-03-2025 -> '2024-25'. Returns None if the date can't be found."""
-    text = Path(bs_html).read_text(encoding="utf-8", errors="replace")
-    m = _AS_OF_RE.search(text)
-    if not m:
-        return None
-    year = int(m.group(3))
-    return f"{year - 1}-{str(year)[-2:]}"
+def _fmt_date(d: datetime.date) -> str:
+    return f"{d.day} {d:%b %Y}"
+
+
+def _check_year_key(year_key: str | None) -> str | None:
+    """None when ``year_key`` is a usable income-year key ('2024-25'), else a plain reason."""
+    if not year_key:
+        return "no Year was picked"
+    m = re.fullmatch(r"(\d{4})-(\d{2})", year_key)
+    if not m or (int(m.group(1)) + 1) % 100 != int(m.group(2)):
+        return f"the Year {year_key!r} is not a financial year like 2024-25"
+    return None
 
 
 def _fy_to_ay(fy_year_key: str) -> str:
@@ -186,7 +196,7 @@ def _mapping_summary(
     model_override: str | None,
     entity_key: str | None = None,
 ):
-    """Resolve every HTML leaf to a tag via the supplied mapping file (plan
+    """Resolve every book account leaf to a tag via the supplied mapping file (plan
     sections 3.1, 4.1). Returns (summary_lines, status, result_or_None).
     When mapping_file is blank (cold start -- no mapping supplied and none
     could be auto-derived for the entity), resolution still runs against an
@@ -352,9 +362,13 @@ def _form16_summary(tree, data, parse_error: str | None, resolved: dict | None) 
     return lines
 
 
+LATE_LAST_ENTRY_DAYS = 31   # a last entry this many days or more before year end draws a coverage WARNING
+
+
 def _verify_summary(
-    bs_html: str,
-    book_file: str | None,
+    book_path: str,
+    year_key: str,
+    book_source: str,
     mapping_file: str | None,
     form16_pdf: str | None,
     form16_pan: str | None,
@@ -363,20 +377,65 @@ def _verify_summary(
     model_override: str | None,
     entity_key: str | None = None,
 ):
-    """Returns (summary_text, tree, book, failures, book_cross_check_results,
+    """Returns (summary_text, tree, book, failures, year_check_results,
     resolution_result_or_None, form16_data_or_None, year_key_or_None,
     status, mapping_entries_or_None). `tree`/`failures` are None-safe
-    placeholders when the HTML itself failed to parse (summary_text starts
-    with 'ERROR:')."""
-    try:
-        tree = parse_file(bs_html)
-    except ValueError as e:
-        return f"ERROR: {e}", None, None, [], [], None, None, None, BLOCKED_FOR_REVIEW, None
+    placeholders when the book could not be used (summary_text starts
+    with 'ERROR:').
 
+    ITR-31: the account tree is worked out from the entity's GnuCash book (``book_path``) up to 31 March
+    of ``year_key``, with the same reader the Advance Tax screen uses (scripts/book_tree.py). Nothing is
+    written to the book."""
+    start, end = pg.fy_window(year_key)
+    try:
+        book, closing = pg.parse_book_and_closing(book_path)
+    except Exception as e:  # noqa: BLE001 -- any unreadable book is one loud error, never a traceback
+        return (f"ERROR: the GnuCash book {Path(book_path).name} could not be read ({type(e).__name__}). "
+                "Nothing was built. Check the file is a GnuCash book that is not open elsewhere.",
+                None, None, [], [], None, None, None, BLOCKED_FOR_REVIEW, None)
+
+    # ITR-31: GnuCash's own close (Close Book) on this year's 31 March moves income and expense into
+    # capital. Leave exactly those marked entries out so the year reads as it stood before the close.
+    book, n_closing = book_tree.without_closing(book, closing, end)
+    n_unmarked = book_tree.unmarked_closing_shaped(book, closing, end)
+    n_year, latest = book_tree.year_coverage(book, year_key)
+    if n_year == 0:
+        return (f"ERROR: the book {Path(book_path).name} has no entries dated in FY {year_key} "
+                f"({_fmt_date(start)} to {_fmt_date(end)}), so there is nothing to build the workbook from. "
+                "Nothing was built. Check that the book registered for this entity and year is the right "
+                "file (Entities screen), or pick the right Year.",
+                None, None, [], [], None, None, None, BLOCKED_FOR_REVIEW, None)
+
+    tree = book_tree.tree_from_book(book, end)
     failures = verify(tree)
+    for path, amount in book_tree.imbalance_accounts(tree):
+        failures.append(f"{path} holds {amount:.2f}; GnuCash puts postings with no proper account there, "
+                        "expected 0.00")
     node_count = sum(1 for _ in tree.all_nodes())
     lines = [
-        f"Parsed {node_count} account rows from {Path(bs_html).name}.",
+        f"Book: {Path(book_path).name} ({book_source}), read up to {_fmt_date(end)} for FY {year_key}.",
+        f"Book coverage: {n_year} entr{'y' if n_year == 1 else 'ies'} dated in the year, the latest on {_fmt_date(latest)}.",
+    ]
+    if n_closing:
+        lines.append(
+            f"Closing entries: {n_closing} year-end closing entr{'y' if n_closing == 1 else 'ies'} "
+            f"dated {_fmt_date(end)} (GnuCash Close Book) left out, so income and expense read as they "
+            "stood before the close."
+        )
+    if n_unmarked:
+        lines.append(
+            f"WARNING: {n_unmarked} entr{'y' if n_unmarked == 1 else 'ies'} dated {_fmt_date(end)} look "
+            "like a manual year-end close (an income or expense account against capital) but carry no "
+            "GnuCash closing mark, so they were KEPT. If this is a manual close, income may read low."
+        )
+    if (end - latest).days >= LATE_LAST_ENTRY_DAYS:
+        lines.append(
+            f"WARNING: the latest entry in the year is {(end - latest).days} days before the year end "
+            f"({_fmt_date(end)}). If the book was copied or saved early, later entries are missing -- "
+            "check before filing."
+        )
+    lines += [
+        f"Read {node_count} account rows from the book.",
         f"Imbalance Amount: {tree.imbalance:.2f}",
         f"Total Assets Accounts: {tree.section_totals.get('Assets Accounts', 0.0):.2f}",
         f"Total Equity, Trading, and Liabilities: "
@@ -389,18 +448,9 @@ def _verify_summary(
     else:
         lines.append("Verify: OK -- all identity checks passed.")
 
-    book = None
-    book_cross_check = []
-    year_key = _infer_year_key(bs_html)
-    if book_file:
-        lines.append("")
-        if year_key is None:
-            lines.append("Book<->HTML cross-check: could not infer the FY from the HTML "
-                         "as-of date -- skipped.")
-        else:
-            book = pg.parse_book(book_file)
-            book_cross_check = book_verify.cross_check(tree, book, year_key)
-            lines.append(f"[FY {year_key}] {book_verify.summarize(book_cross_check)}")
+    lines.append("")
+    year_check = book_verify.cross_check(tree, book, year_key)
+    lines.append(f"[FY {year_key}] {book_verify.summarize(year_check)}")
 
     lines.append("")
     mapping_lines, status, result, mapping_entries, headline = _mapping_summary(
@@ -431,7 +481,7 @@ def _verify_summary(
 
     if headline:
         lines = headline + [""] + lines
-    return "\n".join(lines), tree, book, failures, book_cross_check, result, form16_data, year_key, status, mapping_entries
+    return "\n".join(lines), tree, book, failures, year_check, result, form16_data, year_key, status, mapping_entries
 
 
 def _write_stub_workbook(output_path: str, summary: str) -> None:
@@ -797,8 +847,30 @@ def _build_and_write_workbook(
     return lines
 
 
+def _pick_book(book_file: str | None, entity, year_key: str, entities_path: str) -> tuple[str | None, str]:
+    """(book path, where it came from), or (None, why there is none).
+
+    A book picked on the screen wins (the screen fills it from the entity's registered book for the
+    year, so normally the two are the same file); else the entity's registered book for exactly this
+    year. Never another year's book."""
+    registered = book_tree.registered_book(entity.key if entity.key != "UNKNOWN" else None, year_key, entities_path)
+    if (book_file or "").strip():
+        same = False
+        if registered is not None:
+            try:
+                same = Path(book_file).resolve() == registered.resolve()
+            except OSError:
+                same = False
+        return book_file, (f"the entity's registered book for FY {year_key}" if same else "picked on the screen")
+    if registered is not None:
+        return str(registered), f"the entity's registered book for FY {year_key}"
+    return None, (
+        f"no GnuCash book is registered for {entity.key if entity.key != 'UNKNOWN' else 'this entity'} "
+        f"for FY {year_key}"
+    )
+
+
 def run(
-    bs_html: str,
     output_path: str,
     book_file: str | None = None,
     mapping_file: str | None = None,
@@ -816,16 +888,19 @@ def run(
     regime_override: str | None = None,
 ) -> str:
     """
-    Parse the eguile Balance Sheet HTML at bs_html, run the identity checks,
-    and (when a mapping_file resolves every leaf) build the full schedule
+    Read the entity's GnuCash book for the Year (ay) up to 31 March of that year, run the identity
+    checks on the account tree worked out from it (ITR-31: no balance-sheet export any more), and
+    (when a mapping_file resolves every leaf) build the full schedule
     model and write the standardized, formula-driven ITR workbook (plan
     section 2.2) at output_path. Deterministic core -- no LLM unless
     mapping_file surfaces unmapped accounts, in which case an optional tag
     suggestion is attempted (scripts/suggest.py) and degrades gracefully to
     none when no LLM endpoint is configured.
 
-    When book_file is supplied, also runs the book<->HTML cross-check and
-    feeds CG-lot reconstruction + dividend/interest quarter bucketing. When
+    book_file is the book to read; blank means the entity's registered book for the Year. The book
+    also feeds CG-lot reconstruction + dividend/interest quarter bucketing, and a check of each
+    income/expense account's balance against the year's own activity (a mismatch means an earlier
+    year was not closed). When
     mapping_file is supplied, resolves every leaf to a tag (plan section
     3.1); any unmapped leaf (2026-07-16 Part 1) routes into the
     UNCLASSIFIED/REVIEW bucket instead of blocking the build, sets the
@@ -850,13 +925,11 @@ def run(
     options_from: itr_entities), defaulting to the mapping_file's stem when
     omitted. They default to the production Data/itr/ convention paths.
 
-    ay (Batch 7), when supplied, is the skill.yaml `ay` dropdown's selected
-    canonical income-year key (options_from: itr_ay_years, e.g. "2025-26").
-    If it disagrees with the year inferred from the Balance Sheet HTML's
-    own as-of date, the run hard-fails (ERROR summary + stub workbook only)
-    rather than silently building against the wrong year's rules -- a
-    year-mismatch is a real filing risk, not a warning. Omit to skip this
-    check (year is inferred from the HTML alone, as in prior batches).
+    ay is the skill.yaml `ay` dropdown's selected canonical income-year key
+    (options_from: itr_ay_years, e.g. "2025-26"). ITR-31: it is the only source of the year now
+    (the balance-sheet export's own date is gone), so a blank or malformed Year stops the run with
+    an ERROR summary and a stub workbook. The book is read up to 31 March of that year; a book with
+    no entries in the year also stops the run.
 
     regime_override (Batch 7), when supplied, is the skill.yaml `regime`
     dropdown's value ("new"/"old") and overrides the entity's configured
@@ -944,8 +1017,22 @@ def run(
 
     effective_form16_pan = form16_pan if form16_pan is not None else (entity.pan or None)
 
+    why_not = _check_year_key(ay)
+    if why_not:
+        summary = (f"ERROR: {why_not}. Pick the Year (tax year) on the screen, then run again. "
+                   "Nothing was built.")
+        _write_stub_workbook(output_path, summary)
+        return summary
+    book_path, book_source = _pick_book(book_file, entity, ay, entities_path)
+    if book_path is None:
+        summary = (f"ERROR: {book_source}. Register the book for this year on the Entities screen "
+                   "(or pick the book on the screen), then run again. Nothing was built.")
+        _write_stub_workbook(output_path, summary)
+        return summary
+
     summary, tree, book, failures, book_cross_check, result, form16_data, year_key, status, mapping_entries = _verify_summary(
-        bs_html, book_file, mapping_file, form16_pdf, effective_form16_pan, output_path, config_path, model_override,
+        book_path, ay, book_source, mapping_file, form16_pdf, effective_form16_pan, output_path, config_path,
+        model_override,
         entity_key=(entity.key if (entity_key or mapping_file) and entity.key != "UNKNOWN" else None),
     )
     if auto_derived_note:
@@ -960,20 +1047,10 @@ def run(
         _write_stub_workbook(output_path, summary)
         return summary
 
-    if ay and year_key and ay != year_key:
-        summary = summary + "\n\n" + (
-            f"ERROR: selected Assessment Year does not match the Balance Sheet HTML -- "
-            f"the HTML's as-of date infers income year {year_key!r} but {ay!r} was "
-            f"selected. Pick the matching year, or upload the HTML for the selected "
-            f"year, then run again."
-        )
-        _write_stub_workbook(output_path, summary)
-        return summary
-
     extra_lines = _build_and_write_workbook(
         tree, book, result, form16_data, year_key, failures, book_cross_check, output_path,
         mapping_file, entity, rules_dir, scrips_path, as26_workbook, regime_override, mapping_entries,
-        foreign_report_xlsx=foreign_report_xlsx, book_file=book_file,
+        foreign_report_xlsx=foreign_report_xlsx, book_file=book_path,
     )
     if extra_lines:
         # ITR-15: RED FLAG lines go to the TOP of the result (like the HELD line).
@@ -1004,7 +1081,6 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Build the ITR workbook from the command line (wraps agent.run()).",
     )
-    parser.add_argument("bs_html", help="Path to the eguile Balance Sheet HTML.")
     parser.add_argument("output_path", help="Path to write the .xlsx workbook to.")
     parser.add_argument("--book-file", dest="book_file", default=None)
     parser.add_argument("--mapping-file", dest="mapping_file", default=None)
@@ -1023,7 +1099,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     summary = run(
-        args.bs_html, args.output_path, book_file=args.book_file, mapping_file=args.mapping_file,
+        args.output_path, book_file=args.book_file, mapping_file=args.mapping_file,
         form16_pdf=args.form16_pdf, form16_pan=args.form16_pan, as26_workbook=args.as26_workbook,
         foreign_report_xlsx=args.foreign_report_xlsx,
         config_path=args.config_path, model_override=args.model_override,

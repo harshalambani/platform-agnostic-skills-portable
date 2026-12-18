@@ -362,10 +362,10 @@ def test_rule1_refund_principal_and_interest_map_to_distinct_tags():
 # ---------------------------------------------------------------------------
 
 def test_agent_run_ok_status_when_fully_mapped(tmp_path):
-    html_path = tmp_path / "syn_ind.html"
-    html_path.write_text(fixture_gen.build_syn_ind_html(), encoding="utf-8")
+    html_path = tmp_path / "syn_ind.gnucash"
+    fixture_gen.write_syn_ind_book(html_path)
     out_path = tmp_path / "out.xlsx"
-    summary = agent.run(str(html_path), str(out_path), mapping_file=str(SYN_IND_MAPPING))
+    summary = agent.run(str(out_path), book_file=str(html_path), ay="2024-25", mapping_file=str(SYN_IND_MAPPING))
     assert "STATUS: OK" in summary
     assert not fixture_gen.snippet_for(out_path).exists()
 
@@ -375,11 +375,11 @@ def test_agent_run_summary_surfaces_heuristic_income_warning(tmp_path):
     run's own text summary -- not only the Mapping Review sheet buried in
     the workbook -- must report the heuristic/approved provenance split and
     call out any heuristic-tagged INCOME account by name."""
-    html_path = tmp_path / "syn_ind.html"
-    html_path.write_text(fixture_gen.build_syn_ind_html(), encoding="utf-8")
+    html_path = tmp_path / "syn_ind.gnucash"
+    fixture_gen.write_syn_ind_book(html_path)
     out_path = tmp_path / "out.xlsx"
     heuristic_mapping = FIXTURES / "syn_ind_heuristic_income.mapping.yaml"
-    summary = agent.run(str(html_path), str(out_path), mapping_file=str(heuristic_mapping))
+    summary = agent.run(str(out_path), book_file=str(html_path), ay="2024-25", mapping_file=str(heuristic_mapping))
     assert "tag provenance" in summary
     assert "1 heuristic" in summary
     assert "WARNING" in summary and "INCOME account" in summary
@@ -390,10 +390,10 @@ def test_agent_run_built_with_review_status_with_extra_unmapped_account(tmp_path
     """2026-07-16 Part 1: an unmapped account no longer blocks the run --
     it still builds, with STATUS: BUILT -- N REVIEW ITEM(S) and a
     proposed-mappings learning-loop snippet."""
-    html_path = tmp_path / "syn_ind.html"
-    html_path.write_text(fixture_gen.build_syn_ind_html(), encoding="utf-8")
+    html_path = tmp_path / "syn_ind.gnucash"
+    fixture_gen.write_syn_ind_book(html_path)
     out_path = tmp_path / "out.xlsx"
-    summary = agent.run(str(html_path), str(out_path), mapping_file=str(SYN_IND_UNMAPPED_MAPPING))
+    summary = agent.run(str(out_path), book_file=str(html_path), ay="2024-25", mapping_file=str(SYN_IND_UNMAPPED_MAPPING))
     assert "STATUS: BUILT -- 1 REVIEW ITEM(S)" in summary
     assert "Misc Holding (unmapped)" in summary
     snippet_path = fixture_gen.snippet_for(out_path)
@@ -407,10 +407,10 @@ def test_agent_run_built_cold_start_when_no_mapping_file_supplied(tmp_path):
     builds a best-effort workbook (everything routed to UNCLASSIFIED) and
     writes the proposed-mappings snippet, rather than reporting STATUS: OK
     on an empty stub."""
-    html_path = tmp_path / "syn_ind.html"
-    html_path.write_text(fixture_gen.build_syn_ind_html(), encoding="utf-8")
+    html_path = tmp_path / "syn_ind.gnucash"
+    fixture_gen.write_syn_ind_book(html_path)
     out_path = tmp_path / "out.xlsx"
-    summary = agent.run(str(html_path), str(out_path))
+    summary = agent.run(str(out_path), book_file=str(html_path), ay="2024-25")
     assert "STATUS: BUILT --" in summary
     assert "REVIEW ITEM(S)" in summary
     assert "cold start" in summary

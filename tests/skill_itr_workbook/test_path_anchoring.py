@@ -108,13 +108,12 @@ def test_skill_yaml_uses_data_root_token_not_bare_data_prefix():
 # ---------------------------------------------------------------------------
 
 def test_fail_loud_when_entity_key_set_but_entities_yaml_missing(tmp_path):
-    html_path = tmp_path / "bs.html"
-    html_path.write_text(fixture_gen.build_syn_ind_html(), encoding="utf-8")
+    html_path = tmp_path / "syn_ind.gnucash"
+    fixture_gen.write_syn_ind_book(html_path)
     out_path = tmp_path / "out.xlsx"
     missing_entities = tmp_path / "no_such_dir" / "entities.yaml"
 
-    summary = agent.run(
-        str(html_path), str(out_path),
+    summary = agent.run(str(out_path), book_file=str(html_path), ay="2024-25",
         entity_key="SYN-IND", entities_path=str(missing_entities),
     )
 
@@ -129,14 +128,13 @@ def test_fail_loud_when_entity_key_set_but_entities_yaml_missing(tmp_path):
 
 
 def test_fail_loud_when_entity_key_absent_from_entities_yaml(tmp_path):
-    html_path = tmp_path / "bs.html"
-    html_path.write_text(fixture_gen.build_syn_ind_html(), encoding="utf-8")
+    html_path = tmp_path / "syn_ind.gnucash"
+    fixture_gen.write_syn_ind_book(html_path)
     out_path = tmp_path / "out.xlsx"
     entities_path = tmp_path / "entities.yaml"
     _write_entities_yaml(entities_path, {"SOME-OTHER-ENTITY": SYN_TEST_ENTITY["SYN-TEST"]})
 
-    summary = agent.run(
-        str(html_path), str(out_path),
+    summary = agent.run(str(out_path), book_file=str(html_path), ay="2024-25",
         entity_key="SYN-IND", entities_path=str(entities_path),
     )
 
@@ -151,12 +149,12 @@ def test_entity_key_unset_still_falls_back_gracefully(tmp_path):
     selected at all (entity_key omitted, no mapping_file to derive a stem
     from either) must keep degrading gracefully -- there's nothing the user
     actually chose that could be silently wrong."""
-    html_path = tmp_path / "bs.html"
-    html_path.write_text(fixture_gen.build_syn_ind_html(), encoding="utf-8")
+    html_path = tmp_path / "syn_ind.gnucash"
+    fixture_gen.write_syn_ind_book(html_path)
     out_path = tmp_path / "out.xlsx"
     missing_entities = tmp_path / "no_such_dir" / "entities.yaml"
 
-    summary = agent.run(str(html_path), str(out_path), entities_path=str(missing_entities))
+    summary = agent.run(str(out_path), book_file=str(html_path), ay="2024-25", entities_path=str(missing_entities))
 
     assert "ERROR: entity" not in summary
 
@@ -175,8 +173,8 @@ def _entities_yaml_with_syn_ind(path: Path) -> None:
 
 
 def test_auto_derives_existing_entity_mapping_when_blank(tmp_path):
-    html_path = tmp_path / "bs.html"
-    html_path.write_text(fixture_gen.build_syn_ind_html(), encoding="utf-8")
+    html_path = tmp_path / "syn_ind.gnucash"
+    fixture_gen.write_syn_ind_book(html_path)
     out_path = tmp_path / "out.xlsx"
 
     entities_path = tmp_path / "itr" / "entities.yaml"
@@ -185,8 +183,7 @@ def test_auto_derives_existing_entity_mapping_when_blank(tmp_path):
     mappings_dir.mkdir(parents=True, exist_ok=True)
     shutil.copy(FIXTURES / "syn_ind.mapping.yaml", mappings_dir / "SYN-IND.mapping.yaml")
 
-    summary = agent.run(
-        str(html_path), str(out_path),
+    summary = agent.run(str(out_path), book_file=str(html_path), ay="2024-25",
         entity_key="SYN-IND", entities_path=str(entities_path),
         # mapping_file intentionally omitted -- the Entity mapping box was empty.
     )
@@ -202,8 +199,8 @@ def test_auto_derives_existing_entity_mapping_when_blank(tmp_path):
 def test_auto_derive_does_not_override_explicit_mapping_file(tmp_path):
     """An explicitly supplied mapping_file always wins -- auto-derive only
     kicks in when the box was actually left blank."""
-    html_path = tmp_path / "bs.html"
-    html_path.write_text(fixture_gen.build_syn_ind_html(), encoding="utf-8")
+    html_path = tmp_path / "syn_ind.gnucash"
+    fixture_gen.write_syn_ind_book(html_path)
     out_path = tmp_path / "out.xlsx"
 
     entities_path = tmp_path / "itr" / "entities.yaml"
@@ -215,8 +212,7 @@ def test_auto_derive_does_not_override_explicit_mapping_file(tmp_path):
     # see STATUS: OK instead of the partial mapping's BUILT-with-review-items.
     shutil.copy(FIXTURES / "syn_ind.mapping.yaml", mappings_dir / "SYN-IND.mapping.yaml")
 
-    summary = agent.run(
-        str(html_path), str(out_path),
+    summary = agent.run(str(out_path), book_file=str(html_path), ay="2024-25",
         entity_key="SYN-IND", entities_path=str(entities_path),
         mapping_file=str(FIXTURES / "syn_ind_unmapped.mapping.yaml"),
     )
@@ -234,16 +230,15 @@ def test_cold_start_no_mapping_anywhere_builds_best_effort(tmp_path):
     builds a best-effort workbook -- every leaf routes to UNCLASSIFIED --
     rather than a bare stub. STATUS is never OK (nothing was actually
     resolved), but it's BUILT, not BLOCKED."""
-    html_path = tmp_path / "bs.html"
-    html_path.write_text(fixture_gen.build_syn_ind_html(), encoding="utf-8")
+    html_path = tmp_path / "syn_ind.gnucash"
+    fixture_gen.write_syn_ind_book(html_path)
     out_path = tmp_path / "out.xlsx"
 
     entities_path = tmp_path / "itr" / "entities.yaml"
     _entities_yaml_with_syn_ind(entities_path)
     # No mappings/ directory at all -- nothing to auto-derive.
 
-    summary = agent.run(
-        str(html_path), str(out_path),
+    summary = agent.run(str(out_path), book_file=str(html_path), ay="2024-25",
         entity_key="SYN-IND", entities_path=str(entities_path),
     )
 

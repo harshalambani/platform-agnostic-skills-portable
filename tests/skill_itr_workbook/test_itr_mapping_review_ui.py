@@ -334,15 +334,14 @@ def test_saved_correction_resolves_on_workbook_rerun(tmp_path):
     out_dir = data_root / "outputs"
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    html_path = tmp_path / "bs.html"
-    html_path.write_text(fixture_gen.build_syn_ind_html(), encoding="utf-8")
+    html_path = tmp_path / "syn_ind.gnucash"
+    fixture_gen.write_syn_ind_book(html_path)
     # Output stem carries the entity key, as a real upload would (Layer A
     # entity-scoping attributes the proposed-mappings snippet by filename).
     out_path = out_dir / "2026-07-16-000000-SYN-IND-bs-ITR.xlsx"
 
     # First run: partial mapping -- one leaf unresolved, best-effort build.
-    summary_before = agent.run(
-        str(html_path), str(out_path),
+    summary_before = agent.run(str(out_path), book_file=str(html_path), ay="2024-25",
         entity_key="SYN-IND", entities_path=str(entities_path),
     )
     assert "STATUS: BUILT -- 1 REVIEW ITEM(S)" in summary_before
@@ -363,8 +362,7 @@ def test_saved_correction_resolves_on_workbook_rerun(tmp_path):
     # Second run: mapping_file omitted -- agent auto-derives the entity's
     # (now-corrected) mapping file, same as gate 3 in test_path_anchoring.py.
     out_path2 = out_dir / "2026-07-16-000001-SYN-IND-bs-ITR.xlsx"
-    summary_after = agent.run(
-        str(html_path), str(out_path2),
+    summary_after = agent.run(str(out_path2), book_file=str(html_path), ay="2024-25",
         entity_key="SYN-IND", entities_path=str(entities_path),
     )
     assert "STATUS: OK" in summary_after

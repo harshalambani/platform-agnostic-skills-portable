@@ -271,8 +271,8 @@ def test_agent_stops_loudly_and_builds_nothing(tmp_path, monkeypatch):
     import agent
     rep = _report(ordinary_dividend=700.0)
     monkeypatch.setattr(agent.foreign_engine, "load_foreign_income_report", lambda p: rep)
-    html = tmp_path / "bs.html"
-    html.write_text(fixture_gen.build_syn_ind_html(), encoding="utf-8")
+    html = tmp_path / "syn_ind.gnucash"
+    fixture_gen.write_syn_ind_book(html)
     mf = tmp_path / "SYN-IND.mapping.yaml"
     entries = yaml.safe_load((FIXTURES / "syn_ind.mapping.yaml").read_text(encoding="utf-8"))
     for e in entries:
@@ -281,8 +281,7 @@ def test_agent_stops_loudly_and_builds_nothing(tmp_path, monkeypatch):
             e["flags"] = ["FOREIGN_INCOME"]
     mf.write_text(yaml.safe_dump(entries), encoding="utf-8")
     out = tmp_path / "out.xlsx"
-    summary = agent.run(
-        str(html), str(out), mapping_file=str(mf), entity_key="SYN-IND",
+    summary = agent.run(str(out), book_file=str(html), ay="2024-25", mapping_file=str(mf), entity_key="SYN-IND",
         entities_path=str(ROOT / "bundling" / "canonical" / "itr" / "entities.example.yaml"),
         config_path="no-such-config.yaml", foreign_report_xlsx="in-memory.xlsx",
     )
