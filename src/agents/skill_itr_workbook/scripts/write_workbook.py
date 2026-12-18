@@ -612,7 +612,31 @@ def write_taxes_paid_sheet(wb: Workbook, tp: sch.TaxesPaidSchedule) -> dict:
     sw.cell(2, tp.total, number_format=INR_FORMAT)
     layout["total"] = f"B{sw.row}"
     sw.row += 1
+    _write_after_year_end_blocks(sw, tp)
     return layout
+
+
+def _write_after_year_end_blocks(sw: "_SheetWriter", tp: sch.TaxesPaidSchedule) -> None:
+    """ITR-31 Part B: what the next year's book shows after 31 March. Below the total, so no row above moves."""
+    if not (tp.later_note or tp.sat_after_year_end or tp.advance_after_year_end
+            or tp.income_review_after_year_end):
+        return
+    sw.blank()
+    sw.header("Dated after year end (from the next year's book, read only)")
+    sw.label_value("Source", tp.later_note, number_format=None)
+    if tp.sat_after_year_end:
+        sw.header("Paid after year end -- self-assessment tax, ADDED to Taxes Paid above")
+        for r in tp.sat_after_year_end:
+            sw.label_value(f"  {r['date'].isoformat()}  {r['path']}", r["amount"])
+    if tp.advance_after_year_end:
+        sw.header("Advance tax dated after year end -- for review, NOT added and NOT in the 234C instalments")
+        for r in tp.advance_after_year_end:
+            sw.label_value(f"  {r['date'].isoformat()}  {r['path']}", r["amount"])
+    if tp.income_review_after_year_end:
+        sw.header(f"Check: dated after year end -- income postings to review (late-booked kinds, or "
+                  f"Rs {tp.income_review_threshold:,.0f} or more). Nothing here is in any income figure.")
+        for r in tp.income_review_after_year_end:
+            sw.label_value(f"  {r['date'].isoformat()}  {r['path']}  ({r['why']})", r["amount"])
 
 
 def write_foreign_tax_sheet(wb: Workbook, ft) -> None:

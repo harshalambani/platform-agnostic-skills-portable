@@ -103,6 +103,7 @@ from agents import _paths  # noqa: E402
 _paths.ensure_scripts("skill_itr_workbook")
 from parse_eguile import verify  # noqa: E402
 import book_tree  # noqa: E402
+import later_book as later_book_mod  # noqa: E402
 import parse_gnucash as pg  # noqa: E402
 import parse_form16  # noqa: E402
 import verify as book_verify  # noqa: E402
@@ -603,6 +604,7 @@ def _build_and_write_workbook(
     regime_override: str | None = None, mapping_entries: dict | None = None,
     foreign_report_xlsx: str | None = None,
     book_file: str | None = None,
+    entities_path: str = "Data/itr/entities.yaml",
 ) -> list[str]:
     """Builds the full schedule model + formula-driven workbook (plan
     sections 2.2/3) whenever mapping resolution ran at all. Returns extra
@@ -678,6 +680,28 @@ def _build_and_write_workbook(
                 "Schedule FA falls back to the AL_FOREIGN book roll-up only."
             )
 
+    # ITR-31 Part B: the next year's book, read only, for tax paid and entries dated after year end.
+    later_lines: list[str] = []
+    later_findings = None
+    if year_key:
+        later_book_obj, later_note = later_book_mod.load_later_book(
+            entity.key if entity.key != "UNKNOWN" else None, year_key, entities_path)
+        later_findings = later_book_mod.collect(later_book_obj, later_note, year_key, result.resolved)
+        later_lines.append(later_note)
+        if later_findings.sat_paid:
+            total_sat = sum(r["amount"] for r in later_findings.sat_paid)
+            later_lines.append(
+                f"Paid after year end: {len(later_findings.sat_paid)} self-assessment tax posting(s), "
+                f"Rs {total_sat:,.2f}, added to Taxes Paid (dated, on the TaxesPaid sheet).")
+        if later_findings.adv_review:
+            later_lines.append(
+                f"Advance tax dated after year end: {len(later_findings.adv_review)} posting(s) listed on the "
+                "TaxesPaid sheet for review only; not added and not in the 234C instalments.")
+        if later_findings.income_review:
+            later_lines.append(
+                f"Check: dated after year end -- {len(later_findings.income_review)} income posting(s) to review "
+                f"(late-booked kinds, or Rs {later_findings.threshold:,.0f} or more). Not in any income figure.")
+
     try:
         model = sch.build_all_schedules(
             tree, result.resolved, book, form16_data, year_key, rules, regime,
@@ -687,6 +711,7 @@ def _build_and_write_workbook(
             foreign_report=foreign_report,
             foreign_dividends_in_book=foreign_dividends_in_book,
             firm_pan=getattr(entity, "partner_firm_pan", ""),
+            later=later_findings,
         )
     except foreign_tax_engine.ForeignDoubleCountError as e:
         # ITR-06: a LOUD stop. The same foreign dividends would be counted from
@@ -724,6 +749,7 @@ def _build_and_write_workbook(
         f"written to {Path(output_path).name}.",
     ]
     lines.extend(regime_lines)
+    lines.extend(later_lines)
     if model.mapping_empty:
         lines.append(
             f"{presentation.EMPTY_MAPPING_ERROR_MARKER} -- workbook written but every figure is "
@@ -1050,7 +1076,7 @@ def run(
     extra_lines = _build_and_write_workbook(
         tree, book, result, form16_data, year_key, failures, book_cross_check, output_path,
         mapping_file, entity, rules_dir, scrips_path, as26_workbook, regime_override, mapping_entries,
-        foreign_report_xlsx=foreign_report_xlsx, book_file=book_path,
+        foreign_report_xlsx=foreign_report_xlsx, book_file=book_path, entities_path=entities_path,
     )
     if extra_lines:
         # ITR-15: RED FLAG lines go to the TOP of the result (like the HELD line).

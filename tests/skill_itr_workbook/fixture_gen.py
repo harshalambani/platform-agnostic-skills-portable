@@ -1044,3 +1044,46 @@ def build_closing_book_with_capital_expense() -> str:
         _gnc_split(_guid("c-t9-c"), -300.0, -300.0, _guid("c-capital")),
     ])
     return xml.replace("</gnc:book>", extra + "</gnc:book>")
+
+
+# --- ITR-31 Part B: a made-up year plus entries dated after it (the next year's book) -----------
+
+LATER_ACCOUNTS = {          # key -> (name, type, parent key)
+    "root": ("Root Account", "ROOT", None),
+    "assets": ("Assets", "ASSET", "root"), "bank": ("Bank", "BANK", "assets"),
+    "tdsrec": ("TDS on Interest", "EXPENSE", "expense"),
+    "income": ("Income", "INCOME", "root"), "salary": ("Salary", "INCOME", "income"),
+    "rent": ("Rent", "INCOME", "income"), "interest": ("Interest", "INCOME", "income"),
+    "consulting": ("Consulting", "INCOME", "income"),
+    "expense": ("Expense", "EXPENSE", "root"), "adv": ("Advance Tax", "EXPENSE", "expense"),
+    "sat": ("Self Assessment Tax", "EXPENSE", "expense"),
+}
+
+
+def later_guid(key: str) -> str:
+    return _guid("later-" + key)
+
+
+def build_later_book(after: list | None = None) -> str:
+    """A made-up book for FY 2024-25 (salary and rent every month, one interest credit, advance tax
+    10 Sep 2024 Rs 3000, self-assessment tax 20 Mar 2025 Rs 2000) PLUS ``after``: entries dated after
+    31 Mar 2025, each ``(iso_date, description, [(account key, signed value), ...])``. With ``after``
+    empty it is the filing year's book; with entries it is the next year's book (a copy plus new ones)."""
+    acc = [_gnc_account(later_guid(k), name, typ, later_guid(parent) if parent else None)
+           for k, (name, typ, parent) in LATER_ACCOUNTS.items()]
+    txns = []
+
+    def put(tag, day, desc, legs):
+        txns.append(_gnc_txn(_guid("later-" + tag), day, desc, [
+            _gnc_split(_guid(f"later-{tag}-{i}"), v, v, later_guid(k)) for i, (k, v) in enumerate(legs)]))
+
+    for m in range(4, 16):
+        y, mm = (2024, m) if m <= 12 else (2025, m - 12)
+        put(f"sal{m}", f"{y}-{mm:02d}-28", "Salary", [("bank", 50000.0), ("salary", -50000.0)])
+        put(f"rent{m}", f"{y}-{mm:02d}-05", "Rent received", [("bank", 20000.0), ("rent", -20000.0)])
+    put("int1", "2024-06-30", "Bank interest", [("bank", 900.0), ("tdsrec", 100.0), ("interest", -1000.0)])
+    put("adv1", "2024-09-10", "Advance tax", [("adv", 3000.0), ("bank", -3000.0)])
+    put("sat1", "2025-03-20", "Self assessment tax", [("sat", 2000.0), ("bank", -2000.0)])
+    for i, (day, desc, legs) in enumerate(after or []):
+        put(f"after{i}", day, desc, legs)
+    return _gnc_document(acc, txns)

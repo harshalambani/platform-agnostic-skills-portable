@@ -1004,6 +1004,15 @@ class TaxesPaidSchedule:
     #: blocked a completely correct workbook).
     unclassified_sections: list = field(default_factory=list)   # list[dict]:
     #: {"section", "amount", "deductor_name", "tan"}
+    #: ITR-31 Part B, read from the NEXT year's book (read only). `sat_after_year_end` is the
+    #: self-assessment tax dated after 31 March: it is ALREADY inside `self_assessment_tax` and `total`.
+    #: `advance_after_year_end` and `income_review_after_year_end` are for review only: never added to
+    #: anything, never in the 234C windows, never in any income figure.
+    later_note: str = ""
+    sat_after_year_end: list = field(default_factory=list)       # [{date, path, description, amount}]
+    advance_after_year_end: list = field(default_factory=list)   # same shape, review only
+    income_review_after_year_end: list = field(default_factory=list)   # [{date, path, description, amount, why}]
+    income_review_threshold: float = 0.0
     #: s.234C needs advance tax CUMULATIVE as at each instalment due date
     #: (15 Jun / 15 Sep / 15 Dec / 15 Mar), not the annual total -- an
     #: instalment paid late is still a deferment even though the year-end
@@ -1218,12 +1227,16 @@ def _tds_other_items(resolved: dict, node_by_guid: dict) -> tuple[list, list]:
 def build_taxes_paid(
     resolved: dict, node_by_guid: dict,
     rules: rules_engine.RulesConfig | None = None, as26_data=None,
-    book: Book | None = None, year_key: str | None = None,
+    book: Book | None = None, year_key: str | None = None, later=None,
 ) -> TaxesPaidSchedule:
     adv_signed = round(_signed_paid_tag(resolved, node_by_guid, "TAXPAID_ADV"), 2)
     adv = max(0.0, adv_signed)
     adv_year_credit = -adv_signed if adv_signed < -0.005 else 0.0
     sat = abs(_sum_tag(resolved, node_by_guid, "TAXPAID_SAT"))
+    # ITR-31 Part B: self-assessment tax paid after 31 March, from the next year's book. Only postings
+    # dated after the year end, so nothing the year's own tree already holds is counted twice.
+    sat_after = list(later.sat_paid) if later is not None else []
+    sat = round(sat + sum(r["amount"] for r in sat_after), 2)
     tds_sal = abs(_sum_tag(resolved, node_by_guid, "TAXPAID_TDS_SALARY"))
     tds_int = abs(_sum_tag(resolved, node_by_guid, "TAXPAID_TDS_INTEREST"))
     tds_div = abs(_sum_tag(resolved, node_by_guid, "TAXPAID_TDS_DIVIDEND"))
@@ -1324,6 +1337,11 @@ def build_taxes_paid(
         advance_tax_cumulative=adv_cumulative, advance_tax_dates_available=adv_dated,
         advance_tax_window_nets=adv_nets, advance_tax_year_credit=adv_year_credit,
         unclassified_sections=unclassified_sections,
+        later_note=(later.note if later is not None else ""),
+        sat_after_year_end=sat_after,
+        advance_after_year_end=(list(later.adv_review) if later is not None else []),
+        income_review_after_year_end=(list(later.income_review) if later is not None else []),
+        income_review_threshold=(later.threshold if later is not None else 0.0),
     )
 
 
@@ -1950,7 +1968,7 @@ def build_all_schedules(
     residency: str | None = None, filing_date: date | None = None,
     audit_case: bool = False, audit_case_basis: str = "",
     foreign_report=None, foreign_dividends_in_book: bool = False, firm_pan: str = "",
-    due_class: str | None = None,
+    due_class: str | None = None, later=None,
 ) -> ITRModel:
     node_by_guid = _node_by_guid(tree)
     # ITR-06: never count the same foreign dividends from the book AND the
@@ -1975,7 +1993,7 @@ def build_all_schedules(
     )
     capital_gains = build_capital_gains(resolved, node_by_guid, book, year_key, rules, scrips, fmv_tables)
     exempt_income = build_exempt_income(resolved, node_by_guid)
-    taxes_paid = build_taxes_paid(resolved, node_by_guid, rules, as26_data, book, year_key)
+    taxes_paid = build_taxes_paid(resolved, node_by_guid, rules, as26_data, book, year_key, later=later)
     unclassified = build_unclassified(tree, unmapped or [])
 
     agti_estimate = (
