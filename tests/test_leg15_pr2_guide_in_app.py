@@ -218,10 +218,12 @@ def test_the_guide_names_only_controls_the_screen_has():
     for label in ("Saved estimate", "Refresh", "Load", "Show paid list", "Save manual payments",
                   "Fill from book", "Prefill from book", "Save estimate", "Delete (archive)",
                   "Compute + build workbook", "Download workbook", "Open output folder",
-                  "Balance sheet HTML export", "Entity", "Financial year (YYYY-YY)", "As of (YYYY-MM-DD)",
+                  "Entity", "Financial year (YYYY-YY)", "As of (YYYY-MM-DD)",
                   "Save as"):
         assert label in guide, label
         assert label in src, label
+    # ITR-30: the export box is gone from the screen, so the guide must not name it either.
+    assert "Balance sheet HTML export" not in guide and "Balance sheet HTML export" not in src
 
 
 def test_the_saved_list_sentence_says_which_list_changes_and_when_the_view_reloads():
