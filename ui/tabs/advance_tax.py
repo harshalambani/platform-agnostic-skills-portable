@@ -899,15 +899,58 @@ def _handle_save_manual(entity_name: str, fy: str, manual_text: str, loaded=None
     return _paid_outputs(entity_name, fy, lines, "Manual payments saved.")
 
 
-def _handle_fill_from_book(bs_html, entity_name: str, fy: str):
+def _today() -> datetime.date:
+    """Today's date. One place, so a test can pin the clock."""
+    return datetime.date.today()
+
+
+def _fmt_date(d: datetime.date) -> str:
+    return f"{d.day} {d:%b %Y}"
+
+
+def _book_as_of(fy: str) -> tuple[datetime.date | None, str]:
+    """ITR-30: the date the current year's book is read up to: today, but never past 31 March of the
+    year. (None, a plain one-line reason) when that date falls before 1 April of the year, i.e. a
+    year that has not started."""
+    _paths.ensure_scripts("skill_itr_workbook")
+    import parse_gnucash as pg  # noqa: PLC0415
+    start, end = pg.fy_window(fy)
+    as_of = min(_today(), end)
+    if as_of < start:
+        return None, (f"FY {fy} has not started yet (it starts on {_fmt_date(start)}), so there is "
+                      "nothing in the book to read. Nothing was filled.")
+    return as_of, ""
+
+
+def _tree_and_mapping(entity_key: str, book, as_of, *, keep_zero: bool = False):
+    """ITR-30: the account tree worked out from the book up to ``as_of``, and the entity's mapping
+    resolved against it. Read only."""
+    import configs  # noqa: PLC0415
+    import book_tree  # noqa: PLC0415
+    import mapping as mapping_engine  # noqa: PLC0415
+
+    tree = book_tree.tree_from_book(book, as_of, keep_zero=keep_zero)
+    mapping_path = (
+        _find_by_name(_config_mod.data_root_dir() / "itr" / "mappings", f"{entity_key}.mapping.yaml")
+        if entity_key else None
+    )
+    known_paths = {n.guid: n.path for n in tree.all_nodes() if n.guid}
+    loaded = (configs.load_mapping(mapping_path, known_paths=known_paths) if mapping_path is not None
+              else configs.MappingLoadResult(entries={}, warnings=[]))
+    return tree, mapping_engine.resolve_tree(tree, loaded)
+
+
+def _handle_fill_from_book(entity_name: str, fy: str):
     """Fill the shared list from the dated advance-tax entries of the entity's
     registered book. Replaces only the lines filled from the book earlier;
     manual lines are never touched, and a book entry with the same date and
-    amount as a manual line is skipped and reported."""
+    amount as a manual line is skipped and reported.
+
+    ITR-30: the account tree comes from the book itself (up to today, never past 31 March of the
+    year), not from a balance-sheet export. Accounts that net to zero are kept, so an advance-tax
+    account whose payments and refunds cancel out still has its dated lines filled."""
     fy = (fy or "").strip()
     no_change = (gr.update(), gr.update())  # box and state stay as they are
-    if bs_html is None:
-        return ("Pick a balance-sheet HTML export first.", *no_change)
     if not fy:
         return ("Enter the financial year (YYYY-YY) first.", *no_change)
     paid = _paid_mod()
@@ -918,20 +961,16 @@ def _handle_fill_from_book(bs_html, entity_name: str, fy: str):
     except ValueError as e:
         return (f"Error: {e}", *no_change)
 
-    bs_path = _find_in_upload_folder(bs_html.name if hasattr(bs_html, "name") else bs_html)
-    if bs_path is None:
-        return ("Could not locate the uploaded balance-sheet file -- try re-uploading.", *no_change)
-
     _paths.ensure_scripts("skill_itr_workbook")
     try:
-        import configs
-        import mapping as mapping_engine
         import parse_gnucash as pg
         import schedules as sch
-        from parse_eguile import parse_file
 
         from . import _entity_book  # noqa: PLC0415
 
+        as_of, why = _book_as_of(fy)
+        if as_of is None:
+            return (why, *no_change)
         # Exact year only: resolve_for_ui returns "" rather than another year's book.
         book_path = _entity_book.resolve_for_ui(entity_key, fy)
         if not book_path:
@@ -941,16 +980,7 @@ def _handle_fill_from_book(bs_html, entity_name: str, fy: str):
                 gr.update(), gr.update(),
             )
         book = pg.parse_book(book_path)
-        tree = parse_file(str(bs_path))
-        mapping_path = _find_by_name(
-            _config_mod.data_root_dir() / "itr" / "mappings", f"{entity_key}.mapping.yaml",
-        )
-        known_paths = {n.guid: n.path for n in tree.all_nodes() if n.guid}
-        if mapping_path is not None:
-            loaded = configs.load_mapping(mapping_path, known_paths=known_paths)
-        else:
-            loaded = configs.MappingLoadResult(entries={}, warnings=[])
-        result = mapping_engine.resolve_tree(tree, loaded)
+        _tree, result = _tree_and_mapping(entity_key, book, as_of, keep_zero=True)
         book_lines = sch.build_advance_tax_payments(result.resolved, book, fy)
         fill = paid.fill_from_book(entity_name, fy, book_lines, data_root=root)
         lines = paid.load_paid(entity_name, fy, data_root=root)
@@ -960,7 +990,7 @@ def _handle_fill_from_book(bs_html, entity_name: str, fy: str):
     note = (
         f"Filled from book: {len(fill.added)} line(s) now in the list"
         + (f", replacing {fill.replaced} earlier book line(s)" if fill.replaced else "")
-        + "."
+        + f". Book read up to {_fmt_date(as_of)}."
     )
     if not book_lines:
         note += " The book has no dated advance-tax entry for this year."
@@ -977,21 +1007,20 @@ def _handle_fill_from_book(bs_html, entity_name: str, fy: str):
 # ---------------------------------------------------------------------------
 
 def _handle_prefill_from_book(
-    bs_html, fy: str, regime: str, status: str, entity_name: str, foreign_report=None,
+    fy: str, regime: str, status: str, entity_name: str, foreign_report=None,
 ):
     """Pre-fills the SAME editable form fields via advance_tax.from_book().
     Purely a convenience: any failure here leaves the manual form untouched
     and reports an error, it never blocks manual entry.
 
-    The balance-sheet HTML export is still a raw `gr.File` upload (there is
-    no domain registry for an arbitrary HTML export), so its server-side
-    path is resolved via `_find_in_upload_folder()` -- a directory WALK of
+    ITR-30: there is no balance-sheet export any more. The account tree is worked out from the
+    entity's registered book (`book_tree.tree_from_book`), read up to today but never past 31 March
+    of the year (`_book_as_of`).
+    The optional foreign broker report (2026-08-28) is a raw `gr.File` upload and its
+    server-side path is resolved via `_find_in_upload_folder()` -- a directory WALK of
     Gradio's own managed upload root, never the client-echoed `.name` string
     joined onto a path (py/path-injection fix, same technique as
     `_find_by_name()`/`_find_in_upload_folder()`'s own docstrings explain).
-    The optional foreign broker report (2026-08-28) is the SAME kind of raw
-    `gr.File` upload and is resolved the SAME way, for the SAME reason --
-    never by joining its client-echoed `.name` onto a path.
 
     The GnuCash book is NOT a `gr.File` upload at all -- it is resolved
     through `ui/tabs/_entity_book.resolve_for_ui(entity_key, fy)` (exact year only), the same
@@ -1015,8 +1044,6 @@ def _handle_prefill_from_book(
     default (False) whenever no entity resolves at all (blank/invalid
     entity_key, or the key isn't in entities.yaml)."""
     fy = (fy or "").strip()
-    if bs_html is None:
-        return (*[gr.update() for _ in _FORM_FIELDS], "Pick a balance-sheet HTML export first (or skip this section and enter figures manually).")
     if not fy:
         return (*[gr.update() for _ in _FORM_FIELDS], "Enter the financial year (YYYY-YY) before prefilling from a book.")
 
@@ -1030,27 +1057,22 @@ def _handle_prefill_from_book(
     except ValueError:
         entity_key = ""
 
-    bs_path = _find_in_upload_folder(bs_html.name if hasattr(bs_html, "name") else bs_html)
-    if bs_path is None:
-        return (*[gr.update() for _ in _FORM_FIELDS], "Could not locate the uploaded balance-sheet file -- try re-uploading.")
-
     _paths.ensure_scripts("skill_itr_workbook")
     foreign_lines: list[str] = []
-    no_book_note = ""
     foreign_report_obj = None
     foreign_dividends_in_book = False
     try:
         import configs
-        import mapping as mapping_engine
         import parse_foreign as foreign_engine
         import parse_gnucash as pg
         import rules as rules_engine
         import schedules as sch
-        from parse_eguile import parse_file
 
         from agents.skill_itr_workbook import agent as itr_agent  # noqa: PLC0415
 
-        tree = parse_file(str(bs_path))
+        as_of, why = _book_as_of(fy)
+        if as_of is None:
+            return (*[gr.update() for _ in _FORM_FIELDS], why.replace("Nothing was filled.", "Nothing was prefilled."))
 
         book = None
         if entity_key:
@@ -1060,23 +1082,12 @@ def _handle_prefill_from_book(
             book_path = _entity_book.resolve_for_ui(entity_key, fy)
             if book_path:
                 book = pg.parse_book(book_path)
-            else:
-                no_book_note = (
-                    f"No book registered for {entity_name.strip()} FY {fy}: book figures were not prefilled."
-                )
-
-        # Mapping file lookup by directory LISTING rather than joining the
-        # name onto a path (py/path-injection fix -- see _find_by_name doc).
-        mapping_path = (
-            _find_by_name(_config_mod.data_root_dir() / "itr" / "mappings", f"{entity_key}.mapping.yaml")
-            if entity_key else None
-        )
-        known_paths = {n.guid: n.path for n in tree.all_nodes() if n.guid}
-        if mapping_path is not None:
-            loaded = configs.load_mapping(mapping_path, known_paths=known_paths)
-        else:
-            loaded = configs.MappingLoadResult(entries={}, warnings=[])
-        result = mapping_engine.resolve_tree(tree, loaded)
+        if book is None:
+            who = (entity_name or "").strip() or "this entity"
+            return (*[gr.update() for _ in _FORM_FIELDS],
+                    f"No book registered for {who} FY {fy}, so nothing was prefilled. Register one on the "
+                    "Entities tab, or enter the figures by hand.")
+        tree, result = _tree_and_mapping(entity_key, book, as_of)
         node_by_guid = sch._node_by_guid(tree)
 
         overlay_dir = _config_mod.data_root_dir() / "itr" / "rules"
@@ -1144,9 +1155,10 @@ def _handle_prefill_from_book(
     except Exception as e:
         return (*[gr.update() for _ in _FORM_FIELDS], f"Error prefilling from book: {e}")
 
-    msg = f"Prefilled from book for FY {fy}. Every field below is still editable."
+    msg = (f"Prefilled from book for FY {fy} (book read up to {_fmt_date(as_of)}). "
+           "Every field below is still editable.")
     if result.unmapped:
-        msg += f" ({len(result.unmapped)} unmapped leaf(ves) in the HTML were skipped -- see Review Mapping.)"
+        msg += f" ({len(result.unmapped)} unmapped account(s) in the book were skipped -- see Review Mapping.)"
     # Foreign-dividend wording only appears when a foreign report was
     # actually parsed -- an unconditional line here would assert a flag
     # value for a run that had no foreign figures at all, the exact defect
@@ -1163,8 +1175,6 @@ def _handle_prefill_from_book(
                 " Foreign broker dividends were **folded into** the prefilled dividend figure "
                 "above -- book does not yet record them."
             )
-    if no_book_note:
-        msg += "\n\n" + no_book_note
     if foreign_lines:
         msg += "\n\n" + "\n".join(foreign_lines)
     return (*_input_to_form(input_data)[:-len(_LY_FIELDS)], *_LY_NO_CHANGE, msg)
@@ -1173,6 +1183,12 @@ def _handle_prefill_from_book(
 # ---------------------------------------------------------------------------
 # ITR-28: start from last year's income.
 # ---------------------------------------------------------------------------
+
+def _accounts_return():
+    from . import _accounts_return as m  # noqa: PLC0415
+    _paths.ensure_scripts("skill_itr_workbook")
+    return m
+
 
 def _ly_mod():
     _paths.ensure_scripts("skill_itr_workbook")
@@ -1193,11 +1209,13 @@ def _ly_refusal(msg: str):
     return (*[gr.update() for _ in _LY_FIELDS], msg)
 
 
-def _ly_report(ly, flags: list, prior: str) -> str:
+def _ly_report(ly, flags: list, prior: str, source: str = "", note: str = "") -> str:
     """Which source each head came from, and what had no figure, in plain words."""
     mod = _ly_mod()
-    src = "the filed return" if ly.source == "return" else "last year's registered book"
+    src = source or ("the filed return" if ly.source == "return" else "the registered book")
     lines = [f"Last year ({prior}) read from **{src}**. Nothing was written to any book or return."]
+    if note:
+        lines.append(note)
     for h in _LY_HEADS:
         v = ly.heads.get(h)
         lines.append(
@@ -1209,10 +1227,15 @@ def _ly_report(ly, flags: list, prior: str) -> str:
     return "\n".join(lines)
 
 
-def _handle_fetch_last_year(return_file, bs_html, entity_key, fy: str, regime: str):
-    """Fills the last-year boxes of the form. Refuses (changes nothing) when the return is for
-    another PAN or year. The registered book of last year is used ONLY when no return is given.
-    Reads only: nothing is written to the return, the book or any estimate."""
+def _handle_fetch_last_year(return_file, entity_key, fy: str, regime: str):
+    """Fills the last-year boxes of the form. Sources, in this order (ITR-30):
+      1. a return uploaded in the box -- always wins, even when another one is found in Accounts;
+      2. the filed return found in the entity's Accounts folder for last year (chosen by what is
+         inside it, never by its name; two that pass fill nothing);
+      3. the registered book of last year alone (account tree worked out from the book).
+    Refuses (changes nothing) when an uploaded return is for another PAN or year. The result text
+    says which source was used. Reads only: nothing is written to the return, the book, the
+    Accounts folder or any estimate."""
     entity_key = (entity_key or "").strip()
     fy = (fy or "").strip()
     if not entity_key:
@@ -1232,6 +1255,9 @@ def _handle_fetch_last_year(return_file, bs_html, entity_key, fy: str, regime: s
     if entity is None:
         return _ly_refusal(f"Entity {entity_key!r} is not in the Entities list.")
 
+    ly = None
+    source = ""
+    note = ""
     if return_file is not None:
         path = _find_in_upload_folder(return_file.name if hasattr(return_file, "name") else return_file)
         if path is None:
@@ -1246,42 +1272,49 @@ def _handle_fetch_last_year(return_file, bs_html, entity_key, fy: str, regime: s
         if problem:
             return _ly_refusal(problem.replace(" Return tie-out skipped.", "") + " Nothing was filled.")
         ly = mod.from_return(fr)
+        source = "your upload"
     else:
-        if bs_html is None:
+        try:
+            found = _accounts_return().find_return(
+                entity_key, entity, prior, _config_mod.PORTABLE_CONFIG_PATH)
+        except Exception as e:
+            found = None
+            note = f"The Accounts folder could not be searched ({e}), so the registered book was used."
+        if found is not None and found.status == "many":
             return _ly_refusal(
-                "Give last year's filed return (the ITR JSON), or last year's balance-sheet export "
-                "to read last year's registered book."
-            )
+                f"More than one return for {prior} was found in the Accounts folder: "
+                + ", ".join(found.names)
+                + ". Nothing was filled. Upload the one you want in the box above.")
+        if found is not None and found.status == "one":
+            ly = mod.from_return(found.fr)
+            source = f"the filed return found in Accounts ({found.path.name})"
+        elif found is not None:
+            note = f"No return was used from Accounts: {found.why}. The registered book was used."
+
+    if ly is None:
         from . import _entity_book  # noqa: PLC0415
         book_path = _entity_book.resolve_for_ui(entity_key, prior)
         if not book_path:
-            return _ly_refusal(f"No book is registered for {entity.name} FY {prior}; nothing was filled.")
-        bs_path = _find_in_upload_folder(bs_html.name if hasattr(bs_html, "name") else bs_html)
-        if bs_path is None:
-            return _ly_refusal("Could not locate the uploaded balance-sheet file -- try re-uploading.")
+            return _ly_refusal(
+                f"No return was found, and no book is registered for {entity.name} FY {prior}; nothing was filled. "
+                "Upload last year's filed return (the ITR JSON) in the box above.")
         try:
-            import mapping as mapping_engine  # noqa: PLC0415
             import parse_gnucash as pg  # noqa: PLC0415
             import rules as rules_engine  # noqa: PLC0415
             import schedules as sch  # noqa: PLC0415
-            from parse_eguile import parse_file  # noqa: PLC0415
-            tree = parse_file(str(bs_path))
             book = pg.parse_book(book_path)
-            mapping_path = _find_by_name(
-                _config_mod.data_root_dir() / "itr" / "mappings", f"{entity_key}.mapping.yaml")
-            known_paths = {n.guid: n.path for n in tree.all_nodes() if n.guid}
-            loaded = (configs.load_mapping(mapping_path, known_paths=known_paths) if mapping_path
-                      else configs.MappingLoadResult(entries={}, warnings=[]))
-            result = mapping_engine.resolve_tree(tree, loaded)
+            _start, prior_end = pg.fy_window(prior)
+            tree, result = _tree_and_mapping(entity_key, book, prior_end)
             rules = rules_engine.load_rules(
                 [_config_mod.data_root_dir() / "itr" / "rules", rules_engine.canonical_rules_dir()], prior)
             ly = mod.from_book(result.resolved, sch._node_by_guid(tree), book, prior, rules, regime or "new")
+            source = "the registered book"
         except Exception as e:
             return _ly_refusal(f"Last year's book could not be read: {e}")
 
     scratch = adv.EstimateInput(entity_name=entity_key, fy=fy, regime=regime or "new")
     flags = mod.apply(scratch, ly)
-    return (*_ly_to_form(scratch), _ly_report(ly, flags, prior))
+    return (*_ly_to_form(scratch), _ly_report(ly, flags, prior, source, note))
 
 
 # ---------------------------------------------------------------------------
@@ -1353,17 +1386,13 @@ def render(container_tab=None) -> None:
         apply_all_btn = gr.Button("Apply to all", scale=1)
     with gr.Accordion("Last year's figures (read the filed return, or last year's book)", open=False):
         gr.Markdown(
-            "Give last year's **filed return (ITR JSON)**; it is checked for this entity's PAN and "
-            "last year's assessment year, and refused if it is another's. With no return, give last "
-            "year's **balance-sheet export** to read last year's registered book instead. Both are "
-            "only read. A head with no figure stays at 0 and is flagged -- it is never guessed."
+            "Upload last year's **filed return (ITR JSON)** if you have it; it is checked for this "
+            "entity's PAN and last year's assessment year, and refused if it is another's, and it always "
+            "wins. With no upload, the filed return found in this entity's Accounts folder for last year "
+            "is used, and if there is none, last year's registered book. The result says which was used. "
+            "All of it is only read. A head with no figure stays at 0 and is flagged -- it is never guessed."
         )
         ly_return_file = gr.File(label="Last year's filed return (ITR JSON)", file_types=[".json"], interactive=True)
-        ly_bs_html_file = gr.File(
-            label="Last year's balance-sheet HTML export (only used when no return is given)",
-            file_types=[".html", ".htm"],
-            interactive=True,
-        )
         ly_fetch_btn = gr.Button("Read last year's figures")
         ly_report_md = gr.Markdown()
     ly_boxes: dict[str, gr.Number] = {}
@@ -1467,19 +1496,17 @@ def render(container_tab=None) -> None:
 
     with gr.Accordion("Start from book (optional -- pre-fills the fields above)", open=False):
         gr.Markdown(
-            "Never required. Pre-fills the SAME editable fields above from a "
-            "balance-sheet HTML export. Uses this tab's Entity / FY "
-            "fields above to locate a matching mapping file, if one exists "
+            "Never required. Pre-fills the SAME editable fields above from the "
+            "entity's **registered** GnuCash book, read up to today (never past "
+            "31 March of the year). Register a book for this entity+FY once on the "
+            "**Entities** tab to have it picked up here automatically; there is no "
+            "book upload on this tab. This tab's Entity / FY "
+            "fields above also locate a matching mapping file, if one exists "
             "(an unmapped or missing mapping still prefills, just with fewer "
-            "leaves resolved), and to look up a matching **registered** "
-            "GnuCash book for other-sources/TDS/capital-gains actuals -- "
-            "register a book for this entity+FY once on the **Entities** "
-            "tab to have it picked up here automatically; there is no "
-            "separate book upload on this tab. **Fill from book** uses the "
+            "accounts resolved). **Fill from book** uses the "
             "same inputs to fill the shared advance-tax-paid list from the "
             "book's dated advance-tax entries (a credit shows as a minus line)."
         )
-        bs_html_file = gr.File(label="Balance sheet HTML export", file_types=[".html", ".htm"], interactive=True)
         foreign_report_file = gr.File(
             label="Foreign broker consolidated report (optional -- only if this entity "
             "holds foreign broker investments)",
@@ -1519,13 +1546,13 @@ def render(container_tab=None) -> None:
 
     ly_fetch_btn.click(
         fn=_handle_fetch_last_year,
-        inputs=[ly_return_file, ly_bs_html_file, entity_name, fy, regime],
+        inputs=[ly_return_file, entity_name, fy, regime],
         outputs=[*form_components[-len(_LY_FIELDS):], ly_report_md],
     )
 
     prefill_btn.click(
         fn=_handle_prefill_from_book,
-        inputs=[bs_html_file, fy, regime, status, entity_name, foreign_report_file],
+        inputs=[fy, regime, status, entity_name, foreign_report_file],
         outputs=[*form_components, status_md],
     )
 
@@ -1536,7 +1563,7 @@ def render(container_tab=None) -> None:
         outputs=paid_outputs,
     )
     fill_paid_btn.click(
-        fn=_handle_fill_from_book, inputs=[bs_html_file, entity_name, fy], outputs=paid_outputs,
+        fn=_handle_fill_from_book, inputs=[entity_name, fy], outputs=paid_outputs,
     )
     # Picking an entity sets Status and Date of birth from its record (or back to their defaults),
     # then reloads the paid view and box for the new pair. `input` fires only for a pick by the

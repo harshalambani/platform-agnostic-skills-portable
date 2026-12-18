@@ -348,6 +348,8 @@ def screen(tmp_path, monkeypatch):
     _entities_yaml(data_root)
     monkeypatch.setattr(ui_mod._config_mod, "data_root_dir", lambda: data_root)
     monkeypatch.setattr(ui_mod, "_find_in_upload_folder", lambda raw: Path(raw))
+    # ITR-30: no Accounts root is set, so only an upload or the book can be the source
+    monkeypatch.setattr(ui_mod._config_mod, "PORTABLE_CONFIG_PATH", tmp_path / "no_config.yaml")
     calls = {"book": []}
     from ui.tabs import _entity_book
     monkeypatch.setattr(_entity_book, "resolve_for_ui",
@@ -355,8 +357,8 @@ def screen(tmp_path, monkeypatch):
     return data_root, calls
 
 
-def _fetch(ret=None, html=None, entity="SYN-IND", fy=FY):
-    return ui_mod._handle_fetch_last_year(ret, html, entity, fy, "new")
+def _fetch(ret=None, entity="SYN-IND", fy=FY):
+    return ui_mod._handle_fetch_last_year(ret, entity, fy, "new")
 
 
 def _untouched(out) -> bool:
@@ -385,19 +387,19 @@ def test_the_right_return_fills_the_boxes_and_says_where_each_came_from(screen, 
     assert values["remuneration_ly"] == 0.0 and values["ly_tcs"] == 250
     assert values["rate_salary"] == pytest.approx(10.0)
     assert "remuneration: none" in values["ly_sources"] and "salary: return" in values["ly_sources"]
-    assert "filed return" in out[-1] and "no figure" in out[-1] and "Remuneration" in out[-1]
+    assert "your upload" in out[-1] and "no figure" in out[-1] and "Remuneration" in out[-1]
 
 
 def test_the_book_is_not_read_when_a_return_is_given(screen, tmp_path):                           # NEGATIVE
     _data, calls = screen
-    _fetch(str(_write(tmp_path, _itr3())), html=str(FIXTURES / "syn_ind.html"))
+    _fetch(str(_write(tmp_path, _itr3())))
     assert calls["book"] == []
 
 
 def test_a_bad_return_does_not_fall_back_to_the_book(screen, tmp_path):                            # NEGATIVE
     _data, calls = screen
     bad = _write(tmp_path, {"ITR": {"ITR4": {}}}, "bad.json")
-    out = _fetch(str(bad), html=str(FIXTURES / "syn_ind.html"))
+    out = _fetch(str(bad))
     assert _untouched(out) and "could not be read" in out[-1]
     assert calls["book"] == []
 
@@ -407,16 +409,18 @@ def test_with_no_return_the_registered_book_of_last_year_is_read(screen, tmp_pat
     mdir = data_root / "itr" / "mappings"
     mdir.mkdir(parents=True)
     shutil.copy(FIXTURES / "syn_ind.mapping.yaml", mdir / "SYN-IND.mapping.yaml")
-    out = _fetch(None, html=str(FIXTURES / "syn_ind.html"), fy="2025-26")
+    out = _fetch(None, fy="2025-26")
     assert calls["book"] == [("SYN-IND", "2024-25")]
     values = dict(zip(ui_mod._LY_FIELDS, out[:-1]))
     assert values["method"] == "last_year" and values["salary_ly"] > 0
     assert "registered book" in out[-1]
 
 
-def test_with_no_return_and_no_export_nothing_is_filled(screen):                                   # NEGATIVE
-    out = _fetch(None, None)
-    assert _untouched(out) and "filed return" in out[-1]
+def test_with_no_return_and_no_registered_book_nothing_is_filled(screen, monkeypatch):             # NEGATIVE
+    from ui.tabs import _entity_book
+    monkeypatch.setattr(_entity_book, "resolve_for_ui", lambda key, fy=None: "")
+    out = _fetch(None)
+    assert _untouched(out) and "filed return" in out[-1] and "no book is registered" in out[-1]
 
 
 def test_reading_last_year_writes_nothing(screen, tmp_path):                                       # NEGATIVE
@@ -505,7 +509,7 @@ def test_compute_in_run_rate_mode_does_not_mention_the_method(tmp_path, monkeypa
 
 
 def test_prefill_from_book_leaves_the_last_year_fields_alone():
-    out = ui_mod._handle_prefill_from_book(None, "2024-25", "new", "Individual", "SYN-IND")
+    out = ui_mod._handle_prefill_from_book("", "new", "Individual", "SYN-IND")
     assert len(out) == len(ui_mod._FORM_FIELDS) + 1
     # the early-exit path returns an update per field; the success path keeps the same tail
     src = Path(ui_mod.__file__).read_text(encoding="utf-8")

@@ -528,7 +528,8 @@ def _syn_advance_tax_book(tmp_path, *, account_type: str) -> Path:
     root = g("Root")
     accounts = [
         fg._gnc_account(root, "Root Account", "ROOT", None),
-        fg._gnc_account(g("TDS on Salary"), "TDS on Salary", account_type, root),
+        fg._gnc_account(g("Expense"), "Expense", "EXPENSE", root),
+        fg._gnc_account(g("TDS on Salary"), "TDS on Salary", account_type, g("Expense")),
         fg._gnc_account(g("HDFC Bank"), "HDFC Bank - SYN001", "ASSET", root),
     ]
 
@@ -562,7 +563,7 @@ def _fill_setup(tmp_path, upload_folder, monkeypatch, account_type="ASSET"):
     book = _syn_advance_tax_book(tmp_path, account_type=account_type)
     from ui import _book_registry
     monkeypatch.setattr(_book_registry, "resolve_book", lambda key, fy=None, **kw: book)
-    return data_root, _stage_upload(upload_folder, BS_HTML_FIXTURE)
+    return data_root, None
 
 
 @pytest.mark.parametrize("account_type", ["ASSET", "EXPENSE"])
@@ -571,7 +572,7 @@ def test_fill_from_book_uses_each_splits_own_sign_whatever_the_account_type(
 ):
     data_root, bs_raw = _fill_setup(tmp_path, upload_folder, monkeypatch, account_type)
     with patch("ui._config.data_root_dir", return_value=data_root):
-        md, text, _state = ui_mod._handle_fill_from_book(bs_raw, "Synthetic Individual", YEAR_KEY)
+        md, text, _state = ui_mod._handle_fill_from_book("Synthetic Individual", YEAR_KEY)
     lines = ui_mod._paid_mod().load_paid("Synthetic Individual", YEAR_KEY, data_root=str(data_root))
     assert [(x["date"], x["amount"], x["source"]) for x in lines] == [
         ("2024-06-14", 15000.0, "book"), ("2024-09-14", 20000.0, "book"), ("2024-10-01", -3000.0, "book")]
@@ -590,9 +591,9 @@ def test_fill_from_book_twice_gives_the_same_list_and_never_touches_manual_lines
                      [(adv_script.date(2024, 6, 14), 15000.0),     # same date and amount as a book entry
                       (adv_script.date(2025, 1, 5), 800.0)], data_root=root)
     with patch("ui._config.data_root_dir", return_value=data_root):
-        md1, _, _s1 = ui_mod._handle_fill_from_book(bs_raw, "Synthetic Individual", YEAR_KEY)
+        md1, _, _s1 = ui_mod._handle_fill_from_book("Synthetic Individual", YEAR_KEY)
         first = paid.load_paid("Synthetic Individual", YEAR_KEY, data_root=root)
-        md2, _, _s2 = ui_mod._handle_fill_from_book(bs_raw, "Synthetic Individual", YEAR_KEY)
+        md2, _, _s2 = ui_mod._handle_fill_from_book("Synthetic Individual", YEAR_KEY)
         second = paid.load_paid("Synthetic Individual", YEAR_KEY, data_root=root)
     assert first == second
     manual = [(x["date"], x["amount"]) for x in second if x["source"] == "manual"]
@@ -608,9 +609,8 @@ def test_fill_from_book_without_a_registered_book_changes_nothing(tmp_path, uplo
     monkeypatch.setattr(_book_registry, "resolve_book", lambda key, fy=None, **kw: None)
     data_root = tmp_path / "Data"
     data_root.mkdir()
-    bs_raw = _stage_upload(upload_folder, BS_HTML_FIXTURE)
     with patch("ui._config.data_root_dir", return_value=data_root):
-        md, _, _s = ui_mod._handle_fill_from_book(bs_raw, "Synthetic Individual", YEAR_KEY)
+        md, _, _s = ui_mod._handle_fill_from_book("Synthetic Individual", YEAR_KEY)
     assert "No book registered for Synthetic Individual FY 2024-25" in md
     assert not list(data_root.rglob("*.json"))
 
@@ -618,7 +618,7 @@ def test_fill_from_book_without_a_registered_book_changes_nothing(tmp_path, uplo
 def test_prefill_never_writes_the_paid_list(tmp_path, upload_folder, monkeypatch):
     data_root, bs_raw = _fill_setup(tmp_path, upload_folder, monkeypatch)
     with patch("ui._config.data_root_dir", return_value=data_root):
-        *_form, msg = ui_mod._handle_prefill_from_book(bs_raw, YEAR_KEY, "new", "Individual", "Synthetic Individual")
+        *_form, msg = ui_mod._handle_prefill_from_book(YEAR_KEY, "new", "Individual", "Synthetic Individual")
     assert "Prefilled from book" in msg
     assert not _paid_dir(data_root).exists()
 
@@ -739,6 +739,8 @@ def _write_entities_yaml(data_root: Path, entity_key: str, **fields) -> None:
     entities_dir = data_root / "itr"
     entities_dir.mkdir(parents=True, exist_ok=True)
     body = {"name": entity_key, "pan": "ABCDE1234F", "status": "Individual", **fields}
+    if "book" not in body and "books" not in body:
+        body["books"] = {YEAR_KEY: str(FIXTURES / "syn_ind.gnucash")}
     (entities_dir / "entities.yaml").write_text(
         yaml.safe_dump({entity_key: body}), encoding="utf-8"
     )
@@ -778,10 +780,10 @@ def test_prefill_no_foreign_report_passes_none_and_no_foreign_wording(
     tmp_path, upload_folder, from_book_spy,
 ):
     data_root = _prefill_data_root(tmp_path)
+    _write_entities_yaml(data_root, "Synthetic Individual")
     with patch("ui._config.data_root_dir", return_value=data_root):
-        bs_raw = _stage_upload(upload_folder, BS_HTML_FIXTURE)
         result = ui_mod._handle_prefill_from_book(
-            bs_raw, YEAR_KEY, "new", "Individual", "Synthetic Individual",
+            YEAR_KEY, "new", "Individual", "Synthetic Individual",
         )
     *_form, msg = result
     assert from_book_spy.kwargs["foreign_report"] is None
@@ -794,10 +796,9 @@ def test_prefill_foreign_report_flag_false_folds_in(tmp_path, upload_folder, fro
     data_root = _prefill_data_root(tmp_path)
     _write_entities_yaml(data_root, "Synthetic Individual", foreign_dividends_in_book=False)
     with patch("ui._config.data_root_dir", return_value=data_root):
-        bs_raw = _stage_upload(upload_folder, BS_HTML_FIXTURE)
         foreign_raw = _stage_upload(upload_folder, FOREIGN_XLSX_FIXTURE)
         result = ui_mod._handle_prefill_from_book(
-            bs_raw, YEAR_KEY, "new", "Individual", "Synthetic Individual",
+            YEAR_KEY, "new", "Individual", "Synthetic Individual",
             foreign_report=foreign_raw,
         )
     *_form, msg = result
@@ -811,10 +812,9 @@ def test_prefill_foreign_report_flag_true_excludes(tmp_path, upload_folder, from
     data_root = _prefill_data_root(tmp_path)
     _write_entities_yaml(data_root, "Synthetic Individual", foreign_dividends_in_book=True)
     with patch("ui._config.data_root_dir", return_value=data_root):
-        bs_raw = _stage_upload(upload_folder, BS_HTML_FIXTURE)
         foreign_raw = _stage_upload(upload_folder, FOREIGN_XLSX_FIXTURE)
         result = ui_mod._handle_prefill_from_book(
-            bs_raw, YEAR_KEY, "new", "Individual", "Synthetic Individual",
+            YEAR_KEY, "new", "Individual", "Synthetic Individual",
             foreign_report=foreign_raw,
         )
     *_form, msg = result
@@ -837,10 +837,9 @@ def test_prefill_per_ay_override_beats_entity_default_true_over_false(
         foreign_dividends_in_book_by_ay={"2025-26": True},
     )
     with patch("ui._config.data_root_dir", return_value=data_root):
-        bs_raw = _stage_upload(upload_folder, BS_HTML_FIXTURE)
         foreign_raw = _stage_upload(upload_folder, FOREIGN_XLSX_FIXTURE)
         result = ui_mod._handle_prefill_from_book(
-            bs_raw, YEAR_KEY, "new", "Individual", "Synthetic Individual",
+            YEAR_KEY, "new", "Individual", "Synthetic Individual",
             foreign_report=foreign_raw,
         )
     *_form, msg = result
@@ -860,10 +859,9 @@ def test_prefill_per_ay_override_beats_entity_default_false_over_true(
         foreign_dividends_in_book_by_ay={"2025-26": False},
     )
     with patch("ui._config.data_root_dir", return_value=data_root):
-        bs_raw = _stage_upload(upload_folder, BS_HTML_FIXTURE)
         foreign_raw = _stage_upload(upload_folder, FOREIGN_XLSX_FIXTURE)
         result = ui_mod._handle_prefill_from_book(
-            bs_raw, YEAR_KEY, "new", "Individual", "Synthetic Individual",
+            YEAR_KEY, "new", "Individual", "Synthetic Individual",
             foreign_report=foreign_raw,
         )
     *_form, msg = result
@@ -875,12 +873,12 @@ def test_prefill_garbage_foreign_file_still_succeeds_error_reported(
     tmp_path, upload_folder, from_book_spy,
 ):
     data_root = _prefill_data_root(tmp_path)
+    _write_entities_yaml(data_root, "Synthetic Individual")
     garbage = upload_folder / "syn_garbage_foreign.xlsx"
     garbage.write_text("not a real workbook", encoding="utf-8")
     with patch("ui._config.data_root_dir", return_value=data_root):
-        bs_raw = _stage_upload(upload_folder, BS_HTML_FIXTURE)
         result = ui_mod._handle_prefill_from_book(
-            bs_raw, YEAR_KEY, "new", "Individual", "Synthetic Individual",
+            YEAR_KEY, "new", "Individual", "Synthetic Individual",
             foreign_report=str(garbage),
         )
     *_form, msg = result
@@ -1013,7 +1011,7 @@ def test_a_every_handler_that_fills_the_box_sets_the_state(tmp_path, upload_fold
     want = ui_mod._paid_mod().paid_key("Synthetic Individual", YEAR_KEY)
     with patch("ui._config.data_root_dir", return_value=data_root):
         *_x, s_show = ui_mod._handle_show_paid("Synthetic Individual", YEAR_KEY)
-        *_x, s_fill = ui_mod._handle_fill_from_book(bs_raw, "Synthetic Individual", YEAR_KEY)
+        *_x, s_fill = ui_mod._handle_fill_from_book("Synthetic Individual", YEAR_KEY)
         *_x, s_save = ui_mod._handle_save_manual("Synthetic Individual", YEAR_KEY, "2024-12-01 = 1", s_fill)
         *_x, s_loaded = ui_mod._handle_show_paid_if_loaded("Synthetic Individual", YEAR_KEY)
     assert s_show["key"] == s_fill["key"] == s_save["key"] == s_loaded["key"] == want
@@ -1135,7 +1133,7 @@ def _registry_setup(tmp_path, upload_folder, books_by_fy: dict | None, legacy: b
         _write_entities_yaml(data_root, "Synthetic Individual", book=str(book))
     else:
         _write_entities_yaml(data_root, "Synthetic Individual", books={fy: str(book) for fy in (books_by_fy or {})})
-    return data_root, _stage_upload(upload_folder, BS_HTML_FIXTURE), book
+    return data_root, None, book
 
 
 @pytest.fixture()
@@ -1163,7 +1161,7 @@ def test_c1_c2_negative_fill_with_no_book_for_the_exact_year_writes_nothing_and_
     paid.fill_from_book("Synthetic Individual", asked, [(adv_script.date(2024, 9, 5), 7000.0)], data_root=root)
     before = _tree_snapshot(data_root / "advance_tax" / "paid")
     with patch("ui._config.data_root_dir", return_value=data_root):
-        md, box, state = ui_mod._handle_fill_from_book(bs_raw, "Synthetic Individual", asked)
+        md, box, state = ui_mod._handle_fill_from_book("Synthetic Individual", asked)
     assert md == (f"No book registered for Synthetic Individual FY {asked}, so nothing was filled. "
                   "Register one on the Entities tab, or enter the payments by hand.")
     assert _tree_snapshot(data_root / "advance_tax" / "paid") == before     # book lines left as they were
@@ -1178,11 +1176,11 @@ def test_c1_c2_negative_prefill_takes_no_figures_from_another_years_book(
     data_root, bs_raw, _book = _registry_setup(tmp_path, upload_folder, {registered: 1})
     with patch("ui._config.data_root_dir", return_value=data_root):
         *_form, msg = ui_mod._handle_prefill_from_book(
-            bs_raw, asked, "new", "Individual", "Synthetic Individual")
-    assert from_book_spy.kwargs["book"] is None
+            asked, "new", "Individual", "Synthetic Individual")
+    assert from_book_spy.kwargs is None                                     # nothing was worked out at all
     assert parse_spy == []
-    assert f"No book registered for Synthetic Individual FY {asked}: book figures were not prefilled." in msg
-    assert "Prefilled from book" in msg                                     # the rest of the prefill carries on
+    assert f"No book registered for Synthetic Individual FY {asked}, so nothing was prefilled." in msg
+    assert "Prefilled from book" not in msg
 
 
 def test_c3_with_the_exact_year_registered_fill_and_prefill_read_it_as_before(
@@ -1190,11 +1188,11 @@ def test_c3_with_the_exact_year_registered_fill_and_prefill_read_it_as_before(
 ):
     data_root, bs_raw, book = _registry_setup(tmp_path, upload_folder, {YEAR_KEY: 1, "2025-26": 1})
     with patch("ui._config.data_root_dir", return_value=data_root):
-        md, _box, _state = ui_mod._handle_fill_from_book(bs_raw, "Synthetic Individual", YEAR_KEY)
-        *_form, msg = ui_mod._handle_prefill_from_book(bs_raw, YEAR_KEY, "new", "Individual", "Synthetic Individual")
+        md, _box, _state = ui_mod._handle_fill_from_book("Synthetic Individual", YEAR_KEY)
+        *_form, msg = ui_mod._handle_prefill_from_book(YEAR_KEY, "new", "Individual", "Synthetic Individual")
     assert "3 line(s) now in the list" in md and "Total paid: 32,000.00" in md
     assert from_book_spy.kwargs["book"] is not None
-    assert "book figures were not prefilled" not in msg
+    assert "nothing was prefilled" not in msg and "Prefilled from book" in msg
     assert parse_spy and set(parse_spy) == {str(book)}
 
 
@@ -1203,11 +1201,11 @@ def test_c4_a_legacy_book_entry_only_is_used_as_resolve_for_ui_gives_it(tmp_path
     with patch("ui._config.data_root_dir", return_value=data_root):
         from ui.tabs import _entity_book
         assert _entity_book.resolve_for_ui("Synthetic Individual", YEAR_KEY) == str(book)
-        md, _box, _state = ui_mod._handle_fill_from_book(bs_raw, "Synthetic Individual", YEAR_KEY)
-        *_form, msg = ui_mod._handle_prefill_from_book(bs_raw, YEAR_KEY, "new", "Individual", "Synthetic Individual")
+        md, _box, _state = ui_mod._handle_fill_from_book("Synthetic Individual", YEAR_KEY)
+        *_form, msg = ui_mod._handle_prefill_from_book(YEAR_KEY, "new", "Individual", "Synthetic Individual")
     assert "3 line(s) now in the list" in md
     assert from_book_spy.kwargs["book"] is not None
-    assert "book figures were not prefilled" not in msg
+    assert "nothing was prefilled" not in msg and "Prefilled from book" in msg
 
 
 def test_c_the_registry_fallback_itself_is_unchanged(tmp_path, upload_folder):
