@@ -297,14 +297,9 @@ def build_ctx(entity_key: str, closing_fy: str, entities_path, settings_path) ->
     # as it is (worked out here at run time, never written to entities.yaml).
     # The "registered book is inside the expected folder" check below is what
     # makes a wrong fallback safe: nothing is copied or created before it.
-    set_name = (profile.folder_name or "").strip()
-    effective = set_name or str(entity_key)
-    if set_name:
-        if configs.check_folder_name(set_name):
-            missing.append("the entity's folder name (Entities screen)")
-    elif configs.check_folder_name(effective):
-        missing.append(f"the entity's folder name (blank, and the entity key {effective!r} "
-                       "could not be used as a folder name; set Folder name on the Entities screen)")
+    effective, name_problem = configs.effective_folder_name(entity_key, profile.folder_name)
+    if name_problem:
+        missing.append(name_problem)
     for key, label in (("drive_accounts_root", "the Drive accounts root"),
                        ("gnucash_profile_root", "the GnuCash profile root")):
         if not roots.get(key) or configs.check_root_folder(roots[key]):

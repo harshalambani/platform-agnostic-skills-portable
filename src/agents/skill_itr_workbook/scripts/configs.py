@@ -337,6 +337,44 @@ def read_year_end_roots(settings_path: str | Path | None) -> dict[str, str]:
     return out
 
 
+def effective_folder_name(entity_key, folder_name) -> tuple[str, str | None]:
+    """YE-02 / ITR-30: (the folder name to use, None) or (the name, a plain "what is missing" phrase).
+
+    A filled Folder name wins; a blank one falls back to the entity key, as it is (worked out at run
+    time, never written to entities.yaml). One place for this rule: Year-End Close and the Advance Tax
+    screen both use it, so the checks are never copied."""
+    set_name = (folder_name or "").strip()
+    effective = set_name or str(entity_key)
+    if set_name:
+        if check_folder_name(set_name):
+            return effective, "the entity's folder name (Entities screen)"
+    elif check_folder_name(effective):
+        return effective, (f"the entity's folder name (blank, and the entity key {effective!r} "
+                           "could not be used as a folder name; set Folder name on the Entities screen)")
+    return effective, None
+
+
+def entity_accounts_folder(entity_key, folder_name, fy: str, settings_path) -> tuple[Path | None, str]:
+    """ITR-30: (the entity's Accounts folder for ``fy``, "") or (None, why not). Read only: nothing is
+    created. Same path Year-End Close uses: <drive_accounts_root>/<fy>/<folder name or entity key>."""
+    roots = read_year_end_roots(settings_path)
+    root = roots.get("drive_accounts_root", "")
+    if not root:
+        return None, "the Drive accounts root is not set"
+    if check_root_folder(root):
+        return None, "the Drive accounts root is not a usable folder"
+    name, problem = effective_folder_name(entity_key, folder_name)
+    if problem:
+        return None, "the entity's folder name cannot be used"
+    folder = Path(root) / fy / name
+    try:
+        if not folder.is_dir():
+            return None, f"there is no {fy} folder for this entity in Accounts"
+    except OSError:
+        return None, f"the {fy} folder could not be read"
+    return folder, ""
+
+
 def _load_due_class(p, key, value) -> str:
     try:
         return check_due_class(value, f"entity {key!r} return_due_class")

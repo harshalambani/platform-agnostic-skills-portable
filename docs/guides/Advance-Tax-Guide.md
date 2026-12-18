@@ -94,13 +94,24 @@ Run-rate gives the same figures as before. Nothing changes until you switch the 
 To use last year's full year, open **Last year's figures (read the filed return, or
 last year's book)**. Fill in **Entity** and **Financial year** first, then:
 
-1. Give **Last year's filed return (ITR JSON)** and press **Read last year's
-   figures**. The return is checked first. If it is for another PAN, or for a year
-   other than last year's assessment year, or is not a JSON file, it is refused, the
-   message says so, and **nothing is filled**.
-2. With no return, give **Last year's balance-sheet HTML export** instead. The figures
-   are then read from the entity's registered book for last year. Both are only read.
-   A refused return does not fall back to the book: fix the return, or leave it empty.
+1. Upload **Last year's filed return (ITR JSON)** and press **Read last year's
+   figures**. An uploaded return always wins. It is checked first. If it is for
+   another PAN, or for a year other than last year's assessment year, or is not a
+   JSON file, it is refused, the message says so, and **nothing is filled**.
+2. With no upload, the screen looks in the entity's **Accounts** folder for last year
+   (the same folder Year-End Close uses, under the Drive accounts root set on the
+   Entities screen). It picks a file by what is inside it, not by its name: it must
+   be a filed return for this entity's PAN and last year's assessment year. If exactly
+   one such return is found it is used. If two or more are found, nothing is filled;
+   the message lists their file names, so upload the one you want.
+3. With no return found (no Accounts root set, no folder, or nothing that matches),
+   the figures are read from the entity's registered book for last year alone. The
+   message says why no return was used.
+
+The result says which source was used: **your upload**, the file name found in
+Accounts, or **the registered book**. All of it is only read; nothing in Accounts
+or the book is changed. A refused upload does not fall back to the book: fix the
+return, or leave the box empty.
 
 These heads fill from last year, each as a full-year figure:
 
@@ -207,15 +218,16 @@ If the entity or year is blank or cannot be used, the view and the box are clear
   use letters, digits, spaces, `.`, `_` and `-` only) is refused with a message.
   The year must be written like `2025-26`.
 - **Fill from book** (in the **Start from book** section) fills the list from the
-  dated advance-tax entries in the entity's registered book. It needs the **Balance
-  sheet HTML export** picked, and the **Entity** and **Financial year** filled
-  in; without the export or the year it says so and fills nothing. It replaces only the
+  dated advance-tax entries in the entity's registered book. It needs the **Entity**
+  and **Financial year** filled in; without them it says so and fills nothing. It
+  reads the book up to today, but never past 31 March of the year, and the message
+  says the date. It replaces only the
   lines it filled earlier, never your manual lines. If a book entry has the same date
   and amount as one of your manual lines, it is left out and the message says so.
   Only a book registered for that exact year is used; if there is none, nothing is
   filled and the message says so. **Prefill from book** also uses only a book
-  registered for that exact year; with none, it still prefills from the balance-sheet
-  export and says that the book figures were not prefilled.
+  registered for that exact year; with none, it fills nothing and says so. A year
+  that has not started yet fills nothing either.
   Each entry counts with its own sign: a credit shows as a minus line. The year-end
   closing entry (dated 31 March, moving the account to Equity) is not listed; a
   payment made on 31 March from a bank account still is.
@@ -256,19 +268,19 @@ If the entity or year is blank or cannot be used, the view and the box are clear
 ### Start from book (optional)
 
 Open the **Start from book (optional -- pre-fills the fields above)** section and
-press **Prefill from book**. It fills the boxes above from a balance-sheet HTML
-export (**Balance sheet HTML export**), and, if the entity has a registered
-GnuCash book for that year, from the book as well.
+press **Prefill from book**. It fills the boxes above from the entity's registered
+GnuCash book for that year, read up to today but never past 31 March of the year.
+The message says the date it read up to.
 
-- It needs the **Balance sheet HTML export** picked and the **Financial year**
-  filled in first. The **Entity** is needed only to find the mapping file and
-  the registered book; without it the balance-sheet export alone is used.
+- It needs the **Entity** and the **Financial year** filled in first, and a book
+  registered for that entity and year on the Entities screen. The entity also
+  finds the mapping file.
 - **Foreign broker consolidated report (optional ...)** is only for an entity with
   foreign broker holdings.
 - Every box stays editable afterwards. If prefill cannot run, it says why and
   leaves your boxes alone.
 - **Prefill from book** does not change the advance tax paid list. Use **Fill from
-  book** for that; it takes the same balance-sheet export and the same registered book.
+  book** for that; it reads the same registered book.
 
 ---
 
