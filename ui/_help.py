@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import html
 import inspect
+import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -179,38 +180,67 @@ def _input_labels(skill: "SkillInfo") -> dict[str, str]:
 # Markdown body (overview, when-to-use, inputs, steps, tips, troubleshooting).
 # ---------------------------------------------------------------------------
 
+_CODE_RE = re.compile(
+    r"(?P<fence>^[ ]{0,3}(?P<f>`{3,}|~{3,})[^\n]*\n.*?(?:^[ ]{0,3}(?P=f)[`~]*[ \t]*$|\Z))"
+    r"|(?P<span>(?<![`\\])(?P<t>`+)(?!`)(?:(?!\n[ \t]*\n).)+?(?<!`)(?P=t)(?!`))",
+    re.M | re.S,
+)
+
+
+def _escape_md(text: str) -> str:
+    """DOC-16: manifest help text goes to a Markdown component that passes raw HTML
+    through, so a placeholder such as <GnuCash profile root> was read as a hidden tag
+    and the rest of the paragraph vanished. Escape `<` and `&` so they show as written.
+    Inside a backtick span or a fenced block Markdown already shows them literally, so
+    those parts are left alone (escaping there would print a visible `&lt;`)."""
+    if not text or ("<" not in text and "&" not in text):
+        return text
+
+    def _plain(chunk: str) -> str:
+        return chunk.replace("&", "&amp;").replace("<", "&lt;")
+
+    out: list[str] = []
+    pos = 0
+    for m in _CODE_RE.finditer(text):
+        out.append(_plain(text[pos:m.start()]))
+        out.append(m.group(0))
+        pos = m.end()
+    out.append(_plain(text[pos:]))
+    return "".join(out)
+
+
 def _markdown_body(skill: "SkillInfo") -> str:
     h = skill.help
     labels = _input_labels(skill)
     badge = "Runs offline (no LLM)." if not skill.requires.llm else "Needs an LLM endpoint."
     deps = ""
     if skill.requires.native_binaries or skill.requires.external_tools:
-        deps = " Requires: " + ", ".join(
+        deps = " Requires: " + _escape_md(", ".join(
             list(skill.requires.native_binaries) + list(skill.requires.external_tools)
-        ) + "."
+        )) + "."
     parts: list[str] = [f"_{badge}{deps}_"]
     if h.overview:
-        parts.append(h.overview)
+        parts.append(_escape_md(h.overview))
     if h.when_to_use:
-        parts.append(f"**When to use it.** {h.when_to_use}")
+        parts.append(f"**When to use it.** {_escape_md(h.when_to_use)}")
     if h.inputs:
         parts.append("**Inputs**")
         for hi in h.inputs:
-            lbl = labels.get(hi.name, hi.name)
-            acc = f" — accepts: {hi.accepts}" if hi.accepts else ""
+            lbl = _escape_md(labels.get(hi.name, hi.name))
+            acc = f" — accepts: {_escape_md(hi.accepts)}" if hi.accepts else ""
             parts.append(f"- **{lbl}**{acc}")
             if hi.gotchas:
-                parts.append(f"    - ⚠️ {hi.gotchas}")
+                parts.append(f"    - ⚠️ {_escape_md(hi.gotchas)}")
     steps = h.steps or ("Provide the input(s) and click **Run**.",)
     parts.append("**How to run**")
-    parts.append("\n".join(f"{i}. {s}" for i, s in enumerate(steps, 1)))
+    parts.append("\n".join(f"{i}. {_escape_md(s)}" for i, s in enumerate(steps, 1)))
     if h.tips:
-        parts.append(f"**Tips.** {h.tips}")
+        parts.append(f"**Tips.** {_escape_md(h.tips)}")
     if h.troubleshooting:
         parts.append("**Troubleshooting**")
         for t in h.troubleshooting:
-            fix = f" → {t.fix}" if t.fix else ""
-            parts.append(f"- _{t.problem}_{fix}")
+            fix = f" → {_escape_md(t.fix)}" if t.fix else ""
+            parts.append(f"- _{_escape_md(t.problem)}_{fix}")
     return "\n\n".join(parts)
 
 
