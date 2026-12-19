@@ -227,7 +227,9 @@ If the entity or year is blank or cannot be used, the view and the box are clear
   Only a book registered for that exact year is used; if there is none, nothing is
   filled and the message says so. **Prefill from book** also uses only a book
   registered for that exact year; with none, it fills nothing and says so. A year
-  that has not started yet fills nothing either.
+  that has not started yet fills nothing either. (Registering the NEXT year's book on the Entities
+  screen lets the ITR Workbook read it for tax paid and entries dated after 31 March; this screen
+  does not use it.)
   Each entry counts with its own sign: a credit shows as a minus line. The year-end
   closing entry (dated 31 March, moving the account to Equity) is not listed; a
   payment made on 31 March from a bank account still is.
