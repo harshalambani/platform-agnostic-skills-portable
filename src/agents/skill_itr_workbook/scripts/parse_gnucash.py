@@ -118,6 +118,29 @@ def parse_book(path: str | Path) -> Book:
     return _build_book(read_xml_root(Path(path)))
 
 
+def closing_guids(root: ET.Element) -> frozenset:
+    """ITR-31: guids of the transactions carrying GnuCash's own closing mark (slot key "book_closing",
+    set by Close Book). Read-only; kept apart from the Transaction record so the parsed book is unchanged."""
+    out = set()
+    for txn_el in root.iter(f"{{{NS['gnc']}}}transaction"):
+        if any((k.text or "").strip() == "book_closing" for k in txn_el.findall("trn:slots/slot/slot:key", NS)):
+            g = txn_el.find("trn:id", NS)
+            if g is not None and g.text:
+                out.add(g.text)
+    return frozenset(out)
+
+
+def parse_book_and_closing(path: str | Path) -> tuple:
+    """(Book, closing guids) from one read of the file."""
+    root = read_xml_root(Path(path))
+    return _build_book(root), closing_guids(root)
+
+
+def parse_book_text_and_closing(xml_text: str) -> tuple:
+    root = ET.fromstring(xml_text)
+    return _build_book(root), closing_guids(root)
+
+
 def parse_book_text(xml_text: str) -> Book:
     return _build_book(ET.fromstring(xml_text))
 

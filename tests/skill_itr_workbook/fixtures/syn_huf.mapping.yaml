@@ -16,3 +16,7 @@
 - guid: 02cbfe4ecdfd793dcc15b99643465df8
   path: "Expense/TDS on Interest"
   tag: TAXPAID_TDS_INTEREST
+# ITR-31: the account tree now comes from the book, so the book-only account is tagged too.
+- guid: 778d61efd0b6e91ef11b35245e570068
+  path: "Assets/Zerodha"
+  tag: AL_CASH_BANK

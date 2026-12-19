@@ -898,7 +898,7 @@ def write_is_transcript(wb: Workbook, tree) -> list:
     ws = wb.create_sheet("IS_Transcript")
     sw = _SheetWriter(ws)
     entries = []
-    sw.header("Retained Earnings -- verbatim transcript")
+    sw.header("Retained Earnings -- the book's income and expense as read")
     for col, h in enumerate(["Path", "Total", "GUID"], start=1):
         sw.cell(col, h)
     sw.row += 1
@@ -924,13 +924,13 @@ def balance_self_check_difference(tree) -> float:
             - totals.get("Retained Earnings", 0.0))
 
 
-def write_bs_transcript(wb: Workbook, tree) -> list:
+def write_bs_transcript(wb: Workbook, tree, as_of: str | None = None) -> list:
     """Returns [(account path, amount-cell A1 ref), ...] -- see
     write_is_transcript."""
     ws = wb.create_sheet("BS_Transcript")
     sw = _SheetWriter(ws)
     entries = []
-    sw.header("Balance Sheet -- verbatim transcript")
+    sw.header(f"Balance Sheet -- the book's account tree as read, as of {as_of}" if as_of else "Balance Sheet -- the book's account tree as read")
     for col, h in enumerate(["Path", "Total", "GUID", "Section"], start=1):
         sw.cell(col, h)
     sw.row += 1
@@ -1343,9 +1343,9 @@ def write_reconciliation_sheet(
                 ws.cell(row=row, column=1).font = _UNMAPPED_FONT
         sw.blank()
 
-    sw.header("Book<->HTML cross-check")
+    sw.header("Year totals check (balance to 31 March vs the year's own activity)")
     for r in book_cross_check:
-        sw.label_value(r.name, "OK" if r.ok else f"MISMATCH html={r.html_total:.2f} book={r.book_total:.2f}", number_format=None)
+        sw.label_value(r.name, "OK" if r.ok else f"MISMATCH balance={r.html_total:.2f} year activity={r.book_total:.2f}", number_format=None)
     sw.blank()
 
     sw.header("Book<->Form16 cross-check")
@@ -1557,7 +1557,7 @@ def write_workbook(
     if model.unclassified.count > 0:
         write_unclassified_sheet(wb, model.unclassified)
     is_entries = write_is_transcript(wb, tree)
-    bs_entries = write_bs_transcript(wb, tree)
+    bs_entries = write_bs_transcript(wb, tree, f"{fy_end.day} {fy_end.strftime('%b %Y')}" if year_key else None)
 
     # `Computation` is now written in two passes (2026-07-20 on-page-totals
     # change) -- leaf cells here, tax-slab machinery ("tail") interleaved

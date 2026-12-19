@@ -360,7 +360,13 @@ def _gnc_split(guid: str, value: float, quantity: float, account_guid: str,
 """
 
 
-def _gnc_txn(guid: str, iso_date: str, description: str, splits_xml: list[str]) -> str:
+def _gnc_txn(guid: str, iso_date: str, description: str, splits_xml: list[str],
+             closing_mark: bool = False) -> str:
+    slots = (
+        "<trn:slots><slot><slot:key>book_closing</slot:key>"
+        '<slot:value type="integer">1</slot:value></slot></trn:slots>'
+        if closing_mark else ""
+    )
     return f"""
 <gnc:transaction version="2.0.0">
   <trn:id type="guid">{guid}</trn:id>
@@ -371,6 +377,7 @@ def _gnc_txn(guid: str, iso_date: str, description: str, splits_xml: list[str]) 
     <ts:date>{iso_date} 10:59:00 +0000</ts:date>
   </trn:date-entered>
   <trn:description>{description}</trn:description>
+  {slots}
   <trn:splits>
     {"".join(splits_xml)}
   </trn:splits>
@@ -955,3 +962,85 @@ def snippet_for(out_path):
     out_path = Path(out_path)
     found = sorted(out_path.parent.glob(out_path.name + "*-proposed-mappings.yaml"))
     return found[0] if found else Path(str(out_path) + "-proposed-mappings.yaml")
+
+
+# --- ITR-31: the account tree comes from the book, so tests write a book ----
+
+def write_book(path, xml_text: str):
+    """Write a gzipped GnuCash XML book to ``path`` (a Path); returns the Path."""
+    import gzip
+    with gzip.open(path, "wt", encoding="utf-8") as f:
+        f.write(xml_text)
+    return path
+
+
+def write_syn_ind_book(path):
+    """SYN-IND book (FY 2024-25). Returns ``path``."""
+    return write_book(path, build_syn_ind_gnucash())
+
+
+def write_syn_huf_book(path):
+    """SYN-HUF book. Returns ``path``."""
+    return write_book(path, build_syn_huf_gnucash())
+
+
+SYN_IND_FY = "2024-25"
+
+
+# --- ITR-31: a tiny made-up book for the year-end-close cases --------------------
+
+def build_closing_book(*, final_close: str = "marked", earlier_close: str = "marked") -> str:
+    """A made-up book: Fees income and Costs expense for FY 2023-24 and FY 2024-25.
+
+    ``earlier_close`` is how FY 2023-24 was closed on 31 Mar 2024 and ``final_close`` how FY 2024-25 was
+    closed on 31 Mar 2025: "marked" (GnuCash Close Book, carries the book_closing slot), "unmarked" (the
+    same entry typed by hand, no slot) or "none". FY 2024-25 shows income 5000 and expense 700.
+    """
+    acc = [
+        _gnc_account(_guid("c-root"), "Root Account", "ROOT", None),
+        _gnc_account(_guid("c-assets"), "Assets", "ASSET", _guid("c-root")),
+        _gnc_account(_guid("c-bank"), "Bank", "BANK", _guid("c-assets")),
+        _gnc_account(_guid("c-income"), "Income", "INCOME", _guid("c-root")),
+        _gnc_account(_guid("c-fees"), "Fees", "INCOME", _guid("c-income")),
+        _gnc_account(_guid("c-expense"), "Expense", "EXPENSE", _guid("c-root")),
+        _gnc_account(_guid("c-costs"), "Costs", "EXPENSE", _guid("c-expense")),
+        _gnc_account(_guid("c-equity"), "Equity", "EQUITY", _guid("c-root")),
+        _gnc_account(_guid("c-capital"), "Capital", "EQUITY", _guid("c-equity")),
+    ]
+    bank, fees, costs, cap = _guid("c-bank"), _guid("c-fees"), _guid("c-costs"), _guid("c-capital")
+
+    def two(tag, day, desc, dr, cr, amt, mark=False):
+        return _gnc_txn(_guid(tag), day, desc, [
+            _gnc_split(_guid(tag + "-d"), amt, amt, dr), _gnc_split(_guid(tag + "-c"), -amt, -amt, cr),
+        ], closing_mark=mark)
+
+    def close(tag, day, inc, exp, how):
+        if how == "none":
+            return []
+        net = inc - exp
+        return [_gnc_txn(_guid(tag), day, "Closing entry", [
+            _gnc_split(_guid(tag + "-1"), inc, inc, fees),
+            _gnc_split(_guid(tag + "-2"), -exp, -exp, costs),
+            _gnc_split(_guid(tag + "-3"), -net, -net, cap),
+        ], closing_mark=(how == "marked"))]
+
+    txns = [
+        two("c-t1", "2023-06-15", "Fees received", bank, fees, 1000.0),
+        two("c-t2", "2023-07-01", "Costs paid", costs, bank, 200.0),
+        *close("c-close1", "2024-03-31", 1000.0, 200.0, earlier_close),
+        two("c-t3", "2024-06-15", "Fees received", bank, fees, 5000.0),
+        two("c-t4", "2024-08-01", "Costs paid", costs, bank, 700.0),
+        *close("c-close2", "2025-03-31", 5000.0, 700.0, final_close),
+    ]
+    return _gnc_document(acc, txns)
+
+
+def build_closing_book_with_capital_expense() -> str:
+    """The closed book plus one expense typed against capital on 31 Mar 2025 with NO closing mark
+    (a proprietor paying a cost): it has the shape of a close but is a real entry."""
+    xml = build_closing_book(final_close="marked")
+    extra = _gnc_txn(_guid("c-t9"), "2025-03-31", "Cost paid by proprietor", [
+        _gnc_split(_guid("c-t9-d"), 300.0, 300.0, _guid("c-costs")),
+        _gnc_split(_guid("c-t9-c"), -300.0, -300.0, _guid("c-capital")),
+    ])
+    return xml.replace("</gnc:book>", extra + "</gnc:book>")

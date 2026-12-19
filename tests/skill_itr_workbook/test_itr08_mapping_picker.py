@@ -46,11 +46,11 @@ def _picker():
 
 
 def _run(tmp_path, root, mapping_file=None, key="SYN-IND"):
-    html = tmp_path / "bs.html"
-    html.write_text(fixture_gen.build_syn_ind_html(), encoding="utf-8")
+    html = tmp_path / "syn_ind.gnucash"
+    fixture_gen.write_syn_ind_book(html)
     out = tmp_path / "out.xlsx"
     kw = {"mapping_file": str(mapping_file)} if mapping_file else {}
-    return agent.run(str(html), str(out), entity_key=key,
+    return agent.run(str(out), book_file=str(html), ay="2024-25", entity_key=key,
                      entities_path=str(root / "itr" / "entities.yaml"),
                      config_path="no-such-config.yaml", **kw)
 

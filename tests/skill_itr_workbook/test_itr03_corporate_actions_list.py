@@ -177,12 +177,12 @@ def test_the_run_reads_the_overlay_that_sits_next_to_scrips_yaml(tmp_path, monke
         return real(*a, **kw)
 
     monkeypatch.setattr(sch, "load_fmv_tables", spy)
-    html = tmp_path / "bs.html"
-    html.write_text(fixture_gen.build_syn_ind_html(), encoding="utf-8")
+    html = tmp_path / "syn_ind.gnucash"
+    fixture_gen.write_syn_ind_book(html)
     scrips = tmp_path / "itr" / "scrips.yaml"
     scrips.parent.mkdir()
     try:
-        agent.run(str(html), str(tmp_path / "o.xlsx"), mapping_file=str(FIXTURES / "syn_ind.mapping.yaml"),
+        agent.run(str(tmp_path / "o.xlsx"), book_file=str(html), ay="2024-25", mapping_file=str(FIXTURES / "syn_ind.mapping.yaml"),
                   entities_path=str(ROOT / "bundling" / "canonical" / "itr" / "entities.example.yaml"),
                   entity_key="SYN-IND", scrips_path=str(scrips), config_path="no-such-config.yaml")
     except Exception:  # noqa: BLE001 - only the lookup call matters here

@@ -15,13 +15,20 @@ What matches the export, on purpose:
   - accounts with nothing in them are left out (``keep_zero=False``), as the export leaves them out;
   - STOCK / MUTUAL accounts carry ``qty`` and ``symbol``.
 
+ITR-31 uses the same reader for the ITR Workbook: ``registered_book`` finds the entity's book for a
+year, ``year_coverage`` says what the book holds for the year, and ``imbalance_accounts`` lists the
+auto-created Imbalance / Orphan accounts that hold a balance. All read only, all reusable by a
+"this year so far" reader.
+
 ``keep_zero=True`` keeps accounts that net to zero too. "Fill from book" uses it so an advance-tax
 account whose payments and refunds cancel out still has its dated lines filled.
 """
 from __future__ import annotations
 
+import re
 from datetime import date
 from fractions import Fraction
+from pathlib import Path
 
 import parse_eguile as pe
 import parse_gnucash as pg
@@ -103,3 +110,68 @@ def _section_totals(roots: dict) -> dict[str, float]:
 def _imbalance(roots: dict) -> float:
     t = _section_totals(roots)
     return round(t["Assets Accounts"] - t["Equity, Trading, and Liabilities"] - t["Retained Earnings"], 2)
+
+
+# ---------------------------------------------------------------------------
+# ITR-31: finding the book, and what the book holds for the year
+# ---------------------------------------------------------------------------
+
+def without_closing(book: pg.Book, closing: frozenset, day: date) -> tuple[pg.Book, int]:
+    """(the book as it stood before the close, how many closing entries were left out).
+
+    Leaves out exactly the transactions that carry GnuCash's own closing mark ("book_closing", set by
+    Close Book) AND are dated ``day`` (the filing year's 31 March). Income and expense then read as they
+    stood before the close. Closings of EARLIER years stay, so earlier P&L stays closed. An entry is never
+    left out by its shape alone. The book object passed in is not changed; nothing is written."""
+    kept = [t for t in book.transactions if not (t.guid in closing and t.date_posted == day)]
+    return pg.Book(accounts=book.accounts, transactions=kept), len(book.transactions) - len(kept)
+
+
+def unmarked_closing_shaped(book: pg.Book, closing: frozenset, day: date) -> int:
+    """Transactions on ``day`` that look like a close (an Income or Expense account against an Equity
+    account) but carry no closing mark. They are KEPT in the tree; the caller warns about them."""
+    n = 0
+    for t in book.transactions:
+        if t.date_posted != day or t.guid in closing:
+            continue
+        kinds = {book.accounts[sp.account_guid].type for sp in t.splits if sp.account_guid in book.accounts}
+        if kinds & {"INCOME", "EXPENSE"} and "EQUITY" in kinds:
+            n += 1
+    return n
+
+
+_IMBALANCE_NAME = re.compile(r"^(Imbalance|Orphan)(-.*)?$", re.IGNORECASE)
+
+
+def registered_book(entity_key: str | None, fy: str | None, entities_path) -> Path | None:
+    """The entity's registered book for exactly ``fy`` (an existing file), else None.
+
+    Same lookup the Advance Tax screen uses, but with an explicit entities file. Never another
+    year's book: when the entity has registered books and none is for ``fy`` the answer is None. An
+    entity with only the older single ``book:`` entry gets that one. Never raises."""
+    if not entity_key or not fy:
+        return None
+    try:
+        from ui import _book_registry as reg  # noqa: PLC0415 -- the same lazy import the other skills use
+        found = reg.resolve_book(entity_key, fy, entities_path=entities_path)
+        if found is not None:
+            registered = reg.list_books(entity_key, entities_path=entities_path)
+            if registered and fy not in registered:
+                return None
+    except Exception:  # noqa: BLE001 -- a malformed entities file means "no book", reported by the caller
+        return None
+    return found if (found is not None and found.is_file()) else None
+
+
+def year_coverage(book: pg.Book, fy: str) -> tuple[int, date | None]:
+    """(number of postings dated inside the year, the latest of them or None)."""
+    inside = pg.fy_transactions(book, fy)
+    return len(inside), (max(t.date_posted for t in inside) if inside else None)
+
+
+def imbalance_accounts(tree: pe.ParsedBalanceSheet) -> list[tuple[str, float]]:
+    """[(path, balance), ...] of the Imbalance-* and Orphan-* accounts that hold a balance.
+
+    GnuCash creates these when a posting has no proper account. Nothing sits in them in a clean book."""
+    return [(n.path, n.total) for n in tree.all_nodes()
+            if not n.children and _IMBALANCE_NAME.match(n.name) and abs(n.total or 0.0) >= 0.005]

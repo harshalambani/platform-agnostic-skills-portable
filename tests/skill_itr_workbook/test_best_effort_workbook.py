@@ -22,6 +22,7 @@ acceptance gates ("Best-effort workbook instead of block-to-nothing", see
 """
 from __future__ import annotations
 
+from datetime import date
 from pathlib import Path
 
 import openpyxl
@@ -34,6 +35,8 @@ FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
 
 import agent  # noqa: E402
+import book_tree  # noqa: E402
+import parse_gnucash as pg  # noqa: E402
 import configs  # noqa: E402
 import fixture_gen  # noqa: E402
 import mapping as mapping_engine  # noqa: E402
@@ -56,11 +59,10 @@ UNCLASSIFIED_INCOME_TYPE_TOTAL = BUSINESS_REMUNERATION_AMOUNT + BANK_INTEREST_AM
 
 
 def _run_partial(tmp_path):
-    html_path = tmp_path / "bs.html"
-    html_path.write_text(fixture_gen.build_syn_ind_html(), encoding="utf-8")
+    html_path = tmp_path / "syn_ind.gnucash"
+    fixture_gen.write_syn_ind_book(html_path)
     out_path = tmp_path / "out.xlsx"
-    summary = agent.run(
-        str(html_path), str(out_path), mapping_file=str(FIXTURES / "syn_ind_partial.mapping.yaml"),
+    summary = agent.run(str(out_path), book_file=str(html_path), ay="2024-25", mapping_file=str(FIXTURES / "syn_ind_partial.mapping.yaml"),
         entities_path=str(ENTITIES_EXAMPLE), entity_key="SYN-IND", scrips_path=str(SCRIPS_EXAMPLE),
     )
     return summary, out_path
@@ -76,7 +78,7 @@ def test_partial_mapping_builds_workbook_and_bs_identity_holds(tmp_path):
     assert "STATUS: BUILT -- 3 REVIEW ITEM(S)" in summary
     assert "Workbook: full schedule model built" in summary
 
-    tree = pe.parse_file(str(Path(tmp_path / "bs.html")))
+    tree = book_tree.tree_from_book(pg.parse_book(str(tmp_path / "syn_ind.gnucash")), date(2025, 3, 31))
     assert abs(tree.imbalance) < 0.01
     total_assets = tree.section_totals["Assets Accounts"]
     etl = tree.section_totals["Equity, Trading, and Liabilities"]
@@ -174,11 +176,10 @@ def test_worst_case_tax_liability_is_at_least_draft(tmp_path):
 # ---------------------------------------------------------------------------
 
 def test_fully_mapped_run_has_no_draft_stamp_or_unclassified_sheet(tmp_path):
-    html_path = tmp_path / "bs.html"
-    html_path.write_text(fixture_gen.build_syn_ind_html(), encoding="utf-8")
+    html_path = tmp_path / "syn_ind.gnucash"
+    fixture_gen.write_syn_ind_book(html_path)
     out_path = tmp_path / "out.xlsx"
-    summary = agent.run(
-        str(html_path), str(out_path), mapping_file=str(FIXTURES / "syn_ind.mapping.yaml"),
+    summary = agent.run(str(out_path), book_file=str(html_path), ay="2024-25", mapping_file=str(FIXTURES / "syn_ind.mapping.yaml"),
         entities_path=str(ENTITIES_EXAMPLE), entity_key="SYN-IND", scrips_path=str(SCRIPS_EXAMPLE),
     )
     assert "STATUS: OK" in summary
@@ -212,11 +213,10 @@ def test_fully_mapped_unclassified_schedule_is_empty():
 # ---------------------------------------------------------------------------
 
 def test_hard_error_unresolved_entity_still_fails_loud_with_stub(tmp_path):
-    html_path = tmp_path / "bs.html"
-    html_path.write_text(fixture_gen.build_syn_ind_html(), encoding="utf-8")
+    html_path = tmp_path / "syn_ind.gnucash"
+    fixture_gen.write_syn_ind_book(html_path)
     out_path = tmp_path / "out.xlsx"
-    summary = agent.run(
-        str(html_path), str(out_path), mapping_file=str(FIXTURES / "syn_ind_partial.mapping.yaml"),
+    summary = agent.run(str(out_path), book_file=str(html_path), ay="2024-25", mapping_file=str(FIXTURES / "syn_ind_partial.mapping.yaml"),
         entities_path=str(ENTITIES_EXAMPLE), entity_key="NO-SUCH-ENTITY", scrips_path=str(SCRIPS_EXAMPLE),
     )
     assert "ERROR:" in summary

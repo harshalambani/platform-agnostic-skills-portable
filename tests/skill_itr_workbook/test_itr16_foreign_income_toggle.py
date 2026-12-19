@@ -20,6 +20,9 @@ from test_itr05_schedule_al_firm_foreign import (  # noqa: E402
 )
 
 TDS_GUID = t6.TDS_INT_GUID          # Expense/TDS on Interest
+# ITR-31: the book also holds Income/Dividend - Shares. These tests count dividend rows, so it is parked
+# as PERSONAL unless a test sets it itself.
+BOOK_DIV_GUID = "e52fea70be279252f142e564e59d26c6"
 
 
 def _root(tmp_path, edits=None, flags=None):
@@ -28,7 +31,7 @@ def _root(tmp_path, edits=None, flags=None):
     (root / "itr" / "entities.yaml").write_text(yaml.safe_dump({"SYN-IND": {
         "name": "Synthetic Individual", "pan": "AAAAA0000A", "status": "Individual",
         "default_regime": "new", "workbook_match": "SYN-IND"}}), encoding="utf-8")
-    mp = t5._write_mapping(tmp_path, edits=edits, flags=flags)
+    mp = t5._write_mapping(tmp_path, edits={BOOK_DIV_GUID: "PERSONAL", **(edits or {})}, flags=flags)
     dest = root / "itr" / "mappings" / "SYN-IND.mapping.yaml"
     shutil.copy(mp, dest)
     return root, dest

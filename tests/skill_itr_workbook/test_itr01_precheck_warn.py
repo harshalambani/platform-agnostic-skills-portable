@@ -127,14 +127,14 @@ def test_healthy_endpoint_prints_no_warning(monkeypatch, tmp_path):
 # --- the agent side ----------------------------------------------------------
 
 def _html(tmp_path):
-    p = tmp_path / "bs.html"
-    p.write_text(fixture_gen.build_syn_ind_html(), encoding="utf-8")
+    p = tmp_path / "syn_ind.gnucash"
+    fixture_gen.write_syn_ind_book(p)
     return str(p)
 
 
 def _agent_run(tmp_path, mapping):
     out = tmp_path / "out.xlsx"
-    return agent.run(_html(tmp_path), str(out), mapping_file=mapping, entities_path=str(ENTITIES_EXAMPLE),
+    return agent.run(str(out), book_file=_html(tmp_path), ay="2024-25", mapping_file=mapping, entities_path=str(ENTITIES_EXAMPLE),
                      entity_key="SYN-IND", scrips_path=str(SCRIPS_EXAMPLE), config_path="no-such-config.yaml")
 
 

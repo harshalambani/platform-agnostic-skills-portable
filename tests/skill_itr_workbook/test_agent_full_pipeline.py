@@ -32,9 +32,8 @@ ENTITIES_EXAMPLE = ROOT / "bundling" / "canonical" / "itr" / "entities.example.y
 SCRIPS_EXAMPLE = ROOT / "bundling" / "canonical" / "itr" / "scrips.example.yaml"
 
 
-def _run_full(tmp_path, html_build_fn, book_build_fn, mapping_path, entity_key, form16_pdf=None):
-    html_path = tmp_path / "bs.html"
-    html_path.write_text(html_build_fn(), encoding="utf-8")
+def _run_full(tmp_path, html_build_fn, book_build_fn, mapping_path, entity_key, form16_pdf=None, ay="2024-25"):
+    # ITR-31: html_build_fn is kept only so the call sites stay the same; the tree comes from the book.
     book_path = tmp_path / "book.gnucash"
     import gzip
     with gzip.open(book_path, "wt", encoding="utf-8") as f:
@@ -42,7 +41,7 @@ def _run_full(tmp_path, html_build_fn, book_build_fn, mapping_path, entity_key, 
     out_path = tmp_path / "out.xlsx"
 
     summary = agent.run(
-        str(html_path), str(out_path), book_file=str(book_path), mapping_file=str(mapping_path),
+        str(out_path), book_file=str(book_path), ay=ay, mapping_file=str(mapping_path),
         form16_pdf=str(form16_pdf) if form16_pdf else None,
         entities_path=str(ENTITIES_EXAMPLE), entity_key=entity_key, scrips_path=str(SCRIPS_EXAMPLE),
     )
@@ -117,10 +116,10 @@ def test_no_mapping_file_builds_cold_start_best_effort_workbook(tmp_path):
     unmapped, but 2026-07-16 Part 1 still builds a best-effort workbook
     (everything routed to UNCLASSIFIED) rather than a bare stub, and still
     writes the proposed-mappings snippet."""
-    html_path = tmp_path / "bs.html"
-    html_path.write_text(fixture_gen.build_syn_ind_html(), encoding="utf-8")
+    html_path = tmp_path / "syn_ind.gnucash"
+    fixture_gen.write_syn_ind_book(html_path)
     out_path = tmp_path / "out.xlsx"
-    summary = agent.run(str(html_path), str(out_path))
+    summary = agent.run(str(out_path), book_file=str(html_path), ay="2024-25")
     assert "STATUS: BUILT --" in summary
     assert "REVIEW ITEM(S)" in summary
     assert "Workbook: full schedule model built" in summary
@@ -235,8 +234,7 @@ def test_real_corpus_end_to_end_identities_green_and_controls_tie():
         for html_path in html_files:
             out_path = html_path.with_suffix(".itr-test-output.xlsx")
             try:
-                summary = agent.run(
-                    str(html_path), str(out_path), mapping_file=str(mapping_path),
+                summary = agent.run(str(out_path), book_file=str(html_path), ay="2024-25", mapping_file=str(mapping_path),
                     entities_path=str(REAL_ENTITIES_PATH), entity_key=entity_key,
                 )
             finally:

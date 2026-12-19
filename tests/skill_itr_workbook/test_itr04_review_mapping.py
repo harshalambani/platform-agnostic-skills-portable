@@ -88,10 +88,10 @@ def test_old_snippet_still_attributed_by_filename_token(tmp_path):
 
 
 def test_workbook_run_records_entity_inside_snippet_and_in_name(tmp_path):
-    html = tmp_path / "bs.html"
-    html.write_text(fixture_gen.build_syn_ind_html(), encoding="utf-8")
+    html = tmp_path / "syn_ind.gnucash"
+    fixture_gen.write_syn_ind_book(html)
     out = tmp_path / "out.xlsx"
-    agent.run(str(html), str(out), mapping_file=str(FIXTURES / "syn_ind_partial.mapping.yaml"),
+    agent.run(str(out), book_file=str(html), ay="2024-25", mapping_file=str(FIXTURES / "syn_ind_partial.mapping.yaml"),
               entities_path=str(ENTITIES_EXAMPLE), entity_key="SYN-IND", scrips_path=str(SCRIPS_EXAMPLE),
               config_path="no-such-config.yaml")
     snip = fixture_gen.snippet_for(out)

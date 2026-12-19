@@ -40,7 +40,7 @@ Working on the code? Read [AGENTS.md](AGENTS.md) first.
 | GnuCash | Credit Card - Book Spends | Yes | Match each bank payment to a credit card to the statement it settles, and write an import-ready GnuCash journal that books that statement's spends... |
 | GnuCash | Year-End Close | No | Carries one entity's books from a closing financial year into the next: copies the final book to the Drive year folder, sets up the next year's... |
 | GnuCash > ITR | AIS Reconcile | No | Decrypt an Indian Income-Tax AIS (Annual Information Statement) JSON export and reconcile it against itself, an optional 26AS workbook, and an... |
-| GnuCash > ITR | ITR Workbook | Yes | Build a standardized, formula-driven Indian ITR input workbook from a GnuCash "Balance Sheet (eguile)" HTML export (P&L embedded via Retained... |
+| GnuCash > ITR | ITR Workbook | Yes | Build a standardized, formula-driven Indian ITR input workbook from the entity's GnuCash book for the picked year (read up to 31 March of that year)... |
 | GnuCash > ITR | MF Capital Gain Statement | No | Parses a KFintech Capital Gain / Loss Statement (an encrypted .xlsx workbook, not the raw transaction-history CAS) for mutual funds and produces a... |
 | GnuCash > KRChoksey | Convert | No | Simplify a KR Choksey broker annual ledger statement PDF: decrypt with the account holder's PAN, reconstruct the ledger table, drop broker-internal... |
 | GnuCash > KRChoksey | Convert to GnuCash | No | Convert the Part II KR Choksey "Bills" workbook into importable GnuCash multi-split CSVs: Purchase (Dr security / Cr broker, with share quantity)... |
