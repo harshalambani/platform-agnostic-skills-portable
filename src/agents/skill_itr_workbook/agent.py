@@ -103,6 +103,7 @@ from agents import _paths  # noqa: E402
 _paths.ensure_scripts("skill_itr_workbook")
 from parse_eguile import verify  # noqa: E402
 import book_tree  # noqa: E402
+import later_book as later_book_mod  # noqa: E402
 import parse_gnucash as pg  # noqa: E402
 import parse_form16  # noqa: E402
 import verify as book_verify  # noqa: E402
@@ -426,7 +427,7 @@ def _verify_summary(
         lines.append(
             f"WARNING: {n_unmarked} entr{'y' if n_unmarked == 1 else 'ies'} dated {_fmt_date(end)} look "
             "like a manual year-end close (an income or expense account against capital) but carry no "
-            "GnuCash closing mark, so they were KEPT. If this is a manual close, income may read low."
+            "GnuCash closing mark, so they were KEPT. If this is a manual close, income and tax paid may read low."
         )
     if (end - latest).days >= LATE_LAST_ENTRY_DAYS:
         lines.append(
@@ -603,6 +604,7 @@ def _build_and_write_workbook(
     regime_override: str | None = None, mapping_entries: dict | None = None,
     foreign_report_xlsx: str | None = None,
     book_file: str | None = None,
+    entities_path: str = "Data/itr/entities.yaml",
 ) -> list[str]:
     """Builds the full schedule model + formula-driven workbook (plan
     sections 2.2/3) whenever mapping resolution ran at all. Returns extra
@@ -678,6 +680,29 @@ def _build_and_write_workbook(
                 "Schedule FA falls back to the AL_FOREIGN book roll-up only."
             )
 
+    # ITR-31 Part B: the next year's book, read only, for tax paid and entries dated after year end.
+    later_lines: list[str] = []
+    later_findings = None
+    if year_key:
+        later_book_obj, later_note = later_book_mod.load_later_book(
+            entity.key if entity.key != "UNKNOWN" else None, year_key, entities_path)
+        later_findings = later_book_mod.collect(later_book_obj, later_note, year_key, result.resolved,
+                                                mapping_entries)
+        later_lines.append(later_note)
+        if later_findings.sat_paid:
+            total_sat = sum(r["amount"] for r in later_findings.sat_paid)
+            later_lines.append(
+                f"Paid after year end: {len(later_findings.sat_paid)} self-assessment tax posting(s), "
+                f"Rs {total_sat:,.2f}, added to Taxes Paid (dated, on the TaxesPaid sheet).")
+        if later_findings.adv_review:
+            later_lines.append(
+                f"Advance tax dated after year end: {len(later_findings.adv_review)} posting(s) listed on the "
+                "TaxesPaid sheet for review only; not added and not in the 234C instalments.")
+        if later_findings.income_review:
+            later_lines.append(
+                f"Check: dated after year end -- {len(later_findings.income_review)} income posting(s) to review "
+                f"(late-booked kinds, or Rs {later_findings.threshold:,.0f} or more). Not in any income figure.")
+
     try:
         model = sch.build_all_schedules(
             tree, result.resolved, book, form16_data, year_key, rules, regime,
@@ -687,6 +712,7 @@ def _build_and_write_workbook(
             foreign_report=foreign_report,
             foreign_dividends_in_book=foreign_dividends_in_book,
             firm_pan=getattr(entity, "partner_firm_pan", ""),
+            later=later_findings,
         )
     except foreign_tax_engine.ForeignDoubleCountError as e:
         # ITR-06: a LOUD stop. The same foreign dividends would be counted from
@@ -724,6 +750,20 @@ def _build_and_write_workbook(
         f"written to {Path(output_path).name}.",
     ]
     lines.extend(regime_lines)
+    lines.extend(later_lines)
+    all_not_counted = model.taxes_paid.sat_in_year_not_counted
+    shaped = [r for r in all_not_counted if r.get("reason")]
+    not_counted = [r for r in all_not_counted if not r.get("reason")]
+    if shaped:
+        lines.append(
+            f"Self-assessment tax: {len(shaped)} posting(s) dated 31 March look like a year-end close, not a "
+            "payment, so they are NOT counted (listed with the reason on the TaxesPaid sheet).")
+    if not_counted:
+        lines.append(
+            f"Self-assessment tax: {len(not_counted)} posting(s), Rs {sum(r['amount'] for r in not_counted):,.2f}, "
+            "are dated inside the year before 31 March. That is normally last year's tax paid in this year, so "
+            "it is NOT counted (listed with dates on the TaxesPaid sheet). Tax is counted by payment date: "
+            "1 April to the next 31 March, plus an entry dated 31 March.")
     if model.mapping_empty:
         lines.append(
             f"{presentation.EMPTY_MAPPING_ERROR_MARKER} -- workbook written but every figure is "
@@ -1050,7 +1090,7 @@ def run(
     extra_lines = _build_and_write_workbook(
         tree, book, result, form16_data, year_key, failures, book_cross_check, output_path,
         mapping_file, entity, rules_dir, scrips_path, as26_workbook, regime_override, mapping_entries,
-        foreign_report_xlsx=foreign_report_xlsx, book_file=book_path,
+        foreign_report_xlsx=foreign_report_xlsx, book_file=book_path, entities_path=entities_path,
     )
     if extra_lines:
         # ITR-15: RED FLAG lines go to the TOP of the result (like the HELD line).

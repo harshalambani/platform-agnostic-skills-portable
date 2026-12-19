@@ -1004,6 +1004,22 @@ class TaxesPaidSchedule:
     #: blocked a completely correct workbook).
     unclassified_sections: list = field(default_factory=list)   # list[dict]:
     #: {"section", "amount", "deductor_name", "tan"}
+    #: ITR-31 Part B, read from the NEXT year's book (read only). `sat_after_year_end` is the
+    #: self-assessment tax dated after 31 March: it is ALREADY inside `self_assessment_tax` and `total`.
+    #: `advance_after_year_end` and `income_review_after_year_end` are for review only: never added to
+    #: anything, never in the 234C windows, never in any income figure.
+    later_note: str = ""
+    sat_after_year_end: list = field(default_factory=list)       # [{date, path, description, amount}]
+    #: Self-assessment tax is counted by PAYMENT date: dated 1 April to the next 31 March (the list above)
+    #: plus an entry dated exactly the filing 31 March (`sat_on_year_end`). A payment dated earlier inside
+    #: the year is normally the PREVIOUS year's tax: listed in `sat_in_year_not_counted`, never counted.
+    sat_on_year_end: list = field(default_factory=list)
+    sat_in_year_not_counted: list = field(default_factory=list)
+    #: advance-tax postings that look like a year-end close: not listed as advance tax, shown with a reason.
+    advance_close_shaped: list = field(default_factory=list)
+    advance_after_year_end: list = field(default_factory=list)   # same shape, review only
+    income_review_after_year_end: list = field(default_factory=list)   # [{date, path, description, amount, why}]
+    income_review_threshold: float = 0.0
     #: s.234C needs advance tax CUMULATIVE as at each instalment due date
     #: (15 Jun / 15 Sep / 15 Dec / 15 Mar), not the annual total -- an
     #: instalment paid late is still a deferment even though the year-end
@@ -1218,12 +1234,40 @@ def _tds_other_items(resolved: dict, node_by_guid: dict) -> tuple[list, list]:
 def build_taxes_paid(
     resolved: dict, node_by_guid: dict,
     rules: rules_engine.RulesConfig | None = None, as26_data=None,
-    book: Book | None = None, year_key: str | None = None,
+    book: Book | None = None, year_key: str | None = None, later=None,
 ) -> TaxesPaidSchedule:
     adv_signed = round(_signed_paid_tag(resolved, node_by_guid, "TAXPAID_ADV"), 2)
     adv = max(0.0, adv_signed)
     adv_year_credit = -adv_signed if adv_signed < -0.005 else 0.0
-    sat = abs(_sum_tag(resolved, node_by_guid, "TAXPAID_SAT"))
+    # ITR-31 Part B: self-assessment tax is counted by payment date (see TaxesPaidSchedule.sat_on_year_end).
+    sat_after = list(later.sat_paid) if later is not None else []
+    sat_on_year_end: list = []
+    sat_not_counted: list = []
+    if book is not None and year_key:
+        sat_guids = {g for g, leaf in resolved.items() if leaf.tag == "TAXPAID_SAT"}
+        if later is not None:
+            sat_guids |= later.sat_guids
+        y_start, y_end = fy_window(year_key)
+        for t in book.transactions:
+            if not (y_start <= t.date_posted <= y_end):
+                continue
+            shaped = _is_closing_entry(t, book, y_end)      # an unmarked manual close is never a payment
+            for sp in t.splits:
+                if sp.account_guid in sat_guids:
+                    acct = book.accounts.get(sp.account_guid)
+                    rec = {"date": t.date_posted, "path": acct.path if acct else sp.account_guid,
+                           "description": t.description, "amount": round(float(sp.value), 2)}
+                    if shaped:
+                        rec["reason"] = "looks like a year-end close, not a payment"
+                        sat_not_counted.append(rec)
+                    else:
+                        (sat_on_year_end if t.date_posted == y_end else sat_not_counted).append(rec)
+        if later is not None:
+            sat_not_counted.extend(getattr(later, "sat_close_shaped", []))
+        sat_base = sum(r["amount"] for r in sat_on_year_end)
+    else:
+        sat_base = abs(_sum_tag(resolved, node_by_guid, "TAXPAID_SAT"))   # no dated postings to go by
+    sat = round(sat_base + sum(r["amount"] for r in sat_after), 2)
     tds_sal = abs(_sum_tag(resolved, node_by_guid, "TAXPAID_TDS_SALARY"))
     tds_int = abs(_sum_tag(resolved, node_by_guid, "TAXPAID_TDS_INTEREST"))
     tds_div = abs(_sum_tag(resolved, node_by_guid, "TAXPAID_TDS_DIVIDEND"))
@@ -1324,6 +1368,13 @@ def build_taxes_paid(
         advance_tax_cumulative=adv_cumulative, advance_tax_dates_available=adv_dated,
         advance_tax_window_nets=adv_nets, advance_tax_year_credit=adv_year_credit,
         unclassified_sections=unclassified_sections,
+        later_note=(later.note if later is not None else ""),
+        sat_after_year_end=sat_after, sat_on_year_end=sat_on_year_end,
+        sat_in_year_not_counted=sorted(sat_not_counted, key=lambda r: (r["date"], r["path"])),
+        advance_after_year_end=(list(later.adv_review) if later is not None else []),
+        advance_close_shaped=(list(later.adv_close_shaped) if later is not None else []),
+        income_review_after_year_end=(list(later.income_review) if later is not None else []),
+        income_review_threshold=(later.threshold if later is not None else 0.0),
     )
 
 
@@ -1950,7 +2001,7 @@ def build_all_schedules(
     residency: str | None = None, filing_date: date | None = None,
     audit_case: bool = False, audit_case_basis: str = "",
     foreign_report=None, foreign_dividends_in_book: bool = False, firm_pan: str = "",
-    due_class: str | None = None,
+    due_class: str | None = None, later=None,
 ) -> ITRModel:
     node_by_guid = _node_by_guid(tree)
     # ITR-06: never count the same foreign dividends from the book AND the
@@ -1975,7 +2026,7 @@ def build_all_schedules(
     )
     capital_gains = build_capital_gains(resolved, node_by_guid, book, year_key, rules, scrips, fmv_tables)
     exempt_income = build_exempt_income(resolved, node_by_guid)
-    taxes_paid = build_taxes_paid(resolved, node_by_guid, rules, as26_data, book, year_key)
+    taxes_paid = build_taxes_paid(resolved, node_by_guid, rules, as26_data, book, year_key, later=later)
     unclassified = build_unclassified(tree, unmapped or [])
 
     agti_estimate = (
