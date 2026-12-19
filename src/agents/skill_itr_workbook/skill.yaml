@@ -187,7 +187,10 @@ help:
     shown with its dates under "Paid after year end"; advance tax dated after 31 March is listed for review
     only, never credited and never counted in the 234C instalments; and a "Check: dated after year end" list
     shows income postings that look late-booked (interest, dividend, partner pay, anything with TDS) or are
-    Rs 10,000 or more, for you to review. Nothing on that list changes any income figure. With no next book
+    Rs 10,000 or more, for you to review. Nothing on that list changes any income figure. A close in the NEXT year's book that
+    carries GnuCash's closing mark is left out. An entry dated 31 March that looks like a close (income or
+    expense against capital) but has no mark is never counted as self-assessment or advance tax and is not on
+    the income list; it is listed with the reason "looks like a year-end close, not a payment". With no next book
     the result says so in one line and nothing else changes.
     If an entity mapping is also supplied, resolves every leaf to a tag
     (nearest-ancestor); any unmapped account still builds the workbook,
@@ -308,7 +311,7 @@ help:
     - problem: "The year totals check reports a MISMATCH on an income or expense account."
       fix: "An earlier year was probably not closed in this book, so the balance holds more than this year's activity. Close the earlier years (Year-End Close) or use the book that has them closed."
     - problem: "A WARNING that entries dated 31 March look like a manual year-end close."
-      fix: "Entries on 31 March that move income or expense into capital, with no GnuCash closing mark, were kept (they may be real entries). If they are a manual close, income and expense read low: register the book from before the close, or close with GnuCash's Close Book so the entry carries its mark."
+      fix: "Entries on 31 March that move income or expense into capital, with no GnuCash closing mark, were kept (they may be real entries). If they are a manual close, income, expense and tax paid may read low: register the book from before the close, or close with GnuCash's Close Book so the entry carries its mark."
     - problem: "Run errors mentioning the endpoint / model."
       fix: "The LLM is used only to suggest a tag for each unmapped account. If it cannot be reached, those suggestions stop after the first failure, the run warns how many accounts got none, and the workbook is still built. Start Ollama or set an endpoint in Settings. If the run stops because the endpoint address is not allowed: http:// works only for this computer and private-network addresses, and never with an API key. Anything else needs https://. Change the Base URL in Settings."
     - problem: "The run stops with a message about a time limit or a step limit."
