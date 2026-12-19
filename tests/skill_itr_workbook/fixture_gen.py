@@ -1057,6 +1057,7 @@ LATER_ACCOUNTS = {          # key -> (name, type, parent key)
     "consulting": ("Consulting", "INCOME", "income"),
     "expense": ("Expense", "EXPENSE", "root"), "adv": ("Advance Tax", "EXPENSE", "expense"),
     "sat": ("Self Assessment Tax", "EXPENSE", "expense"),
+    "equity": ("Equity", "EQUITY", "root"), "capital": ("Capital", "EQUITY", "equity"),
     "sat_new": ("Self Assessment Tax 2", "EXPENSE", "expense"),    # no balance in the filing year
 }
 
@@ -1065,18 +1066,21 @@ def later_guid(key: str) -> str:
     return _guid("later-" + key)
 
 
-def build_later_book(after: list | None = None) -> str:
+def build_later_book(after: list | None = None, filing_extra: list | None = None) -> str:
     """A made-up book for FY 2024-25 (salary and rent every month, one interest credit, advance tax
     10 Sep 2024 Rs 3000, self-assessment tax Rs 2500 on 15 Jul 2024, Rs 2000 on 20 Mar 2025 and Rs 1500 on 31 Mar 2025) PLUS ``after``: entries dated after
     31 Mar 2025, each ``(iso_date, description, [(account key, signed value), ...])``. With ``after``
-    empty it is the filing year's book; with entries it is the next year's book (a copy plus new ones)."""
+    empty it is the filing year's book; with entries it is the next year's book (a copy plus new ones).
+    An ``after`` entry may carry a 4th item True: it then has GnuCash's closing mark. ``filing_extra`` adds
+    entries to the filing year in the same shape."""
     acc = [_gnc_account(later_guid(k), name, typ, later_guid(parent) if parent else None)
            for k, (name, typ, parent) in LATER_ACCOUNTS.items()]
     txns = []
 
-    def put(tag, day, desc, legs):
+    def put(tag, day, desc, legs, marked=False):
         txns.append(_gnc_txn(_guid("later-" + tag), day, desc, [
-            _gnc_split(_guid(f"later-{tag}-{i}"), v, v, later_guid(k)) for i, (k, v) in enumerate(legs)]))
+            _gnc_split(_guid(f"later-{tag}-{i}"), v, v, later_guid(k)) for i, (k, v) in enumerate(legs)],
+            closing_mark=marked))
 
     for m in range(4, 16):
         y, mm = (2024, m) if m <= 12 else (2025, m - 12)
@@ -1087,6 +1091,8 @@ def build_later_book(after: list | None = None) -> str:
     put("sat0", "2024-07-15", "Self assessment tax (last year's)", [("sat", 2500.0), ("bank", -2500.0)])
     put("sat1", "2025-03-20", "Self assessment tax", [("sat", 2000.0), ("bank", -2000.0)])
     put("sat2", "2025-03-31", "Self assessment tax, year-end entry", [("sat", 1500.0), ("bank", -1500.0)])
-    for i, (day, desc, legs) in enumerate(after or []):
-        put(f"after{i}", day, desc, legs)
+    for i, (day, desc, legs) in enumerate(filing_extra or []):
+        put(f"fextra{i}", day, desc, legs)
+    for i, entry in enumerate(after or []):
+        put(f"after{i}", entry[0], entry[1], entry[2], bool(len(entry) > 3 and entry[3]))
     return _gnc_document(acc, txns)

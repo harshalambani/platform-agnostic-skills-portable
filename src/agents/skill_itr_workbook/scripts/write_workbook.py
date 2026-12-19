@@ -619,7 +619,8 @@ def write_taxes_paid_sheet(wb: Workbook, tp: sch.TaxesPaidSchedule) -> dict:
 def _write_after_year_end_blocks(sw: "_SheetWriter", tp: sch.TaxesPaidSchedule) -> None:
     """ITR-31 Part B: what the next year's book shows after 31 March. Below the total, so no row above moves."""
     if not (tp.later_note or tp.sat_after_year_end or tp.advance_after_year_end
-            or tp.income_review_after_year_end or tp.sat_on_year_end or tp.sat_in_year_not_counted):
+            or tp.income_review_after_year_end or tp.sat_on_year_end or tp.sat_in_year_not_counted
+            or tp.advance_close_shaped):
         return
     sw.blank()
     sw.header("Dated after year end (from the next year's book, read only)")
@@ -632,7 +633,8 @@ def _write_after_year_end_blocks(sw: "_SheetWriter", tp: sch.TaxesPaidSchedule) 
     if tp.sat_in_year_not_counted:
         sw.header("Paid during the year: probably last year's tax, NOT counted")
         for r in tp.sat_in_year_not_counted:
-            sw.label_value(f"  {r['date'].isoformat()}  {r['path']}", r["amount"])
+            why = f"  ({r['reason']})" if r.get("reason") else ""
+            sw.label_value(f"  {r['date'].isoformat()}  {r['path']}{why}", r["amount"])
     if tp.sat_after_year_end:
         sw.header("Paid after year end -- self-assessment tax, ADDED to Taxes Paid above")
         for r in tp.sat_after_year_end:
@@ -641,6 +643,10 @@ def _write_after_year_end_blocks(sw: "_SheetWriter", tp: sch.TaxesPaidSchedule) 
         sw.header("Advance tax dated after year end -- for review, NOT added and NOT in the 234C instalments")
         for r in tp.advance_after_year_end:
             sw.label_value(f"  {r['date'].isoformat()}  {r['path']}", r["amount"])
+    if tp.advance_close_shaped:
+        sw.header("Advance-tax account, NOT listed above: looks like a year-end close, not a payment")
+        for r in tp.advance_close_shaped:
+            sw.label_value(f"  {r['date'].isoformat()}  {r['path']}  ({r['reason']})", r["amount"])
     if tp.income_review_after_year_end:
         sw.header(f"Check: dated after year end -- income postings to review (late-booked kinds, or "
                   f"Rs {tp.income_review_threshold:,.0f} or more). Nothing here is in any income figure.")

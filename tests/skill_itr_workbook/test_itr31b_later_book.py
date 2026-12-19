@@ -273,3 +273,76 @@ def test_the_sheet_lists_in_year_sat_as_not_counted_with_dates():
     text = "\n".join(str(c.value) for row in wb["TaxesPaid"].iter_rows() for c in row if c.value is not None)
     assert "Paid during the year: probably last year's tax, NOT counted" in text
     assert "2024-07-15" in text and "2025-03-20" in text
+
+
+# --- a year-end close is never a payment -------------------------------------------------------
+CLOSE_LEGS = [("sat", -1500.0), ("adv", -3000.0), ("consulting", 50000.0), ("capital", -47500.0)]
+
+
+def _registered_findings(tmp_path, after, resolved=None):
+    nxt = fg.write_book(tmp_path / "n.gnucash", fg.build_later_book(after))
+    path = _entities(tmp_path, {FY: str(tmp_path / "x.gnucash"), "2025-26": str(nxt)})
+    later, note = lb.load_later_book("SYN-IND", FY, path)
+    assert later is not None
+    return later, lb.collect(later, note, FY, resolved or _resolved())
+
+
+def test_a_marked_close_in_the_next_book_is_not_a_payment_not_advance_and_not_income(tmp_path):   # NEGATIVE
+    real = ("2025-05-10", "SAT", [("sat", 4500.0), ("bank", -4500.0)])
+    later, f = _registered_findings(tmp_path, [real, ("2026-03-31", "Close book", CLOSE_LEGS, True)])
+    assert later.closes_left_out == 1 and "left out" in f.note
+    assert [r["amount"] for r in f.sat_paid] == [4500.0]                 # the close did not cancel the payment
+    assert f.adv_review == [] and f.income_review == []
+    assert f.sat_close_shaped == [] and f.adv_close_shaped == []         # a MARKED close is dropped, not listed
+    assert _taxes(f).self_assessment_tax == 6000.0
+
+
+def test_a_marked_close_on_any_date_is_dropped(tmp_path):                  # NEGATIVE
+    later, f = _registered_findings(tmp_path, [("2025-09-30", "Marked", [("sat", -700.0), ("capital", 700.0)], True)])
+    assert f.sat_paid == [] and later.closes_left_out == 1
+
+
+def test_an_unmarked_close_shaped_credit_on_the_next_31_march_is_not_counted_and_is_listed(tmp_path):   # NEGATIVE
+    real = ("2025-05-10", "SAT", [("sat", 4500.0), ("bank", -4500.0)])
+    _, f = _registered_findings(tmp_path, [real, ("2026-03-31", "Manual close", CLOSE_LEGS)])
+    assert [r["amount"] for r in f.sat_paid] == [4500.0]
+    assert f.adv_review == [] and f.income_review == []
+    assert [(r["amount"], r["reason"]) for r in f.sat_close_shaped] == [(-1500.0, lb.CLOSE_REASON)]
+    assert [(r["amount"], r["reason"]) for r in f.adv_close_shaped] == [(-3000.0, lb.CLOSE_REASON)]
+    tp = _taxes(f)
+    assert tp.self_assessment_tax == 6000.0
+    assert [r["reason"] for r in tp.sat_in_year_not_counted if r["date"] == date(2026, 3, 31)] == [lb.CLOSE_REASON]
+    assert "year-end close" in f.note
+
+
+def test_an_unmarked_close_shaped_credit_on_the_filing_31_march_is_not_counted_and_is_listed():   # NEGATIVE
+    book = pg.parse_book_text(fg.build_later_book([], filing_extra=[
+        ("2025-03-31", "Manual close", [("sat", -1500.0), ("capital", 1500.0)])]))
+    tree = book_tree.tree_from_book(book, END)
+    nodes = {n.guid: n for n in tree.all_nodes() if n.guid}
+    tp = sch.build_taxes_paid(_resolved(), nodes, None, None, book, FY)
+    assert tp.self_assessment_tax == 1500.0                                # the real 31-March payment only
+    assert [r["amount"] for r in tp.sat_on_year_end] == [1500.0]
+    shaped = [r for r in tp.sat_in_year_not_counted if r.get("reason")]
+    assert [(r["date"], r["amount"], r["reason"]) for r in shaped] == [(END, -1500.0, lb.CLOSE_REASON)]
+
+
+def test_POSITIVE_CONTROL_a_real_31_march_payment_against_a_bank_is_still_counted(tmp_path):
+    book = pg.parse_book_text(fg.build_later_book([], filing_extra=[
+        ("2025-03-31", "Second payment", [("sat", 700.0), ("bank", -700.0)])]))
+    tree = book_tree.tree_from_book(book, END)
+    nodes = {n.guid: n for n in tree.all_nodes() if n.guid}
+    tp = sch.build_taxes_paid(_resolved(), nodes, None, None, book, FY)
+    assert tp.self_assessment_tax == 2200.0 and len(tp.sat_on_year_end) == 2
+    assert not [r for r in tp.sat_in_year_not_counted if r.get("reason")]
+
+
+def test_POSITIVE_CONTROL_a_real_payment_dated_the_next_31_march_is_counted(tmp_path):
+    _, f = _registered_findings(tmp_path, [("2026-03-31", "SAT", [("sat", 900.0), ("bank", -900.0)])])
+    assert [r["amount"] for r in f.sat_paid] == [900.0] and f.sat_close_shaped == []
+
+
+def test_the_part_a_warning_says_tax_paid_may_read_low():
+    import agent as itr_agent
+    src = Path(itr_agent.__file__).read_text(encoding="utf-8")
+    assert "income and tax paid may read low" in src

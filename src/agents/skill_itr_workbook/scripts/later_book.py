@@ -42,6 +42,7 @@ class LaterBook:
     fy: str                     # the next financial year's label, e.g. "2025-26"
     book: pg.Book
     latest: date | None         # the latest entry in it
+    closes_left_out: int = 0    # entries carrying GnuCash's closing mark, dropped on load
 
 
 def next_fy(year_key: str) -> str:
@@ -74,19 +75,38 @@ def load_later_book(entity_key: str | None, year_key: str, entities_path) -> tup
         return None, (f"Entries after {_fmt(end)}: the next year's book (FY {nfy}) is registered but the "
                       "file is not there, so nothing after year end was read.")
     try:
-        book = pg.parse_book(path)
+        book, closing = pg.parse_book_and_closing(path)
     except Exception:  # noqa: BLE001 -- unreadable is a plain line, not a failure of the run
         return None, (f"Entries after {_fmt(end)}: the next year's book (FY {nfy}) could not be read, "
                       "so nothing after year end was read.")
+    # A marked close is never a payment and never income: drop it, whatever its date, before anything reads the book.
+    kept = [t for t in book.transactions if t.guid not in closing]
+    n_closes = len(book.transactions) - len(kept)
+    book = pg.Book(accounts=book.accounts, transactions=kept)
     latest = max((t.date_posted for t in book.transactions), default=None)
-    return LaterBook(path=path, fy=nfy, book=book, latest=latest), (
-        f"Entries after {_fmt(end)}: read the next year's book ({path.name}, FY {nfy}), "
-        f"latest entry {_fmt(latest)}. Read only.")
+    line = (f"Entries after {_fmt(end)}: read the next year's book ({path.name}, FY {nfy}), "
+            f"latest entry {_fmt(latest)}. Read only.")
+    if n_closes:
+        line += (f" {n_closes} year-end closing entr{'y' if n_closes == 1 else 'ies'} (GnuCash Close Book) "
+                 "in it left out: a close is not a payment and not income.")
+    return LaterBook(path=path, fy=nfy, book=book, latest=latest, closes_left_out=n_closes), line
 
 
 # ---------------------------------------------------------------------------
 # B1: tax paid after the year end
 # ---------------------------------------------------------------------------
+
+CLOSE_REASON = "looks like a year-end close, not a payment"
+
+
+def looks_like_close(t, book: pg.Book) -> bool:
+    """An UNMARKED entry that looks like a year-end close: dated 31 March, an Income or Expense account
+    against an Equity account (the Year-End Close skill's own shape)."""
+    if not (t.date_posted.month == 3 and t.date_posted.day == 31):
+        return False
+    kinds = {book.accounts[sp.account_guid].type for sp in t.splits if sp.account_guid in book.accounts}
+    return bool(kinds & {"INCOME", "EXPENSE"}) and "EQUITY" in kinds
+
 
 def _tag_guids(resolved: dict, tag: str) -> set:
     return {g for g, leaf in resolved.items() if leaf.tag == tag}
@@ -102,12 +122,15 @@ def tagged_guids(book: pg.Book, as_of: date, entries: dict, tag: str) -> set:
 
 
 def tax_postings_after_year_end(later: LaterBook, year_key: str, resolved: dict, tag: str,
-                                guids: set | None = None) -> list[dict]:
+                                guids: set | None = None, close_shaped: bool = False) -> list[dict]:
     """Postings on the accounts tagged ``tag`` dated after the filing 31 March (and up to the next 31 March),
     from the next book. ``guids`` overrides the accounts found in ``resolved``.
 
     ``amount`` is money paid (a payment is plus, a refund or reversal is minus): the raw debit-positive
-    split value, which is the "paid" sign for every account type. Sorted by date."""
+    split value, which is the "paid" sign for every account type. Sorted by date.
+
+    An entry that looks like a year-end close is left out of the normal answer; with ``close_shaped=True``
+    only those are returned, each with a ``reason``."""
     end = pg.fy_window(year_key)[1]
     next_end = pg.fy_window(next_fy(year_key))[1]
     guids = _tag_guids(resolved, tag) if guids is None else guids
@@ -115,11 +138,16 @@ def tax_postings_after_year_end(later: LaterBook, year_key: str, resolved: dict,
     for t in later.book.transactions:
         if t.date_posted <= end or t.date_posted > next_end:
             continue
+        if looks_like_close(t, later.book) != close_shaped:
+            continue
         for sp in t.splits:
             if sp.account_guid in guids:
                 acct = later.book.accounts.get(sp.account_guid)
-                out.append({"date": t.date_posted, "path": acct.path if acct else sp.account_guid,
-                            "description": t.description, "amount": round(float(sp.value), 2)})
+                rec = {"date": t.date_posted, "path": acct.path if acct else sp.account_guid,
+                       "description": t.description, "amount": round(float(sp.value), 2)}
+                if close_shaped:
+                    rec["reason"] = CLOSE_REASON
+                out.append(rec)
     out.sort(key=lambda r: (r["date"], r["path"]))
     return out
 
@@ -152,7 +180,7 @@ def review_income_after_year_end(later: LaterBook, year_key: str, resolved: dict
     tds_guids = {g for g, leaf in resolved.items() if leaf.tag.startswith(_TDS_PREFIX)}
     out: list[dict] = []
     for t in later.book.transactions:
-        if t.date_posted <= end:
+        if t.date_posted <= end or looks_like_close(t, later.book):
             continue
         has_tds = any(sp.account_guid in tds_guids for sp in t.splits)
         for sp in t.splits:
@@ -185,6 +213,8 @@ class LaterFindings:
     income_review: list = field(default_factory=list)  # listed only
     threshold: float = REVIEW_THRESHOLD
     sat_guids: set = field(default_factory=set)       # accounts tagged self-assessment tax, incl. zero balance
+    sat_close_shaped: list = field(default_factory=list)  # close-shaped, NOT counted (carry a reason)
+    adv_close_shaped: list = field(default_factory=list)  # close-shaped, NOT listed as advance tax (reason)
 
 
 def collect(later: LaterBook | None, note: str, year_key: str, resolved: dict,
@@ -203,8 +233,16 @@ def collect(later: LaterBook | None, note: str, year_key: str, resolved: dict,
         except Exception:  # noqa: BLE001 -- said out loud below, never silent
             note += (" The mapping could not be applied to the next year's book, so only accounts that already "
                      "had a balance in the year were looked at for tax paid.")
+    sat_close = tax_postings_after_year_end(later, year_key, resolved, SAT_TAG, sat, close_shaped=True)
+    adv_close = tax_postings_after_year_end(later, year_key, resolved, ADV_TAG, adv, close_shaped=True)
+    n_shaped = sum(1 for t in later.book.transactions if looks_like_close(t, later.book)
+                   and t.date_posted > pg.fy_window(year_key)[1])
+    if n_shaped:
+        note += (f" {n_shaped} unmarked entr{'y' if n_shaped == 1 else 'ies'} dated 31 March look like a "
+                 "year-end close (income or expense against capital); not counted as tax paid and not "
+                 "listed as income.")
     return LaterFindings(
-        note=note,
+        note=note, sat_close_shaped=sat_close, adv_close_shaped=adv_close,
         sat_paid=tax_postings_after_year_end(later, year_key, resolved, SAT_TAG, sat),
         adv_review=tax_postings_after_year_end(later, year_key, resolved, ADV_TAG, adv),
         income_review=review_income_after_year_end(later, year_key, resolved),

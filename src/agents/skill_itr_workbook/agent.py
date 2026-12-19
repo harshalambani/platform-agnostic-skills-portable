@@ -427,7 +427,7 @@ def _verify_summary(
         lines.append(
             f"WARNING: {n_unmarked} entr{'y' if n_unmarked == 1 else 'ies'} dated {_fmt_date(end)} look "
             "like a manual year-end close (an income or expense account against capital) but carry no "
-            "GnuCash closing mark, so they were KEPT. If this is a manual close, income may read low."
+            "GnuCash closing mark, so they were KEPT. If this is a manual close, income and tax paid may read low."
         )
     if (end - latest).days >= LATE_LAST_ENTRY_DAYS:
         lines.append(
@@ -751,7 +751,13 @@ def _build_and_write_workbook(
     ]
     lines.extend(regime_lines)
     lines.extend(later_lines)
-    not_counted = model.taxes_paid.sat_in_year_not_counted
+    all_not_counted = model.taxes_paid.sat_in_year_not_counted
+    shaped = [r for r in all_not_counted if r.get("reason")]
+    not_counted = [r for r in all_not_counted if not r.get("reason")]
+    if shaped:
+        lines.append(
+            f"Self-assessment tax: {len(shaped)} posting(s) dated 31 March look like a year-end close, not a "
+            "payment, so they are NOT counted (listed with the reason on the TaxesPaid sheet).")
     if not_counted:
         lines.append(
             f"Self-assessment tax: {len(not_counted)} posting(s), Rs {sum(r['amount'] for r in not_counted):,.2f}, "

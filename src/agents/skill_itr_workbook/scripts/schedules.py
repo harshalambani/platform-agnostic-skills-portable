@@ -1015,6 +1015,8 @@ class TaxesPaidSchedule:
     #: the year is normally the PREVIOUS year's tax: listed in `sat_in_year_not_counted`, never counted.
     sat_on_year_end: list = field(default_factory=list)
     sat_in_year_not_counted: list = field(default_factory=list)
+    #: advance-tax postings that look like a year-end close: not listed as advance tax, shown with a reason.
+    advance_close_shaped: list = field(default_factory=list)
     advance_after_year_end: list = field(default_factory=list)   # same shape, review only
     income_review_after_year_end: list = field(default_factory=list)   # [{date, path, description, amount, why}]
     income_review_threshold: float = 0.0
@@ -1249,12 +1251,19 @@ def build_taxes_paid(
         for t in book.transactions:
             if not (y_start <= t.date_posted <= y_end):
                 continue
+            shaped = _is_closing_entry(t, book, y_end)      # an unmarked manual close is never a payment
             for sp in t.splits:
                 if sp.account_guid in sat_guids:
                     acct = book.accounts.get(sp.account_guid)
                     rec = {"date": t.date_posted, "path": acct.path if acct else sp.account_guid,
                            "description": t.description, "amount": round(float(sp.value), 2)}
-                    (sat_on_year_end if t.date_posted == y_end else sat_not_counted).append(rec)
+                    if shaped:
+                        rec["reason"] = "looks like a year-end close, not a payment"
+                        sat_not_counted.append(rec)
+                    else:
+                        (sat_on_year_end if t.date_posted == y_end else sat_not_counted).append(rec)
+        if later is not None:
+            sat_not_counted.extend(getattr(later, "sat_close_shaped", []))
         sat_base = sum(r["amount"] for r in sat_on_year_end)
     else:
         sat_base = abs(_sum_tag(resolved, node_by_guid, "TAXPAID_SAT"))   # no dated postings to go by
@@ -1363,6 +1372,7 @@ def build_taxes_paid(
         sat_after_year_end=sat_after, sat_on_year_end=sat_on_year_end,
         sat_in_year_not_counted=sorted(sat_not_counted, key=lambda r: (r["date"], r["path"])),
         advance_after_year_end=(list(later.adv_review) if later is not None else []),
+        advance_close_shaped=(list(later.adv_close_shaped) if later is not None else []),
         income_review_after_year_end=(list(later.income_review) if later is not None else []),
         income_review_threshold=(later.threshold if later is not None else 0.0),
     )
