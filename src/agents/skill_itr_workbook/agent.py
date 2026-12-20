@@ -597,6 +597,23 @@ def _resolve_regime(
     return fallback, lines
 
 
+def _confirmed_advance_pairs(entity, year_key: str | None, entities_path) -> tuple[list, list[str]]:
+    """ITR-33: the (date, amount) pairs ticked in this entity's saved Advance Tax paid list for the year
+    (Data/advance_tax/paid/), and plain lines to report. Read only; never raises. No list, or a list
+    that cannot be read, confirms nothing: held payments stay held."""
+    if not year_key or entity.key == "UNKNOWN":
+        return [], []
+    try:
+        import advance_tax_paid  # noqa: PLC0415
+        lines = advance_tax_paid.load_paid(entity.key, year_key, Path(entities_path).parent.parent)
+    except ValueError as e:
+        return [], [f"Advance Tax paid list: could not be read ({e}); advance tax outside an instalment "
+                    "window stays held."]
+    pairs = advance_tax_paid.confirmed_pairs(lines)
+    return pairs, ([f"Advance Tax paid list: {len(pairs)} payment(s) outside an instalment window "
+                    "confirmed there."] if pairs else [])
+
+
 def _build_and_write_workbook(
     tree, book, result, form16_data, year_key: str | None, failures: list, book_cross_check: list,
     output_path: str, mapping_file: str | None, entity: "configs.EntityProfile",
@@ -703,6 +720,10 @@ def _build_and_write_workbook(
                 f"Check: dated after year end -- {len(later_findings.income_review)} income posting(s) to review "
                 f"(late-booked kinds, or Rs {later_findings.threshold:,.0f} or more). Not in any income figure.")
 
+    # ITR-33: advance tax outside an instalment window counts only when ticked in the saved paid list.
+    confirmed_advance, confirmed_lines = _confirmed_advance_pairs(entity, year_key, entities_path)
+    later_lines.extend(confirmed_lines)
+
     try:
         model = sch.build_all_schedules(
             tree, result.resolved, book, form16_data, year_key, rules, regime,
@@ -712,7 +733,7 @@ def _build_and_write_workbook(
             foreign_report=foreign_report,
             foreign_dividends_in_book=foreign_dividends_in_book,
             firm_pan=getattr(entity, "partner_firm_pan", ""),
-            later=later_findings,
+            later=later_findings, confirmed_advance=confirmed_advance,
         )
     except foreign_tax_engine.ForeignDoubleCountError as e:
         # ITR-06: a LOUD stop. The same foreign dividends would be counted from

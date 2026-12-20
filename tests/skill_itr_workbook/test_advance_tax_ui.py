@@ -542,7 +542,7 @@ def _syn_advance_tax_book(tmp_path, *, account_type: str) -> Path:
     txns = [
         pay("p1", "2024-06-14", 15000.00),
         pay("p2", "2024-09-14", 20000.00),
-        pay("rev", "2024-10-01", -3000.00),        # a credit to the advance-tax account
+        pay("rev", "2024-12-10", -3000.00),        # a credit to the advance-tax account
         pay("next-year", "2025-06-14", 99999.00),   # outside this year
     ]
     path = tmp_path / f"syn_adv_{account_type.lower()}.gnucash"
@@ -575,7 +575,7 @@ def test_fill_from_book_uses_each_splits_own_sign_whatever_the_account_type(
         md, text, _state = ui_mod._handle_fill_from_book("Synthetic Individual", YEAR_KEY)
     lines = ui_mod._paid_mod().load_paid("Synthetic Individual", YEAR_KEY, data_root=str(data_root))
     assert [(x["date"], x["amount"], x["source"]) for x in lines] == [
-        ("2024-06-14", 15000.0, "book"), ("2024-09-14", 20000.0, "book"), ("2024-10-01", -3000.0, "book")]
+        ("2024-06-14", 15000.0, "book"), ("2024-09-14", 20000.0, "book"), ("2024-12-10", -3000.0, "book")]
     assert "Total paid: 32,000.00" in md           # the reversal takes the total DOWN, never up
     assert "3 line(s) now in the list" in md
     assert text == ""                              # no manual lines
@@ -599,7 +599,7 @@ def test_fill_from_book_twice_gives_the_same_list_and_never_touches_manual_lines
     manual = [(x["date"], x["amount"]) for x in second if x["source"] == "manual"]
     assert manual == [("2024-06-14", 15000.0), ("2025-01-05", 800.0)]
     book = [(x["date"], x["amount"]) for x in second if x["source"] == "book"]
-    assert book == [("2024-09-14", 20000.0), ("2024-10-01", -3000.0)]     # the duplicate is not added
+    assert book == [("2024-09-14", 20000.0), ("2024-12-10", -3000.0)]     # the duplicate is not added
     assert "Skipped, because a manual line already has the same date and amount: 2024-06-14 = 15,000.00" in md1
     assert "replacing 2 earlier book line(s)" in md2
 

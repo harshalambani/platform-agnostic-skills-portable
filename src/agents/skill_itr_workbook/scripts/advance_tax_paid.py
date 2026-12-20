@@ -19,6 +19,13 @@ Rules the module keeps:
   * Manual lines are never changed by a fill.
   * Every write goes to a temporary file in the same folder and is then
     moved over the real file in one step.
+
+ITR-33: a line may also carry "confirmed" (true/false) and "reason". Fill from
+book writes a payment dated OUTSIDE an instalment window (see
+instalment_windows.py) as a HELD line: source "book", "confirmed": false and a
+reason. A held line is not counted as advance tax anywhere until it is ticked
+(confirmed true). A missing "confirmed" reads as false, so old files load
+unchanged. Fill from book keeps a tick when it re-writes the same payment.
 """
 from __future__ import annotations
 
@@ -31,6 +38,7 @@ from datetime import date
 from pathlib import Path
 
 import advance_tax as adv
+import instalment_windows as iw
 
 PAID_VERSION = 1
 MANUAL, BOOK = "manual", "book"
@@ -75,7 +83,22 @@ def _check_line(line: dict) -> dict:
     source = line.get("source")
     if source not in (MANUAL, BOOK):
         raise ValueError(f"Unknown source {source!r} in a paid-list line.")
-    return {"date": d.isoformat(), "amount": amount, "source": source}
+    out = {"date": d.isoformat(), "amount": amount, "source": source}
+    if "confirmed" in line:
+        out["confirmed"] = bool(line["confirmed"])
+    if line.get("reason"):
+        out["reason"] = str(line["reason"])
+    return out
+
+
+def is_held(line: dict) -> bool:
+    """A payment filled from the book that lies outside an instalment window (it carries a reason)."""
+    return bool(line.get("reason")) and line.get("source") == BOOK
+
+
+def is_counted(line: dict) -> bool:
+    """True when the line counts as advance tax: every line does, except a held one that is not ticked."""
+    return (not is_held(line)) or bool(line.get("confirmed"))
 
 
 def load_paid(entity_name: str, fy: str, data_root: str | Path | None = None) -> list[dict]:
@@ -93,8 +116,56 @@ def load_paid(entity_name: str, fy: str, data_root: str | Path | None = None) ->
 
 
 def payments(entity_name: str, fy: str, data_root: str | Path | None = None) -> list[tuple]:
-    """The list as (date, signed amount) pairs, the form the estimate reads."""
-    return [(date.fromisoformat(x["date"]), x["amount"]) for x in load_paid(entity_name, fy, data_root)]
+    """The list as (date, signed amount) pairs, the form the estimate reads. A held line that is
+    not ticked is left out."""
+    return [(date.fromisoformat(x["date"]), x["amount"])
+            for x in load_paid(entity_name, fy, data_root) if is_counted(x)]
+
+
+def confirmed_pairs(lines: list[dict]) -> list[tuple]:
+    """(date, amount) of every ticked held line: what confirms a held payment in the ITR Workbook."""
+    return [(date.fromisoformat(x["date"]), x["amount"]) for x in lines if is_held(x) and x.get("confirmed")]
+
+
+def held_lines(lines: list[dict]) -> list[dict]:
+    return [x for x in lines if is_held(x)]
+
+
+def _tokens(held: list[dict]) -> list[str]:
+    """One token per held line: date, amount and the line's place among equal ones, so two equal
+    payments are two boxes."""
+    seen: dict = {}
+    out = []
+    for x in held:
+        k = (x["date"], round(x["amount"], 2))
+        n = seen.get(k, 0)
+        seen[k] = n + 1
+        out.append(f"{k[0]}|{k[1]:.2f}|{n}")
+    return out
+
+
+def held_choices(lines: list[dict]) -> tuple[list[tuple], list[str]]:
+    """((label, token) per held line, tokens of the ticked ones), for the screen's check boxes."""
+    held = held_lines(lines)
+    toks = _tokens(held)
+    choices = [(f"{x['date']}  {x['amount']:,.2f}  -- {x['reason']}", t) for x, t in zip(held, toks)]
+    return choices, [t for x, t in zip(held, toks) if x.get("confirmed")]
+
+
+def save_confirmations(
+    entity_name: str, fy: str, ticked: list[str], data_root: str | Path | None = None,
+) -> tuple[int, list[str]]:
+    """Tick exactly the held lines named in `ticked` (tokens from held_choices) and untick the rest.
+    Returns (how many are ticked, tokens that match no held line now -- ignored). Nothing else in the
+    list changes."""
+    lines = load_paid(entity_name, fy, data_root)
+    held = held_lines(lines)
+    toks = _tokens(held)
+    wanted = set(ticked or [])
+    for x, t in zip(held, toks):
+        x["confirmed"] = t in wanted
+    _write(entity_name, fy, lines, data_root)
+    return sum(1 for x in held if x["confirmed"]), sorted(wanted - set(toks))
 
 
 def _write(entity_name: str, fy: str, lines: list[dict], data_root) -> Path:
@@ -133,6 +204,8 @@ class FillResult:
     added: list = field(default_factory=list)      # book lines now in the list (date, amount)
     skipped: list = field(default_factory=list)    # book lines matching a manual line (date, amount)
     replaced: int = 0                              # earlier book lines that were swapped out
+    held: list = field(default_factory=list)       # book lines outside an instalment window (date, amount)
+    kept_ticks: int = 0                            # held lines that stayed ticked
 
 
 def fill_from_book(
@@ -148,6 +221,9 @@ def fill_from_book(
 
     result = FillResult(replaced=replaced)
     taken = list(manual)            # a manual line can excuse only ONE book line
+    fy_start_year = int(fy[:4])
+    # ITR-33: a tick survives a re-fill of the same payment (one earlier tick per payment).
+    ticks = [x for x in existing if is_held(x) and x.get("confirmed")]
     new_book: list[dict] = []
     for (d, amount) in book_lines:
         amount = round(float(amount), 2)
@@ -160,7 +236,17 @@ def fill_from_book(
             taken.remove(match)
             result.skipped.append((d, amount))
             continue
-        new_book.append({"date": d.isoformat(), "amount": amount, "source": BOOK})
+        line = {"date": d.isoformat(), "amount": amount, "source": BOOK}
+        if not iw.in_instalment_window(d, fy_start_year):
+            tick = next((t for t in ticks
+                         if t["date"] == line["date"] and abs(t["amount"] - amount) <= _AMOUNT_TOLERANCE), None)
+            if tick is not None:
+                ticks.remove(tick)
+                result.kept_ticks += 1
+            line["confirmed"] = tick is not None
+            line["reason"] = iw.HELD_REASON
+            result.held.append((d, amount))
+        new_book.append(line)
         result.added.append((d, amount))
     _write(entity_name, fy, manual + new_book, data_root)
     return result

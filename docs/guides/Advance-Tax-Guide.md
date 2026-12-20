@@ -227,7 +227,16 @@ If the entity or year is blank or cannot be used, the view and the box are clear
   Only a book registered for that exact year is used; if there is none, nothing is
   filled and the message says so. **Prefill from book** also uses only a book
   registered for that exact year; with none, it fills nothing and says so. A year
-  that has not started yet fills nothing either. (Registering the NEXT year's book on the Entities
+  that has not started yet fills nothing either. Book advance tax to its own account tagged
+  advance tax and self-assessment tax to the account tagged self-assessment. An advance-tax
+  payment dated outside an instalment window (1 to 15 June, 1 to 15 September, 1 to 15
+  December, or any day of March) is **held**: Fill from book brings it into the list marked
+  held and not ticked, and it is not counted until you tick it in the **Held (outside an
+  instalment window)** box under the manual payments and press **Save ticks**. A tick stays
+  when you fill from the book again, as long as the date and amount are the same. The ITR
+  Workbook reads the same ticks: a held payment counts there (Taxes Paid, 234A, 234B and the
+  234C instalment) only when a ticked line has the same date and amount.
+  (Registering the NEXT year's book on the Entities
   screen lets the ITR Workbook read it for tax paid and entries dated after 31 March; this screen
   does not use it.)
   Each entry counts with its own sign: a credit shows as a minus line. The year-end
