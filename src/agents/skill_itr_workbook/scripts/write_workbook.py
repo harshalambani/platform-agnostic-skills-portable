@@ -30,6 +30,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill
 
 import foreign_tax as foreign_tax_engine
+import instalment_windows as iw
 import presentation
 import rules as rules_engine
 import schedules as sch
@@ -612,8 +613,25 @@ def write_taxes_paid_sheet(wb: Workbook, tp: sch.TaxesPaidSchedule) -> dict:
     sw.cell(2, tp.total, number_format=INR_FORMAT)
     layout["total"] = f"B{sw.row}"
     sw.row += 1
+    _write_held_advance_blocks(sw, tp)
     _write_after_year_end_blocks(sw, tp)
     return layout
+
+
+def _write_held_advance_blocks(sw: "_SheetWriter", tp: sch.TaxesPaidSchedule) -> None:
+    """ITR-33: advance-tax postings outside an instalment window. Held ones are listed for review and are
+    in no figure; confirmed ones are counted. Below the total, so no row above moves."""
+    if not (tp.advance_held or tp.advance_confirmed):
+        return
+    sw.blank()
+    if tp.advance_held:
+        sw.header(f"{iw.HELD_TITLE} -- for review, NOT counted as advance tax anywhere")
+        for r in tp.advance_held:
+            sw.label_value(f"  {r['date'].isoformat()}  {r['path']}  ({r['reason']})", r["amount"])
+    if tp.advance_confirmed:
+        sw.header("Outside an instalment window, COUNTED as advance tax")
+        for r in tp.advance_confirmed:
+            sw.label_value(f"  {r['date'].isoformat()}  {r['path']}  ({r['note']})", r["amount"])
 
 
 def _write_after_year_end_blocks(sw: "_SheetWriter", tp: sch.TaxesPaidSchedule) -> None:

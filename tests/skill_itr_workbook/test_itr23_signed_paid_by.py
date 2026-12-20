@@ -28,7 +28,7 @@ import schedules as sch  # noqa: E402
 FY = "2024-25"
 P = 10000.0
 # one date inside each of the five windows of FY 2024-25 (the fifth is 16-31 Mar)
-WINDOW_DATES = ["2024-05-10", "2024-08-10", "2024-11-10", "2025-02-10", "2025-03-20"]
+WINDOW_DATES = ["2024-06-10", "2024-09-10", "2024-12-10", "2025-03-10", "2025-03-20"]
 
 
 def _book(tmp_path, entries, account_type="ASSET", name="b"):
@@ -162,7 +162,7 @@ def test_no_warning_when_no_window_nets_to_a_credit(tmp_path):
 
 
 def test_a_payment_and_its_reversal_in_the_same_window_raise_no_warning(tmp_path):
-    entries = [("2024-05-10", P), ("2024-05-20", -P), (WINDOW_DATES[1], 4000.0)]
+    entries = [("2024-06-10", P), ("2024-06-12", -P), (WINDOW_DATES[1], 4000.0)]
     book, resolved, _ = _book(tmp_path, entries)
     assert sch.advance_tax_credit_warnings(sch.advance_tax_window_nets(resolved, book, FY)) == []
     cum, _ = sch.build_advance_tax_cumulative(resolved, book, FY)

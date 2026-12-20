@@ -303,13 +303,24 @@ def _paid_view_md(entity_name: str, fy: str, lines: list) -> str:
     head = f"**Advance tax paid -- {(entity_name or '').strip()} {fy}** (shared by every estimate for this entity and year)"
     if not lines:
         return head + "\n\nNo payments in the list yet."
+    paid = _paid_mod()
     rows = ["| Date | Amount | Source |", "|---|---:|---|"]
     for x in lines:
-        rows.append(f"| {x['date']} | {x['amount']:,.2f} | {x['source']} |")
-    total = sum(x["amount"] for x in lines)
+        src = x["source"]
+        if paid.is_held(x):
+            src += " (held, ticked)" if x.get("confirmed") else " (held, not counted)"
+        rows.append(f"| {x['date']} | {x['amount']:,.2f} | {src} |")
+    total = sum(x["amount"] for x in lines if paid.is_counted(x))
+    held_open = sum(1 for x in lines if paid.is_held(x) and not x.get("confirmed"))
+    held_note = (
+        f"\n\n**{held_open} payment(s) fall outside an instalment window and are held:** they are not "
+        "in the total. They may be last year's self-assessment tax. Tick the ones that are advance "
+        "tax in the box below and press **Save ticks**." if held_open else ""
+    )
     return (
         head + "\n\n" + "\n".join(rows)
         + f"\n\n**Total paid: {total:,.2f}.** A minus line is a refund or reversal and takes the total down."
+        + held_note
     )
 
 
@@ -696,7 +707,11 @@ def _handle_compute(*values):
         paid_lines = _paid_mod().load_paid(
             input_data.entity_name, input_data.fy, data_root=str(_config_mod.data_root_dir()),
         )
+        # ITR-33: a held payment (outside an instalment window) counts only once it is ticked.
+        all_lines = paid_lines
+        paid_lines = [x for x in all_lines if _paid_mod().is_counted(x)]
         input_data.advance_tax_paid = [(datetime.date.fromisoformat(x["date"]), x["amount"]) for x in paid_lines]
+        held_open = sum(1 for x in all_lines if not _paid_mod().is_counted(x))
         pair_key = _paid_mod().paid_key(input_data.entity_name, input_data.fy)
     except ValueError as e:
         return f"Error: {e}", gr.update(interactive=False, value=None), ""
@@ -741,6 +756,8 @@ def _handle_compute(*values):
            "not used; the full-year TDS below replaces it."] if input_data.method == "last_year" else []),
         f"**Full-year TDS taken off:** {estimate.tds_full_year:,.2f}",
         _paid_so_far_md(input_data, paid_lines),
+        *([f"{held_open} advance-tax payment(s) outside an instalment window are held and not counted; "
+           "tick them in the Held box if they are advance tax."] if held_open else []),
         *_unsaved_box_warning(box_text, loaded, pair_key, paid_lines),
         *estimate.credit_warnings,
         _next_instalment_md(estimate),
@@ -899,6 +916,53 @@ def _handle_save_manual(entity_name: str, fy: str, manual_text: str, loaded=None
     return _paid_outputs(entity_name, fy, lines, "Manual payments saved.")
 
 
+def _handle_held_boxes(entity_name: str, fy: str, loaded=None):
+    """ITR-33: the check boxes for the held payments of the list the paid box was loaded for (read
+    only). Hidden when the pair is not loaded or nothing is held."""
+    hidden = gr.update(choices=[], value=[], visible=False)
+    fy = (fy or "").strip()
+    paid = _paid_mod()
+    try:
+        key = paid.paid_key(entity_name, fy)
+    except ValueError:
+        return hidden
+    if not isinstance(loaded, dict) or loaded.get("key") != key:
+        return hidden
+    try:
+        lines = paid.load_paid(entity_name, fy, data_root=str(_config_mod.data_root_dir()))
+    except ValueError:
+        return hidden
+    choices, ticked = paid.held_choices(lines)
+    return gr.update(choices=choices, value=ticked, visible=bool(choices))
+
+
+def _handle_save_ticks(entity_name: str, fy: str, ticked, loaded=None):
+    """ITR-33: save which held payments are advance tax. Only the held lines' ticks change; the manual
+    lines, the box and every other line stay as they are. Same guard as Save manual payments: it writes
+    only into the list the box was loaded for."""
+    fy = (fy or "").strip()
+    paid = _paid_mod()
+    try:
+        key = paid.paid_key(entity_name, fy)
+    except ValueError as e:
+        return f"Error: {e}", gr.update(), gr.update()
+    if not isinstance(loaded, dict) or loaded.get("key") != key:
+        return (
+            f"Nothing was saved. Show the paid list for {(entity_name or '').strip()} FY {fy} first, "
+            "then tick and save.", gr.update(), gr.update(),
+        )
+    root = str(_config_mod.data_root_dir())
+    try:
+        n, ignored = paid.save_confirmations(entity_name, fy, list(ticked or []), data_root=root)
+        lines = paid.load_paid(entity_name, fy, data_root=root)
+    except ValueError as e:
+        return f"Error: {e}", gr.update(), gr.update()
+    note = f"Ticks saved: {n} held payment(s) now count as advance tax."
+    if ignored:
+        note += f" {len(ignored)} ticked box(es) no longer match a held payment and were ignored."
+    return _paid_view_md(entity_name, fy, lines) + "\n\n" + note, gr.update(), gr.update()
+
+
 def _today() -> datetime.date:
     """Today's date. One place, so a test can pin the clock."""
     return datetime.date.today()
@@ -994,6 +1058,13 @@ def _handle_fill_from_book(entity_name: str, fy: str):
     )
     if not book_lines:
         note += " The book has no dated advance-tax entry for this year."
+    if fill.held:
+        note += (
+            f" {len(fill.held)} payment(s) are outside an instalment window (1-15 Jun, Sep, Dec, or March) "
+            "and are held, not counted: tick the ones that are advance tax in the Held box and press "
+            "Save ticks."
+            + (f" {fill.kept_ticks} earlier tick(s) kept." if fill.kept_ticks else "")
+        )
     if fill.skipped:
         note += (
             " Skipped, because a manual line already has the same date and amount: "
@@ -1446,7 +1517,10 @@ def render(container_tab=None) -> None:
     gr.Markdown(
         "### Advance tax paid (shared list for this entity and year)\n"
         "Every estimate for this entity and year reads this one list. It changes only when you press "
-        "**Save manual payments** or **Fill from book** -- never on Load, Save estimate or Compute."
+        "**Save manual payments**, **Save ticks** or **Fill from book** -- never on Load, Save estimate or Compute. "
+        "Book advance tax to the account tagged advance tax and self-assessment tax to the account tagged "
+        "self-assessment. Advance-tax payments dated outside 1-15 Jun, Sep, Dec or March are held until "
+        "you tick them in the Held box."
     )
     paid_view_md = gr.Markdown()
     advance_tax_paid_text = gr.Textbox(
@@ -1457,6 +1531,14 @@ def render(container_tab=None) -> None:
     with gr.Row():
         show_paid_btn = gr.Button("Show paid list")
         save_paid_btn = gr.Button("Save manual payments")
+    held_cb = gr.CheckboxGroup(
+        label="Held (outside an instalment window)", choices=[], value=[], visible=False,
+        info="Payments booked to the advance-tax account on a date outside 1-15 Jun, Sep, Dec and March "
+        "are not counted until ticked here (they may be last year's self-assessment tax). Tick the ones "
+        "that are advance tax, then Save ticks.",
+        interactive=True,
+    )
+    save_ticks_btn = gr.Button("Save ticks")
 
     status_md = gr.Markdown()
 
@@ -1528,7 +1610,7 @@ def render(container_tab=None) -> None:
     ).then(
         fn=_handle_show_paid_if_loaded, inputs=[entity_name, fy],
         outputs=[paid_view_md, advance_tax_paid_text, paid_loaded_state],
-    )
+    ).then(fn=_handle_held_boxes, inputs=[entity_name, fy, paid_loaded_state], outputs=[held_cb])
 
     save_btn.click(fn=_handle_save, inputs=[save_name, *form_components], outputs=[status_md])
     delete_btn.click(fn=_handle_delete, inputs=[estimate_dd], outputs=[status_md, estimate_dd])
@@ -1557,14 +1639,19 @@ def render(container_tab=None) -> None:
     )
 
     paid_outputs = [paid_view_md, advance_tax_paid_text, paid_loaded_state]
-    show_paid_btn.click(fn=_handle_show_paid, inputs=[entity_name, fy], outputs=paid_outputs)
+    held_in, held_out = [entity_name, fy, paid_loaded_state], [held_cb]
+    show_paid_btn.click(fn=_handle_show_paid, inputs=[entity_name, fy], outputs=paid_outputs).then(
+        fn=_handle_held_boxes, inputs=held_in, outputs=held_out)
     save_paid_btn.click(
         fn=_handle_save_manual, inputs=[entity_name, fy, advance_tax_paid_text, paid_loaded_state],
         outputs=paid_outputs,
-    )
+    ).then(fn=_handle_held_boxes, inputs=held_in, outputs=held_out)
     fill_paid_btn.click(
         fn=_handle_fill_from_book, inputs=[entity_name, fy], outputs=paid_outputs,
-    )
+    ).then(fn=_handle_held_boxes, inputs=held_in, outputs=held_out)
+    save_ticks_btn.click(
+        fn=_handle_save_ticks, inputs=[entity_name, fy, held_cb, paid_loaded_state], outputs=paid_outputs,
+    ).then(fn=_handle_held_boxes, inputs=held_in, outputs=held_out)
     # Picking an entity sets Status and Date of birth from its record (or back to their defaults),
     # then reloads the paid view and box for the new pair. `input` fires only for a pick by the
     # user, so Load of a saved estimate keeps that estimate's own Status and Date of birth.
@@ -1572,8 +1659,9 @@ def render(container_tab=None) -> None:
         fn=_handle_entity_pick, inputs=[entity_name], outputs=[status, dob, entity_note_md],
     ).then(
         fn=_handle_refresh_paid, inputs=[entity_name, fy, paid_loaded_state], outputs=paid_outputs,
-    )
+    ).then(fn=_handle_held_boxes, inputs=held_in, outputs=held_out)
     # The year is a drop-down (UI-58): reload the paid view and box after a pick and after a typed
     # "Other" year (not on every change), so the box never holds another pair's lines.
     for _ev in fy.year_events:
-        _ev.then(fn=_handle_refresh_paid, inputs=[entity_name, fy, paid_loaded_state], outputs=paid_outputs)
+        _ev.then(fn=_handle_refresh_paid, inputs=[entity_name, fy, paid_loaded_state], outputs=paid_outputs
+                 ).then(fn=_handle_held_boxes, inputs=held_in, outputs=held_out)

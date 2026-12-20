@@ -23,6 +23,7 @@ from pathlib import Path
 import as26 as as26_engine
 import configs
 import foreign_tax as foreign_tax_engine
+import instalment_windows as iw
 import interest_234
 import lots as lots_engine
 import parse_eguile as pe
@@ -1018,6 +1019,13 @@ class TaxesPaidSchedule:
     #: advance-tax postings that look like a year-end close: not listed as advance tax, shown with a reason.
     advance_close_shaped: list = field(default_factory=list)
     advance_after_year_end: list = field(default_factory=list)   # same shape, review only
+    #: ITR-33: advance-tax postings dated in the year but outside an instalment window. NOT counted
+    #: anywhere as advance tax (not in the total, 234A/B, nor the 234C windows) until ticked in the
+    #: saved Advance Tax paid list. [{date, path, amount, reason}], review only.
+    advance_held: list = field(default_factory=list)
+    #: The held postings a ticked paid-list line confirmed (date and amount equal): counted everywhere.
+    #: [{date, path, amount, note}].
+    advance_confirmed: list = field(default_factory=list)
     income_review_after_year_end: list = field(default_factory=list)   # [{date, path, description, amount, why}]
     income_review_threshold: float = 0.0
     #: s.234C needs advance tax CUMULATIVE as at each instalment due date
@@ -1060,7 +1068,7 @@ _ADV_DUE_LABELS = ("15 Jun", "15 Sep", "15 Dec", "15 Mar")
 
 
 def advance_tax_window_nets(
-    resolved: dict, book: Book | None, year_key: str | None,
+    resolved: dict, book: Book | None, year_key: str | None, confirmed: list | None = None,
 ) -> list[float] | None:
     """The SIGNED net of the advance-tax entries in each of the four s.234C
     windows (<=15 Jun, 16 Jun-15 Sep, 16 Sep-15 Dec, 16 Dec-15 Mar), or None
@@ -1081,13 +1089,14 @@ def advance_tax_window_nets(
         return None
     fy_start_year = fy_window(year_key)[0].year
     nets = [0.0] * 5
-    for d, amount in build_advance_tax_payments(resolved, book, year_key):
+    # ITR-33: a payment outside an instalment window is held, and counts only once confirmed.
+    for d, amount in split_advance_tax_payments(resolved, book, year_key, confirmed).counted:
         nets[quarters_engine.bucket_index(d, fy_start_year)] += amount
     return [round(x, 2) for x in nets[:4]]
 
 
 def build_advance_tax_cumulative(
-    resolved: dict, book: Book | None, year_key: str | None,
+    resolved: dict, book: Book | None, year_key: str | None, confirmed: list | None = None,
 ) -> tuple[list[float], bool]:
     """Cumulative advance tax as at each of the four s.234C instalment due
     dates, from the TAXPAID_ADV accounts' own posting dates.
@@ -1103,7 +1112,7 @@ def build_advance_tax_cumulative(
     as "nothing was paid on time". "Dated posting" means any of the four
     windows has a non-zero net.
     """
-    nets = advance_tax_window_nets(resolved, book, year_key)
+    nets = advance_tax_window_nets(resolved, book, year_key, confirmed)
     if nets is None:
         return [0.0] * 4, False
     running = 0.0
@@ -1188,6 +1197,13 @@ def build_advance_tax_payments(
     is typed as an expense). Unlike build_advance_tax_cumulative, nothing is
     taken as an absolute value, so a reversal can never look like a payment.
     """
+    return [(d, a) for d, a, _p in _advance_tax_lines(resolved, book, year_key)]
+
+
+def _advance_tax_lines(
+    resolved: dict, book: Book | None, year_key: str | None,
+) -> list[tuple[date, float, str]]:
+    """build_advance_tax_payments with the account path of each split (date, amount, path)."""
     if book is None or year_key is None:
         return []
     guids = {
@@ -1197,7 +1213,7 @@ def build_advance_tax_payments(
     if not guids:
         return []
     start, end = fy_window(year_key)
-    lines: list[tuple[date, float]] = []
+    lines: list[tuple[date, float, str]] = []
     for txn in book.transactions:
         if not (start <= txn.date_posted <= end):
             continue
@@ -1205,9 +1221,45 @@ def build_advance_tax_payments(
             continue
         for sp in txn.splits:
             if sp.account_guid in guids:
-                lines.append((txn.date_posted, round(float(sp.value), 2)))
-    lines.sort(key=lambda x: (x[0], x[1]))
+                acct = book.accounts.get(sp.account_guid)
+                lines.append((txn.date_posted, round(float(sp.value), 2), acct.path if acct else ""))
+    lines.sort(key=lambda x: (x[0], x[1], x[2]))
     return lines
+
+
+@dataclass
+class AdvanceSplit:
+    """ITR-33: the year's advance-tax postings split by the instalment-window rule."""
+    counted: list = field(default_factory=list)          # (date, amount): in a window, or held but confirmed
+    held: list = field(default_factory=list)             # (date, amount, path): outside a window, not confirmed
+    confirmed_held: list = field(default_factory=list)   # (date, amount, path): outside a window, confirmed
+
+
+def split_advance_tax_payments(
+    resolved: dict, book: Book | None, year_key: str | None, confirmed: list | None = None,
+) -> AdvanceSplit:
+    """Every dated advance-tax posting of the year, sorted into counted, held and confirmed-held.
+
+    A posting in an instalment window (instalment_windows.in_instalment_window) is counted. One
+    outside is HELD and counts only when a confirmed (date, amount) pair matches it: date equal,
+    amount within a paisa, one pair for one posting (two equal held postings need two pairs)."""
+    out = AdvanceSplit()
+    if book is None or year_key is None:
+        return out
+    fy_start_year = fy_window(year_key)[0].year
+    free = [(d, round(float(a), 2)) for d, a in (confirmed or [])]
+    for d, amount, path in _advance_tax_lines(resolved, book, year_key):
+        if iw.in_instalment_window(d, fy_start_year):
+            out.counted.append((d, amount))
+            continue
+        hit = next((c for c in free if c[0] == d and abs(c[1] - amount) <= 0.005), None)
+        if hit is not None:
+            free.remove(hit)
+            out.counted.append((d, amount))
+            out.confirmed_held.append((d, amount, path))
+        else:
+            out.held.append((d, amount, path))
+    return out
 
 
 _SECTION_RE = re.compile(r"\b(19\d[A-Z]{0,2}|206C[A-Z]{0,2})\b", re.IGNORECASE)
@@ -1235,8 +1287,13 @@ def build_taxes_paid(
     resolved: dict, node_by_guid: dict,
     rules: rules_engine.RulesConfig | None = None, as26_data=None,
     book: Book | None = None, year_key: str | None = None, later=None,
+    confirmed_advance: list | None = None,
 ) -> TaxesPaidSchedule:
-    adv_signed = round(_signed_paid_tag(resolved, node_by_guid, "TAXPAID_ADV"), 2)
+    # ITR-33: advance tax posted outside an instalment window is held (not credited) until it is
+    # confirmed; `confirmed_advance` is the (date, amount) pairs ticked in the saved paid list.
+    adv_split = split_advance_tax_payments(resolved, book, year_key, confirmed_advance)
+    held_amount = round(sum(a for _d, a, _p in adv_split.held), 2)
+    adv_signed = round(_signed_paid_tag(resolved, node_by_guid, "TAXPAID_ADV") - held_amount, 2)
     adv = max(0.0, adv_signed)
     adv_year_credit = -adv_signed if adv_signed < -0.005 else 0.0
     # ITR-31 Part B: self-assessment tax is counted by payment date (see TaxesPaidSchedule.sat_on_year_end).
@@ -1354,8 +1411,8 @@ def build_taxes_paid(
                 f"WARNING: the book has salary TDS of Rs {tds_sal:,.2f} but 26AS shows no s.192 salary TDS "
                 "behind it. If this is really another kind of TDS (for example s.194T), it is mis-tagged.")
 
-    adv_cumulative, adv_dated = build_advance_tax_cumulative(resolved, book, year_key)
-    adv_nets = advance_tax_window_nets(resolved, book, year_key)
+    adv_cumulative, adv_dated = build_advance_tax_cumulative(resolved, book, year_key, confirmed_advance)
+    adv_nets = advance_tax_window_nets(resolved, book, year_key, confirmed_advance)
 
     return TaxesPaidSchedule(
         advance_tax=adv, self_assessment_tax=sat, tds_salary=tds_sal,
@@ -1372,6 +1429,10 @@ def build_taxes_paid(
         sat_after_year_end=sat_after, sat_on_year_end=sat_on_year_end,
         sat_in_year_not_counted=sorted(sat_not_counted, key=lambda r: (r["date"], r["path"])),
         advance_after_year_end=(list(later.adv_review) if later is not None else []),
+        advance_held=[{"date": d, "path": p, "amount": a, "reason": iw.HELD_REASON}
+                      for d, a, p in adv_split.held],
+        advance_confirmed=[{"date": d, "path": p, "amount": a, "note": iw.CONFIRMED_NOTE}
+                           for d, a, p in adv_split.confirmed_held],
         advance_close_shaped=(list(later.adv_close_shaped) if later is not None else []),
         income_review_after_year_end=(list(later.income_review) if later is not None else []),
         income_review_threshold=(later.threshold if later is not None else 0.0),
@@ -2001,7 +2062,7 @@ def build_all_schedules(
     residency: str | None = None, filing_date: date | None = None,
     audit_case: bool = False, audit_case_basis: str = "",
     foreign_report=None, foreign_dividends_in_book: bool = False, firm_pan: str = "",
-    due_class: str | None = None, later=None,
+    due_class: str | None = None, later=None, confirmed_advance: list | None = None,
 ) -> ITRModel:
     node_by_guid = _node_by_guid(tree)
     # ITR-06: never count the same foreign dividends from the book AND the
@@ -2026,7 +2087,8 @@ def build_all_schedules(
     )
     capital_gains = build_capital_gains(resolved, node_by_guid, book, year_key, rules, scrips, fmv_tables)
     exempt_income = build_exempt_income(resolved, node_by_guid)
-    taxes_paid = build_taxes_paid(resolved, node_by_guid, rules, as26_data, book, year_key, later=later)
+    taxes_paid = build_taxes_paid(resolved, node_by_guid, rules, as26_data, book, year_key, later=later,
+                                  confirmed_advance=confirmed_advance)
     unclassified = build_unclassified(tree, unmapped or [])
 
     agti_estimate = (
