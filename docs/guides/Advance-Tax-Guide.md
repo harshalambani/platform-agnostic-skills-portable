@@ -242,6 +242,21 @@ If the entity or year is blank or cannot be used, the view and the box are clear
   Each entry counts with its own sign: a credit shows as a minus line. The year-end
   closing entry (dated 31 March, moving the account to Equity) is not listed; a
   payment made on 31 March from a bank account still is.
+- **Find one-off items** (under the capital gains box) reads the entity's registered book,
+  up to today and never past 31 March, and lists income postings that look like one-offs, for
+  example a bonus inside a monthly salary account. A posting is listed when it is **3 times**
+  the usual posting on that head or more, or **Rs 1,00,000** or more on an account that does
+  not post in most months (6 or more different months). Both limits can be changed in the
+  **Outlier multiple** and **Large limit** boxes, but they go back to 3 and Rs 1,00,000 each
+  time you open the screen. The items are only suggestions: none is ticked for you. Only
+  **salary, remuneration, rent and interest** are listed, the heads that have a one-off box;
+  capital gains, dividend and refund interest are not. The rent head is a net figure, but the
+  list shows gross rent postings. Tick the items that will not repeat and press **Use ticked
+  as one-off**. That saves the ticks for this entity and year and **replaces** each head's
+  one-off box with its ticked total, so pressing it again does not add twice. A head with
+  nothing ticked keeps its box as you left it, so unticking everything does not clear an
+  amount already applied: type 0 in the box. Finding again keeps the ticks whose date, account
+  and amount still match. Nothing is read from or written to the book.
 
 ### Capital gains
 

@@ -199,6 +199,11 @@ help:
     not counted anywhere (not in Taxes Paid, 234A, 234B or the 234C instalments) until you tick it in the
     Advance Tax paid list. A ticked payment with the same date and amount then counts everywhere and is
     shown as "confirmed in the Advance Tax paid list".
+    The Advance Tax screen can also suggest one-off income: "Find one-off items" lists salary, remuneration,
+    rent and interest postings that are 3 times the usual posting on that head or Rs 1,00,000 or more on an
+    account that rarely posts (both limits editable on the screen, reset each time it opens). Rent shows gross
+    postings while the rent head is net. Nothing is ticked for you; "Use ticked as one-off" replaces each
+    head's one-off box with its ticked total, and unticking everything does not clear an amount already applied.
     If an entity mapping is also supplied, resolves every leaf to a tag
     (nearest-ancestor); any unmapped account still builds the workbook,
     but the status reads "BUILT -- N REVIEW ITEM(S)", the tax is marked

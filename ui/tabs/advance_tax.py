@@ -77,6 +77,9 @@ _TYPE_RATE_LABELS = {
     "salary": "Salary TDS", "remuneration": "Partner remuneration TDS (s.194T)",
     "rent": "Rent TDS", "interest": "Interest TDS", "dividend": "Dividend TDS (s.194)",
 }
+_ONEOFF_HEADS = ("salary", "remuneration", "rent", "interest")   # = oneoff_items.HEADS
+_ONEOFF_MULTIPLE = 3.0            # = oneoff_items.ONEOFF_MULTIPLE (shown editable on the screen)
+_ONEOFF_LARGE_LIMIT = 100000.0    # = oneoff_items.ONEOFF_LARGE_LIMIT
 _HEAD_LABELS = {
     "salary": "Salary",
     "remuneration": "Remuneration + interest on capital (PGBP)",
@@ -963,6 +966,102 @@ def _handle_save_ticks(entity_name: str, fy: str, ticked, loaded=None):
     return _paid_view_md(entity_name, fy, lines) + "\n\n" + note, gr.update(), gr.update()
 
 
+def _oneoff_mod():
+    _paths.ensure_scripts("skill_itr_workbook")
+    import oneoff_items  # noqa: PLC0415
+    return oneoff_items
+
+
+_ONEOFF_HIDDEN = gr.update(choices=[], value=[], visible=False)
+
+
+def _handle_find_oneoff(entity_name: str, fy: str, multiple, limit):
+    """ITR-32: read the entity's registered book (the same read as Prefill from book: up to today, never
+    past 31 March) and list postings that look like one-offs, as suggestions. Ticks saved earlier for this
+    entity and year are put back on the items that still match; nothing else is ticked. Read only: nothing is
+    written and no box changes. Returns (check boxes, message, the pair the boxes were filled for)."""
+    fy = (fy or "").strip()
+    oo = _oneoff_mod()
+    try:
+        key = _paid_mod().paid_key(entity_name, fy)
+        entity_key = _sanitize_name(entity_name, what="Entity name")
+        multiple, limit = oo.check_settings(multiple, limit)
+    except ValueError as e:
+        return _ONEOFF_HIDDEN, f"Error: {e}", None
+    try:
+        import parse_gnucash as pg  # noqa: PLC0415
+
+        from . import _entity_book  # noqa: PLC0415
+
+        as_of, why = _book_as_of(fy)
+        if as_of is None:
+            return _ONEOFF_HIDDEN, why.replace("Nothing was filled.", "Nothing was searched."), None
+        book_path = _entity_book.resolve_for_ui(entity_key, fy)
+        if not book_path:
+            return (_ONEOFF_HIDDEN,
+                    f"No book registered for {(entity_name or '').strip()} FY {fy}, so nothing was searched. "
+                    "Register one on the Entities tab.", None)
+        book = pg.parse_book(book_path)
+        _tree, result = _tree_and_mapping(entity_key, book, as_of, keep_zero=True)
+        items = oo.find_oneoff(result.resolved, book, fy, as_of, multiple, limit)
+    except Exception as e:
+        return _ONEOFF_HIDDEN, f"Error searching the book: {e}", None
+    note_tail = ""
+    try:
+        saved = oo.load_ticks(entity_name, fy, data_root=str(_config_mod.data_root_dir()))
+    except ValueError as e:
+        saved = []
+        note_tail = f" {e} Nothing is ticked."
+    rows, ticked, kept = oo.choices(items, saved, _HEAD_LABELS)
+    msg = (f"Book read up to {_fmt_date(as_of)}: {len(items)} possible one-off item(s) found "
+           f"(a posting of {multiple:g} times the head's usual one, or {limit:,.0f} or more on an account "
+           "that does not post most months). They are suggestions only: tick the ones that will not repeat, "
+           "then press Use ticked as one-off.")
+    if kept:
+        msg += f" {kept} earlier tick(s) kept."
+    if not items:
+        msg = f"Book read up to {_fmt_date(as_of)}: no one-off item found."
+    return gr.update(choices=rows, value=ticked, visible=bool(rows)), msg + note_tail, {
+        "key": key, "entity": (entity_name or "").strip(), "fy": fy}
+
+
+def _handle_use_oneoff(entity_name: str, fy: str, ticked, found):
+    """ITR-32: save the ticks and put each head's ticked total into that head's one-off box. The box is
+    REPLACED by the sum, never added to, so pressing twice gives the same figure. A head with nothing
+    ticked keeps its box as it is. Same guard as Save manual payments: it works only for the entity and
+    year the boxes were filled for. Returns (salary, remuneration, rent, interest one-off boxes, message)."""
+    keep = tuple(gr.update() for _ in _oneoff_mod().HEADS)
+    fy = (fy or "").strip()
+    oo = _oneoff_mod()
+    try:
+        key = _paid_mod().paid_key(entity_name, fy)
+    except ValueError as e:
+        return (*keep, f"Error: {e}")
+    if not isinstance(found, dict) or found.get("key") != key:
+        return (*keep, f"Nothing was changed. Find the one-off items for {(entity_name or '').strip()} FY {fy} "
+                       "first, then tick and press the button.")
+    records, bad = [], 0
+    for tok in ticked or []:
+        rec = oo.parse_token(tok)
+        if rec is None:
+            bad += 1
+        else:
+            records.append(rec)
+    try:
+        oo.save_ticks(entity_name, fy, records, data_root=str(_config_mod.data_root_dir()))
+    except (ValueError, OSError) as e:
+        return (*keep, f"Error saving the ticks: {e}")
+    sums = oo.sums_by_head(records)
+    boxes = tuple(gr.update(value=sums[h]) if h in sums else gr.update() for h in oo.HEADS)
+    if not records:
+        return (*boxes, "Ticks saved: nothing is ticked, so no one-off box was changed.")
+    parts = ", ".join(f"{_HEAD_LABELS[h]} {sums[h]:,.2f}" for h in oo.HEADS if h in sums)
+    msg = f"Ticks saved. One-off set to: {parts}. Compute to see the estimate with them."
+    if bad:
+        msg += f" {bad} ticked box(es) could not be read and were ignored."
+    return (*boxes, msg)
+
+
 def _today() -> datetime.date:
     """Today's date. One place, so a test can pin the clock."""
     return datetime.date.today()
@@ -1540,6 +1639,28 @@ def render(container_tab=None) -> None:
     )
     save_ticks_btn = gr.Button("Save ticks")
 
+    gr.Markdown(
+        "### One-off items found in the book (suggestions)\n"
+        "**Find one-off items** reads the entity's registered book up to today and lists income postings on "
+        "salary, remuneration, rent and interest that look like one-offs: a posting that is the multiple or "
+        "more of that head's usual posting, or the large limit or more on an account that does not post most "
+        "months. Capital gains are not listed here. Nothing is ticked for you: tick the ones that will not "
+        "repeat and press **Use ticked as one-off**, which sets each head's one-off box to its ticked total "
+        "(replacing the box, so pressing twice changes nothing)."
+    )
+    with gr.Row():
+        oneoff_multiple = gr.Number(label="Outlier multiple (times the usual posting)",
+                                    value=_ONEOFF_MULTIPLE, interactive=True)
+        oneoff_limit = gr.Number(label="Large limit (Rs)", value=_ONEOFF_LARGE_LIMIT, interactive=True)
+        find_oneoff_btn = gr.Button("Find one-off items")
+    oneoff_cb = gr.CheckboxGroup(
+        label="One-off items found in the book", choices=[], value=[], visible=False, interactive=True,
+        info="date | account path | head | amount | why",
+    )
+    use_oneoff_btn = gr.Button("Use ticked as one-off")
+    oneoff_md = gr.Markdown()
+    oneoff_found_state = gr.State(None)
+
     status_md = gr.Markdown()
 
     with gr.Row():
@@ -1636,6 +1757,15 @@ def render(container_tab=None) -> None:
         fn=_handle_prefill_from_book,
         inputs=[fy, regime, status, entity_name, foreign_report_file],
         outputs=[*form_components, status_md],
+    )
+
+    find_oneoff_btn.click(
+        fn=_handle_find_oneoff, inputs=[entity_name, fy, oneoff_multiple, oneoff_limit],
+        outputs=[oneoff_cb, oneoff_md, oneoff_found_state],
+    )
+    use_oneoff_btn.click(
+        fn=_handle_use_oneoff, inputs=[entity_name, fy, oneoff_cb, oneoff_found_state],
+        outputs=[*(head_boxes[f"{h}_one_off"] for h in _ONEOFF_HEADS), oneoff_md],
     )
 
     paid_outputs = [paid_view_md, advance_tax_paid_text, paid_loaded_state]
