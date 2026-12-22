@@ -125,12 +125,13 @@ def _temp_entries() -> set:
     import tempfile
     top = tempfile.gettempdir()
     return {n for n in os.listdir(top)
-            if not n.startswith("pytest-of-") and os.path.isdir(os.path.join(top, n))}
+            if os.path.isfile(os.path.join(top, n, "settings", "config.yaml"))}
 
 
 def test_the_probe_tests_leave_nothing_new_in_the_system_temp_folder(tmp_path):   # NEGATIVE
     """DBT-08: the child process used to make a folder with mkdtemp() and never remove it, one per
-    run of the two probe tests. Scoped to these two runs: snapshot the temp folder, run both, compare."""
+    run of the two probe tests. Scoped to these two runs: snapshot the folders in the temp folder that hold settings/config.yaml (the leak's signature,
+    never opened), run both, compare."""
     before = _temp_entries()
     (tmp_path / "on").mkdir()
     (tmp_path / "off").mkdir()
