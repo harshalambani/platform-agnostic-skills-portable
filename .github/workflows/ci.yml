@@ -176,6 +176,7 @@ jobs:
           PASK_REQUIRE_PIP_AUDIT: "1"
           PIP_AUDIT_BIN: ${{ runner.temp }}/audit-venv/bin/pip-audit
         run: |
+          set -o pipefail
           "$RUNNER_TEMP/audit-venv/bin/python" -m pytest tests/test_lock_advisory_check.py -rA -q 2>&1 | tee "$RUNNER_TEMP/audit-tests.txt"
           grep -q "^PASSED .*test_real_audit_fails_on_a_known_vulnerable_pin" "$RUNNER_TEMP/audit-tests.txt"
           grep -q "^PASSED .*test_an_empty_lock_fails_the_floor" "$RUNNER_TEMP/audit-tests.txt"
