@@ -58,7 +58,6 @@ build = [
 ]
 dev = [
     "pytest>=8.0",
-    "pyflakes>=3.2",
     "ruff>=0.6",
     "reportlab>=4.0.0",   # synthetic Form16 test-fixture PDF generation (ITR Workbook, tests only)
     "xlwt>=1.3.0",         # synthetic ICICI test-fixture XLS (BIFF) generation, tests only
@@ -124,3 +123,19 @@ markers = [
 [tool.ruff]
 line-length = 100
 target-version = "py313"
+
+# DBT-06: CI runs ruff on crash-type mistakes only (the pyflakes F rules: undefined names,
+# duplicate definitions and the like). CI and a local `ruff check src ui scripts tests bundling`
+# read this one block, so they give the same answer.
+[tool.ruff.lint]
+select = ["F"]
+ignore = [
+    "F401",   # unused import: clutter, cannot crash
+    "F841",   # unused variable: clutter, cannot crash
+    "F541",   # f-string without placeholders: clutter, cannot crash
+]
+
+[tool.ruff.lint.per-file-ignores]
+# pytest fixtures are imported into a test module and then used as a parameter name,
+# which ruff reads as a redefinition: a false alarm (all 37 hits in tests/ are this).
+"tests/**" = ["F811"]
