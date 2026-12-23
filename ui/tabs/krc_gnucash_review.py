@@ -184,9 +184,10 @@ def _no_review_html(run_dir: Path) -> str:
 
 
 def _config_path() -> Path:
-    """Data/settings/krc_gnucash_config.yaml, anchored via data_root_dir() —
-    the same relative path build_krc_gnucash.py's DEFAULT_CONFIG resolves to
-    when the build subprocess's cwd is the data root."""
+    """<data root>/settings/krc_gnucash_config.yaml, anchored via data_root_dir().
+    The skill passes this same file to the build script (skill.yaml run_args
+    settings_path); the script's own DEFAULT_CONFIG is only for a hand run from
+    the project folder."""
     return _config_mod.data_root_dir() / "settings" / "krc_gnucash_config.yaml"
 
 

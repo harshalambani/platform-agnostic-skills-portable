@@ -51,6 +51,12 @@ def _book(path: Path):
         _acct("Demat Charges", "ex1", "EXPENSE", "ex"),
         _acct("Old Demat", "ex2", "EXPENSE", "ex", [("hidden", "true")]),
         _acct("Header Exp", "ex3", "EXPENSE", "ex", [("placeholder", "true")]),
+        # KRC-06: the accounts the settings below name must exist in the made-up book
+        _acct("Broker", "br", "BANK", "as"),
+        _acct("Income", "inc", "INCOME", "root", [("placeholder", "true")]),
+        _acct("SLBS", "sl", "INCOME", "inc"),
+        _acct("LTCG", "lt", "INCOME", "inc"),
+        _acct("STCG", "st", "INCOME", "inc"),
     ]
     path.write_text(f'<?xml version="1.0"?><gnc-v2 {_NS}><gnc:book version="2.0.0">'
                     + "".join(accts) + "</gnc:book></gnc-v2>", encoding="utf-8")

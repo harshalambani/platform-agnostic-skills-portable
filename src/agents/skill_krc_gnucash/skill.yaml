@@ -54,6 +54,7 @@ run_args:
   model_override: "{model_override}"
   entity: "{inputs.entity}"
   demat_expense_account: "{inputs.demat_expense_account}"
+  settings_path: "{data_root}/settings/krc_gnucash_config.yaml"
 
 output:
   type: "directory"
@@ -139,3 +140,5 @@ help:
       fix: "Open it: either a security name didn't match an account (add/rename it) or a sale lacked enough FIFO lots (check earlier purchases were imported)."
     - problem: "Capital gain looks wrong."
       fix: "Confirm the holding-period threshold and account paths in Data/settings/ match your setup."
+    - problem: "The run stops and says an account cannot be used, and nothing was written."
+      fix: "The message names each account and the settings file. Correct the path under accounts: in that file, or fix the account in GnuCash (unhide it, or create it), save and close the book, then run again."

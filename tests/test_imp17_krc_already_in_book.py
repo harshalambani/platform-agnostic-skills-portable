@@ -43,6 +43,11 @@ def _book(path: Path, txns=()):
         base._acct("ALPHA STEEL", "s1", "STOCK", "stk"),
         base._acct("Expenses", "ex", "EXPENSE", "root", [("placeholder", "true")]),
         base._acct("Demat Charges", "ex1", "EXPENSE", "ex"),
+        # KRC-06: the accounts the settings below name must exist in the made-up book
+        base._acct("Income", "inc", "INCOME", "root", [("placeholder", "true")]),
+        base._acct("SLBS", "sl", "INCOME", "inc"),
+        base._acct("LTCG", "lt", "INCOME", "inc"),
+        base._acct("STCG", "st", "INCOME", "inc"),
     ]
     path.write_text(f'<?xml version="1.0"?><gnc-v2 {base._NS} '
                     'xmlns:trn="http://www.gnucash.org/XML/trn" '
