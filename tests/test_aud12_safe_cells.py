@@ -90,6 +90,27 @@ def test_amount_pattern_runs_in_linear_time():
     assert time.perf_counter() - start < 2.0
 
 
+@pytest.mark.parametrize("text", [
+    "-5" + " " * 40000 + "x",
+    "-5" + " " * 20000 + "cr" + " " * 20000 + "x",
+    "-" + " " * 15000 + "rs" + " " * 15000 + "x",
+    "-" + "1" * 20000 + " " * 20000 + "x",
+])
+def test_amount_pattern_stays_linear_on_long_runs_of_spaces(text):
+    import time
+    start = time.perf_counter()
+    assert sc.needs_guard(text) is True
+    assert time.perf_counter() - start < 1.0
+
+
+@pytest.mark.parametrize("text, verdict", [
+    ("-5 cr", False), ("-5cr %", False), ("- 5 Dr", False), ("-5  %", False),
+    ("-5 crx", True), ("-5 c", True),
+])
+def test_amount_verdicts_are_unchanged_by_the_linear_pattern(text, verdict):
+    assert sc.needs_guard(text) is verdict
+
+
 # --------------------------------------------------------------------------- #
 # (b) same bytes as the csv module for normal rows
 # --------------------------------------------------------------------------- #
@@ -203,6 +224,8 @@ LEFT_ALONE = {
         (1, "formula workbook: the app's own formulas go through safe_cells.Formula, text through put()"),
     ("src/agents/skill_itr_workbook/scripts/write_advance_tax_workbook.py", "wb.save"):
         (1, "formula workbook: same as the ITR workbook"),
+    ("src/agents/skill_cc_transactions/scripts/create_cc_transaction_list.py", "reads.save"):
+        (1, "saves a plain text file of reads, not a workbook"),
     ("src/agents/skill_partner_comp_recon/writer.py", "wb.save"):
         (1, "formula workbook with its own text marker, pinned by test_h35_09_formula_workbook"),
 }
@@ -218,25 +241,54 @@ def _source_files():
             yield rel, p
 
 
+def _scan_source(text: str, filename: str = "x.py") -> dict[str, int]:
+    """Names of the calls and imports in one source text that go around the guard."""
+    found: dict[str, int] = {}
+
+    def add(name):
+        found[name] = found.get(name, 0) + 1
+
+    uses_openpyxl = "openpyxl" in text
+    tree = ast.parse(text, filename=filename)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == "csv":
+            if any(a.name in ("writer", "DictWriter", "reader", "DictReader") for a in node.names):
+                add("from csv import")
+        elif isinstance(node, ast.Import):
+            if any(a.name == "csv" and a.asname for a in node.names):
+                add("import csv as")
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            attr = node.func.attr
+            base = node.func.value
+            if isinstance(base, ast.Name) and f"{base.id}.{attr}" in _BAD_CALLS:
+                add(f"{base.id}.{attr}")
+            elif attr in ("to_csv", "to_excel"):
+                add(attr)
+            elif attr == "save" and uses_openpyxl:
+                add(f"{ast.unparse(base)}.save")
+    return found
+
+
 def _calls_around_the_guard():
     found: dict[tuple[str, str], int] = {}
     for rel, p in _source_files():
-        tree = ast.parse(p.read_text(encoding="utf-8"), filename=rel)
-        for node in ast.walk(tree):
-            if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
-                continue
-            attr = node.func.attr
-            base = node.func.value
-            name = None
-            if isinstance(base, ast.Name) and f"{base.id}.{attr}" in _BAD_CALLS:
-                name = f"{base.id}.{attr}"
-            elif attr in ("to_csv", "to_excel"):
-                name = attr
-            elif attr == "save" and isinstance(base, ast.Name) and base.id in ("wb", "workbook"):
-                name = f"{base.id}.save"
-            if name:
-                found[(rel, name)] = found.get((rel, name), 0) + 1
+        for name, count in _scan_source(p.read_text(encoding="utf-8"), rel).items():
+            found[(rel, name)] = count
     return found
+
+
+def test_the_scan_itself_catches_what_it_should():
+    assert _scan_source("def f(book, p):\n    book.save(p)\n") == {}          # no openpyxl: not a workbook
+    assert _scan_source("import openpyxl\ndef f(book, p):\n    book.save(p)\n") == {"book.save": 1}
+    assert _scan_source("import openpyxl\nclass A:\n    def f(self):\n        self.wb.save('x')\n") == {"self.wb.save": 1}
+    assert _scan_source("from csv import writer\n") == {"from csv import": 1}
+    assert _scan_source("from csv import DictReader, Error\n") == {"from csv import": 1}
+    assert _scan_source("import csv as c\nc.writer(f)\n") == {"import csv as": 1}
+    assert _scan_source("import csv\nw = csv.writer(f)\n") == {"csv.writer": 1}
+    assert _scan_source("df.to_csv('x')\n") == {"to_csv": 1}
+    # a clean source, and imports that cannot write or read a row, are not caught
+    assert _scan_source("import csv\nfrom csv import Error\nfrom agents import safe_cells\n"
+                        "w = safe_cells.writer(f)\n") == {}
 
 
 def test_nothing_is_written_or_read_around_the_guard():
@@ -761,3 +813,112 @@ def test_advance_tax_cell_helper_keeps_outside_text_as_text_and_app_formulas_as_
         cell = wb.active.cell(row=i, column=1)
         assert cell.data_type == "s" and cell.value == t + " note"
     assert c.data_type == "f" and c.value == "=SUM(A1:A2)"
+
+
+# --------------------------------------------------------------------------- #
+# The way back: a description read from a GnuCash book that carries the guard
+# --------------------------------------------------------------------------- #
+
+BOOK_DESC = "+UPI/EXAMPLE TRADERS/ab 12 | 3"
+GUARDED = "'" + BOOK_DESC
+BOOK_CASES = [(GUARDED, BOOK_DESC), (BOOK_DESC, BOOK_DESC), ("'tis the season", "'tis the season"),
+              ("", ""), ("plain shop", "plain shop")]
+
+
+def _bank_book(tmp_path, desc, name="b.gnucash"):
+    import gnc_book_fixture as fx
+    txn = fx.txn_xml(desc, "2025-08-01", [(fx.HDFC1, -10000), ("dining", 10000)])
+    txn = txn.replace("    <trn:description>", "    <trn:id type=\"guid\">g1</trn:id>\n    <trn:description>", 1)
+    parts = txn.split("      <trn:split>\n")        # the ITR reader wants an id on every split
+    txn = parts[0] + "".join(f"      <trn:split>\n        <split:id type=\"guid\">s{n}</split:id>\n{part}"
+                             for n, part in enumerate(parts[1:], start=1))
+    return fx.write_book(tmp_path / name, fx.standard_accounts(), [txn])
+
+
+@pytest.mark.parametrize("stored, expected", BOOK_CASES)
+def test_mapper_history_reads_the_description_without_the_guard(tmp_path, stored, expected):
+    import gnc_book_fixture as fx
+    from agents.skill_gnucash_xml_extractor import agent as ex
+    book = _bank_book(tmp_path, stored)
+    data = ex.parse_gnucash_file(book, fx.P_HDFC1)
+    descs = [m["description"] for ms in data["mappings"].values() for m in ms]
+    if expected == "":
+        assert all(d in ("", None) for d in descs)
+    else:
+        assert descs == [expected]
+
+
+@pytest.mark.parametrize("stored, expected", BOOK_CASES)
+def test_reconciler_reads_the_description_without_the_guard(tmp_path, stored, expected):
+    from agents.skill_gnucash_reconciler import agent as rec
+    book = _bank_book(tmp_path, stored)
+    data = rec.parse_gnucash_for_reconcile(book)
+    assert {t["description"] for t in data["transactions"]} == {expected}
+
+
+@pytest.mark.parametrize("stored, expected", BOOK_CASES)
+def test_itr_book_reader_reads_the_description_without_the_guard(tmp_path, stored, expected):
+    from agents.skill_itr_workbook.scripts import parse_gnucash as pg
+    book = _bank_book(tmp_path, stored)
+    assert [t.description for t in pg.parse_book(book).transactions] == [expected or None]  # empty stays as it is today (None)
+
+
+@pytest.mark.parametrize("stored, expected", BOOK_CASES)
+def test_intercompany_reader_reads_the_description_without_the_guard(tmp_path, stored, expected):
+    import gnc_book_fixture as fx
+    from agents.skill_gnucash_intercompany.scripts import reconcile_intercompany as ric
+    book = ric.load_book(_bank_book(tmp_path, stored))
+    moves = ric.extract_movements(book, {fx.HDFC1})
+    assert [m.desc for m in moves] == [expected]
+
+
+def test_mapper_prefix_match_gives_the_same_account_with_and_without_the_guard(tmp_path):
+    import gnc_book_fixture as fx
+    from agents.skill_gnucash_account_mapper import agent as mapper
+    from agents.skill_gnucash_xml_extractor import agent as ex
+    results = []
+    for i, stored in enumerate((BOOK_DESC, GUARDED)):
+        book = _bank_book(tmp_path, stored, name=f"m{i}.gnucash")
+        pairs = [m for ms in ex.parse_gnucash_file(book, fx.P_HDFC1)["mappings"].values() for m in ms]
+        match = mapper._historical_prefix_match(BOOK_DESC, pairs)
+        assert match is not None
+        results.append(match["account"])
+    assert results[0] == results[1] and results[0].endswith("Dining")
+
+
+# --------------------------------------------------------------------------- #
+# a text that starts with "=" is never left for openpyxl to turn into a formula
+# --------------------------------------------------------------------------- #
+
+EQUALS_ONLY = ["==", "=====", "= ", "=-", "=()", "=%", "="]
+
+
+@pytest.mark.parametrize("text", EQUALS_ONLY)
+def test_put_stores_a_bare_equals_text_as_text(tmp_path, text):
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    sc.put(ws["A1"], text)
+    sc.put(ws["A2"], sc.Formula("=A1"))
+    p = tmp_path / "x.xlsx"
+    wb.save(p)
+    back = openpyxl.load_workbook(p).active
+    assert back["A1"].value == text and back["A1"].data_type == "s"
+    assert back["A2"].value == "=A1" and back["A2"].data_type == "f"
+
+
+@pytest.mark.parametrize("text", EQUALS_ONLY)
+def test_save_text_workbook_stores_a_bare_equals_text_as_text(tmp_path, text):
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws["A1"] = text
+    ws["B1"] = "plain"
+    p = tmp_path / "x.xlsx"
+    sc.save_text_workbook(wb, p)
+    back = openpyxl.load_workbook(p).active
+    assert back["A1"].value == text and back["A1"].data_type == "s"
+    assert back["B1"].value == "plain"
+
+
+def test_the_csv_guard_rules_are_not_changed_by_the_workbook_rule():
+    assert sc.needs_guard("==") is False and sc.safe_cell("==") == "=="
+    assert sc.plain_cell("'==") == "'=="

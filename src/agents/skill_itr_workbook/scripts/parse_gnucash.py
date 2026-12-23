@@ -33,6 +33,7 @@ try:
         _sys.path.insert(0, str(_dbt_root))
 except Exception:  # noqa: BLE001 - never stop a script from starting
     pass
+from agents import safe_cells  # noqa: E402
 from agents.gnc_book import GncBookUnreadable, read_xml_root  # noqa: E402,F401
 
 NS = {
@@ -173,7 +174,7 @@ def _build_book(root: ET.Element) -> Book:
         date_el = txn_el.find("trn:date-posted/ts:date", NS)
         dt = datetime.strptime(date_el.text[:10], "%Y-%m-%d").date()
         desc_el = txn_el.find("trn:description", NS)
-        desc = desc_el.text if desc_el is not None else ""
+        desc = safe_cells.plain_cell(desc_el.text) if desc_el is not None else ""
         num_el = txn_el.find("trn:num", NS)
         num = num_el.text if num_el is not None and num_el.text else ""
         splits: list[Split] = []

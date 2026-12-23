@@ -48,6 +48,7 @@ try:
         _sys.path.insert(0, str(_dbt_root))
 except Exception:  # noqa: BLE001 - never stop a script from starting
     pass
+from agents import safe_cells  # noqa: E402
 from agents.gnc_book import GncBookUnreadable, read_xml_root  # noqa: E402,F401
 
 # --------------------------------------------------------------------------- #
@@ -272,7 +273,7 @@ def extract_movements(book: Book, target_guids: set[str],
         if hi and d > hi:
             continue
         desc_el = tx.find(f"{TRN}description")
-        desc = desc_el.text if desc_el is not None and desc_el.text else ""
+        desc = safe_cells.plain_cell(desc_el.text) if desc_el is not None and desc_el.text else ""
         splits = list(tx.iter(f"{TRN}split"))
         for s in splits:
             ael = s.find(f"{SPLIT}account")

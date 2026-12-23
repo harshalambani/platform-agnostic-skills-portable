@@ -22,12 +22,13 @@ import re
 from typing import Any
 
 # One single amount: optional sign, optional Rs / INR / rupee sign, digits with commas,
-# optional decimals, optional Cr / Dr, optional %. Every part is a distinct character
-# class with no overlap between neighbours, so matching runs in linear time.
+# optional decimals, optional Cr / Dr, optional %. The white space around the optional
+# Cr / Dr sits inside one optional group, so two white-space runs never stand next to
+# each other and matching runs in linear time.
 _AMOUNT = re.compile(
     r"[+-]?\s*(?:(?:rs\.?|inr|\u20b9)\s*)?"
     r"(?:[0-9][0-9,]*(?:\.[0-9]*)?|\.[0-9]+)"
-    r"\s*(?:cr|dr)?\s*%?",
+    r"(?:\s*(?:cr|dr))?\s*%?",
     re.IGNORECASE,
 )
 _TRIGGERS = ("=", "+", "-", "@")
@@ -99,6 +100,11 @@ class Formula(str):
     """Marks a text the app itself means as a formula (put stores it as a formula)."""
 
 
+def _starts_like_formula(value: Any) -> bool:
+    """openpyxl stores any text starting with "=" as a formula, whatever follows."""
+    return isinstance(value, str) and value.startswith("=")
+
+
 def _store_as_text(cell, value: str) -> None:
     cell.value = value
     cell.data_type = "s"
@@ -110,7 +116,7 @@ def put(cell, value: Any) -> None:
     guard is stored as text (value unchanged, quote prefix set)."""
     if isinstance(value, Formula):
         cell.value = str(value)
-    elif needs_guard(value):
+    elif needs_guard(value) or _starts_like_formula(value):
         _store_as_text(cell, value)
     else:
         cell.value = value
@@ -122,6 +128,7 @@ def save_text_workbook(wb, path) -> None:
     for ws in wb.worksheets:
         for row in ws.iter_rows():
             for cell in row:
-                if isinstance(cell.value, str) and needs_guard(cell.value):
+                if isinstance(cell.value, str) and (
+                        needs_guard(cell.value) or _starts_like_formula(cell.value)):
                     _store_as_text(cell, cell.value)
     wb.save(path)

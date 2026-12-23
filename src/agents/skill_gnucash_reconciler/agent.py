@@ -94,7 +94,7 @@ def parse_gnucash_for_reconcile(file_path: str, account_filter: Optional[str] = 
                     if date_elem is not None:
                         date_posted = date_elem.text
                 elif child.tag.endswith('}description'):
-                    txn_desc = child.text or ''
+                    txn_desc = safe_cells.plain_cell(child.text) or ''
                 elif child.tag.endswith('}num'):
                     # Transaction number — cheque no. or transfer reference
                     txn_num = child.text or ''
