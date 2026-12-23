@@ -114,13 +114,25 @@ def _resolve_partner_comp_tds_expense_account(entity: str, entities_path: str) -
     return str(accounts.get("tds_expense") or "")
 
 
+class _ToolList(list):
+    """The closure tools, plus the state they record (see _make_tools)."""
+
+    def __init__(self, items, state):
+        super().__init__(items)
+        self.state = state
+
+
 def _make_tools(xlsx_path: str, gnucash_path: str, output_path: str,
                 partner_comp_configured: bool = False,
                 tds_expense_account: str = "") -> list:
     """Build the closure tools that bind the file paths, so the LLM never has to
     pass a path (small local models garble long Windows paths) — it only chooses
     accounts. Defined at module scope (not nested in ``run``) so tests can
-    construct and inspect the tool schemas without invoking an LLM."""
+    construct and inspect the tool schemas without invoking an LLM.
+
+    The returned list carries `.state`: the script's own answer to the build
+    call, so run() can report a failed build without trusting the model."""
+    state: dict = {}
 
     @tool
     def build_journals() -> str:
@@ -128,9 +140,11 @@ def _make_tools(xlsx_path: str, gnucash_path: str, output_path: str,
         GnuCash file and output path are already configured. Writes and verifies
         the CSV and lists any NEEDS REVIEW deductors with their candidate
         accounts. Call this first."""
-        return T.run_build(xlsx_path, gnucash_path, output_path,
-                           partner_comp_configured=partner_comp_configured,
-                           tds_expense_account=tds_expense_account)
+        result = T.run_build(xlsx_path, gnucash_path, output_path,
+                             partner_comp_configured=partner_comp_configured,
+                             tds_expense_account=tds_expense_account)
+        state["build"] = result     # the script's own answer, not the model's
+        return result
 
     @tool
     def apply_overrides(overrides: dict | None = None) -> str:
@@ -146,7 +160,7 @@ def _make_tools(xlsx_path: str, gnucash_path: str, output_path: str,
                            partner_comp_configured=partner_comp_configured,
                            tds_expense_account=tds_expense_account)
 
-    return [build_journals, apply_overrides]
+    return _ToolList([build_journals, apply_overrides], state)
 
 
 def run(
@@ -187,6 +201,16 @@ def run(
     if _verdict == "mismatch":
         return (f"ERROR: {_why}. Pick this entity's own 26AS workbook "
                 f"(run 26AS Convert on its PDF first) -- nothing was built.")
+    # TDS-19: the entries are dated by the statement's own year, so a workbook
+    # with no valid single year stops here, before the model is started.
+    try:
+        T._BTJ.check_statement_year(Path(xlsx_path))
+    except T._BTJ.StatementYearError as e:
+        return f"ERROR: {e}"
+    except Exception:  # noqa: BLE001
+        # A workbook that cannot be opened at all is not a year problem: the
+        # build reports it, and a build that leaves no file now says so.
+        pass
     # TDS-13: drives the read-only s.194T reconciliation against the Partner
     # Comp journal's own tds_expense postings. Only resolved when this
     # entity IS configured -- an entity without partner_comp_accounts has no
@@ -197,6 +221,7 @@ def run(
         tds_expense_account = _resolve_partner_comp_tds_expense_account(entity, entities_path)
     tools = _make_tools(xlsx_path, gnucash_path, output_path,
                         partner_comp_configured, tds_expense_account)
+    state = getattr(tools, "state", None)   # the real closure tools always carry it
     agent = build_agent(tools, SYSTEM_PROMPT, config_path, model_override)
     result = agent.invoke({
         "messages": [(
@@ -212,12 +237,25 @@ def run(
     # the model's free-text narration — a small local model mislabels the counts
     # (and mistypes the filename), which contradicts the real numbers. The LLM's
     # only job was to make the apply_overrides tool calls; its prose is dropped.
+    # TDS-19: a run that left neither a journal CSV nor a review file did not
+    # build anything; say so, with the script's own reason, never "Journals built".
+    out = Path(output_path)
+    if (state is not None and not out.is_file()
+            and not out.with_name(out.stem + "-review.csv").is_file()):
+        built = state.get("build")
+        if built is None:
+            return "ERROR: nothing was built. The journal step did not run."
+        lines = [ln.strip() for ln in str(built).splitlines() if ln.strip()]
+        reason = lines[-1] if lines else "no reason was given"
+        if reason.startswith("ERROR:"):
+            reason = reason[len("ERROR:"):].strip()
+        return f"ERROR: nothing was built. {reason}"
     summary = T.final_summary(output_path, gnucash_path, xlsx_path, tds_expense_account)
     if summary:
         # TDS-15: a RED FLAG from the income-balance pre-flight withholds the
         # download panel until the user re-points or leaves out rows on Review.
         issues, _err = T.preflight_issues(output_path, gnucash_path)
-        if issues or T.nothing_to_import(output_path):
+        if issues or T.nothing_to_import(output_path) or T.no_entries(output_path):
             from agents.outputs import ReplyWithOutputs
             return ReplyWithOutputs(summary, (), withhold_primary=True)
         return summary

@@ -31,6 +31,32 @@ import build_tds_journals as _BTJ  # noqa: E402
 from agents.gnc_book import GncBookUnreadable, read_xml_root  # noqa: E402
 
 
+def _today():
+    """Today's date, in one place so tests can replace it. Used only for the
+    "this year is not over" note in final_summary()."""
+    import datetime
+    return datetime.date.today()
+
+
+def _dated_line(posted: dict) -> str:
+    """"- Entries dated 31 Mar 2026 (FY 2025-26)" from the posted sidecar, or ""
+    when an older sidecar has no date. When that day is still ahead, a note says
+    the statement can still change."""
+    import datetime
+    fy = str(posted.get("fy") or "").strip()
+    iso = str(posted.get("journal_date") or "").strip()
+    if not fy or not iso:
+        return ""
+    try:
+        d = datetime.date.fromisoformat(iso)
+    except ValueError:
+        return ""
+    line = f"- Entries dated {d.day} {d.strftime('%b')} {d.year} (FY {fy})"
+    if d > _today():
+        line += ": this year is not over, so the statement can still change"
+    return line
+
+
 def _run_script(args: list[str]) -> str:
     result = subprocess.run(
         [sys.executable, str(SCRIPT), *args],
@@ -247,6 +273,30 @@ def nothing_to_import(output_path: str) -> bool:
     return bool(posted_info(output_path).get("nothing_to_import"))
 
 
+def no_entries(output_path: str) -> bool:
+    """True when the build found no TDS, 15G/15H or TCS entry in the workbook."""
+    return bool(posted_info(output_path).get("no_entries"))
+
+
+def _reco_line(xlsx_path: str, gnucash_path: str, tds_expense_account: str) -> str:
+    """The read-only s.194T reconciliation line, or "" when there is none."""
+    if not (xlsx_path and tds_expense_account):
+        return ""
+    try:
+        reco = _BTJ.reconcile_s194t(Path(xlsx_path), Path(gnucash_path),
+                                    tds_expense_account)
+    except Exception as e:
+        reco = _BTJ.S194TReco(
+            applicable=True, status="VARIANCE",
+            message=f"could not complete the s.194T reconciliation: {e}",
+        )
+    if reco is None:
+        return ""
+    marker = "*** " if reco.loud else ""
+    return (f"- {marker}s.194T reconciliation (26AS vs Partner "
+            f"Comp journal): {reco.status} -- {reco.message}")
+
+
 def final_summary(output_path: str, gnucash_path: str = "",
                   xlsx_path: str = "", tds_expense_account: str = "") -> str:
     """The single authoritative summary shown to the user, computed from the
@@ -280,6 +330,18 @@ def final_summary(output_path: str, gnucash_path: str = "",
     if posted.get("already_posted"):
         lines.append("- ALREADY POSTED (left out of the import file): "
                      + ", ".join(posted["already_posted"]))
+    if posted.get("no_entries"):
+        # TDS-19: a workbook with no entry in Part I, II or VI. Nothing was
+        # built, and that must read as such: a nil statement and a conversion
+        # that caught nothing both show here.
+        lines.append(
+            f"**Nothing to journal**: this statement (FY {posted.get('fy') or '?'}) "
+            "has no TDS, 15G/15H or TCS entries. No CSV was written. If the PDF "
+            "does show entries, run 26AS Convert again and check the workbook.")
+        reco_line = _reco_line(xlsx_path, gnucash_path, tds_expense_account)
+        if reco_line:
+            lines.append(reco_line)
+        return "\n".join(lines)
     # TDS-15: RED FLAGs go at the very TOP, before any count.
     pf_issues, pf_error = preflight_issues(output_path, gnucash_path)
     for rf in _BTJ.format_preflight(pf_issues):
@@ -288,6 +350,9 @@ def final_summary(output_path: str, gnucash_path: str = "",
         lines.append("- NOT CHECKED - income-account balance pre-flight did not run: "
                      + pf_error)
     lines.append("**Journals built**")
+    dated = _dated_line(posted)
+    if dated:
+        lines.append(dated)
 
     if review.is_file():
         with review.open(newline="", encoding="utf-8") as f:
@@ -343,19 +408,9 @@ def final_summary(output_path: str, gnucash_path: str = "",
         lines.append("- Accounts to create in GnuCash before import: "
                      + (", ".join(missing) if missing else "none"))
 
-    if xlsx_path and tds_expense_account:
-        try:
-            reco = _BTJ.reconcile_s194t(Path(xlsx_path), Path(gnucash_path),
-                                        tds_expense_account)
-        except Exception as e:
-            reco = _BTJ.S194TReco(
-                applicable=True, status="VARIANCE",
-                message=f"could not complete the s.194T reconciliation: {e}",
-            )
-        if reco is not None:
-            marker = "*** " if reco.loud else ""
-            lines.append(f"- {marker}s.194T reconciliation (26AS vs Partner "
-                         f"Comp journal): {reco.status} -- {reco.message}")
+    reco_line = _reco_line(xlsx_path, gnucash_path, tds_expense_account)
+    if reco_line:
+        lines.append(reco_line)
 
     return "\n".join(lines)
 

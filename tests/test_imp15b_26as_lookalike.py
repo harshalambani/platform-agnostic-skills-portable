@@ -41,7 +41,7 @@ def _hand_booked(tmp_path, by, tid, date, name="b.gnucash"):
 
 def test_same_date_and_amounts_without_the_num_is_kept_and_flagged(tmp_path):
     x, by = _first_run(tmp_path, [Z1])
-    book = _hand_booked(tmp_path, by, ID1, m.journal_date())
+    book = _hand_booked(tmp_path, by, ID1, m.journal_date("2025-26"))
     out = tmp_path / "out.csv"
     stats = m.run(x, book, out)
     assert [i["id"] for i in stats["possibly_posted"]] == [ID1]
@@ -52,7 +52,7 @@ def test_same_date_and_amounts_without_the_num_is_kept_and_flagged(tmp_path):
 
 def test_the_flag_reaches_the_summary_and_never_shows_an_amount(tmp_path):
     x, by = _first_run(tmp_path, [Z1])
-    book = _hand_booked(tmp_path, by, ID1, m.journal_date())
+    book = _hand_booked(tmp_path, by, ID1, m.journal_date("2025-26"))
     out = tmp_path / "out.csv"
     m.run(x, book, out)
     from agents.skill_26as_journal import tools as tl
@@ -72,14 +72,14 @@ def test_a_different_date_is_not_flagged(tmp_path):
 def test_different_amounts_are_not_flagged(tmp_path):
     x, by = _first_run(tmp_path, [Z1])
     other = [(a, v * 2) for a, v in by[ID1]]
-    book = _dated(_book(tmp_path / "b.gnucash", [("", other)]), [m.journal_date()])
+    book = _dated(_book(tmp_path / "b.gnucash", [("", other)]), [m.journal_date("2025-26")])
     stats = m.run(x, book, tmp_path / "out.csv")
     assert stats["possibly_posted"] == []                    # NEGATIVE: wrong amounts
 
 
 def test_a_num_hit_is_not_also_flagged_as_a_lookalike(tmp_path):
     x, by = _first_run(tmp_path, [Z1])
-    book = _dated(_book(tmp_path / "b.gnucash", [(ID1, by[ID1])]), [m.journal_date()])
+    book = _dated(_book(tmp_path / "b.gnucash", [(ID1, by[ID1])]), [m.journal_date("2025-26")])
     stats = m.run(x, book, tmp_path / "out.csv")
     assert stats["already_posted"] == [ID1]
     assert stats["possibly_posted"] == []                    # NEGATIVE: claimed by Num once
