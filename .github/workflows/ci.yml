@@ -216,6 +216,7 @@ jobs:
           PASK_REQUIRE_RUFF: "1"
           RUFF_BIN: ${{ runner.temp }}/ruff-venv/bin/ruff
         run: |
+          set -o pipefail
           "$RUNNER_TEMP/ruff-venv/bin/python" -m pytest tests/test_dbt06_lint_step.py -rA -q 2>&1 | tee "$RUNNER_TEMP/lint-tests.txt"
           grep -q "^PASSED .*test_an_undefined_name_fails_the_lint" "$RUNNER_TEMP/lint-tests.txt"
           grep -q "^PASSED .*test_a_duplicate_definition_outside_tests_fails_the_lint" "$RUNNER_TEMP/lint-tests.txt"

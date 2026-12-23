@@ -67,6 +67,16 @@ def test_NEGATIVE_the_lint_steps_have_no_tolerance():
         assert "set +e" not in step
 
 
+def test_NEGATIVE_the_proof_step_has_pipefail_before_the_pytest_line():
+    """pytest is piped into tee; without pipefail a failed test would leave the step green."""
+    step = _step(_lint_job_text(), "The lint fails on an undefined name (and the guard tests ran)")
+    lines = [ln.strip() for ln in step.splitlines()]
+    pipefail = [i for i, ln in enumerate(lines) if ln == "set -o pipefail"]
+    pytest_line = [i for i, ln in enumerate(lines) if "-m pytest" in ln]
+    assert len(pipefail) == 1 and len(pytest_line) == 1
+    assert pipefail[0] < pytest_line[0]
+
+
 def test_the_proof_step_cannot_skip_in_ci():
     step = _step(_lint_job_text(), "The lint fails on an undefined name (and the guard tests ran)")
     assert 'PASK_REQUIRE_RUFF: "1"' in step and "RUFF_BIN" in step
