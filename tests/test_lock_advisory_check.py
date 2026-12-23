@@ -284,8 +284,9 @@ _PIPE = re.compile(r"(?<!\|)\|(?!\|)")
 
 
 def _run_blocks(text: str):
-    """Yield (step name, [logical lines]) for each `run:` block. A trailing
-    backslash joins a line to the next one; whole-line comments are dropped."""
+    """Yield (step name, [logical lines], one_line) for each `run:` step. A trailing
+    backslash joins a line to the next one; whole-line comments are dropped. A
+    one-line `run: <command>` is read as a block of one line (one_line=True)."""
     lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     name = ""
     i = 0
@@ -313,8 +314,11 @@ def _run_blocks(text: str):
                 cur = ""
             if cur and not cur.startswith("#"):
                 logical.append(cur)
-            yield name, logical
+            yield name, logical, False
             continue
+        m = re.match(r"^\s*(?:-\s+)?run:\s*([^|>\s].*)$", lines[i])
+        if m and not m.group(1).startswith("#"):
+            yield name, [m.group(1).strip()], True
         i += 1
 
 
@@ -322,10 +326,10 @@ def _piped_pytest_steps(text: str):
     """Return [(step name, has_pipefail_before_the_pytest_line)] for every step
     whose run block pipes a `-m pytest` command into another command."""
     found = []
-    for name, logical in _run_blocks(text):
+    for name, logical, one_line in _run_blocks(text):
         pipefail_seen = False
         for ln in logical:
-            if _PIPEFAIL.match(ln):
+            if not one_line and _PIPEFAIL.match(ln):
                 pipefail_seen = True
                 continue
             if "-m pytest" in ln:
@@ -395,3 +399,21 @@ def test_the_pipefail_guard_catches_a_continued_pytest_command_that_is_piped():
 
 def test_the_pipefail_guard_reads_crlf_text():
     assert _piped_pytest_steps(_step(_PIPED).replace("\n", "\r\n")) == [("S", False)]
+
+
+def test_the_pipefail_guard_catches_a_piped_one_line_run_in_both_forms():
+    cmd = "python -m pytest t.py -q | tee out.txt"
+    named = "    steps:\n      - name: S\n        run: " + cmd + "\n"
+    dash = "    steps:\n      - name: S\n        run: x\n      - run: " + cmd + "\n"
+    assert _piped_pytest_steps(named) == [("S", False)]
+    assert _piped_pytest_steps(dash) == [("S", False)]
+    # even with a pipefail in the same line: a one-line step must become a block
+    both = "    steps:\n      - name: S\n        run: set -o pipefail; " + cmd + "\n"
+    assert _piped_pytest_steps(both) == [("S", False)]
+
+
+def test_the_pipefail_guard_does_not_flag_a_one_line_run_without_a_pipe():
+    one = "    steps:\n      - name: S\n        run: python -m pytest t.py -q\n"
+    other = "    steps:\n      - name: S\n        run: echo a | cat\n"
+    assert _piped_pytest_steps(one) == []
+    assert _piped_pytest_steps(other) == []
