@@ -137,10 +137,29 @@ def _dep12_ids_may_stay(lock_text: str) -> bool:
     return bool(ver) and ver <= DEP12_LAST_AFFECTED_ORJSON
 
 
-def test_the_tracked_ignore_list_holds_only_the_reviewed_orjson_ids():
+# DEP-14: the one pillow advisory (ImageMath, GHSA-rr9w-vmjp-9cg9) with no fixed release.
+# It may stay only while the lock's pillow is 13.0.0 or older.
+DEP14_PILLOW_IDS = ["CVE-2026-137940"]
+DEP14_LAST_AFFECTED_PILLOW = (13, 0, 0)
+
+
+def _pillow_version(lock_text: str) -> tuple:
+    for line in lock_text.splitlines():
+        if line.startswith("pillow=="):
+            ver = line.split("==", 1)[1].split()[0].rstrip("\\").strip()
+            return tuple(int(x) for x in ver.split(".")[:3])
+    return ()
+
+
+def _dep14_ids_may_stay(lock_text: str) -> bool:
+    ver = _pillow_version(lock_text)
+    return bool(ver) and ver <= DEP14_LAST_AFFECTED_PILLOW
+
+
+def test_the_tracked_ignore_list_holds_only_the_reviewed_ids():
     text = (ROOT / ".github" / "pip-audit-ignore.txt").read_text(encoding="utf-8")
-    assert sorted(lac.read_ignore_ids(text)) == DEP12_ORJSON_IDS
-    for i in DEP12_ORJSON_IDS:  # each entry carries its reason
+    assert sorted(lac.read_ignore_ids(text)) == sorted(DEP12_ORJSON_IDS + DEP14_PILLOW_IDS)
+    for i in DEP12_ORJSON_IDS + DEP14_PILLOW_IDS:  # each entry carries its reason
         line = next(ln for ln in text.splitlines() if ln.startswith(i))
         assert "#" in line and line.split("#", 1)[1].strip()
 
@@ -150,6 +169,33 @@ def test_the_orjson_ids_must_go_once_the_lock_moves_past_the_affected_versions()
     assert _dep12_ids_may_stay(lock), (
         f"the lock pins orjson {_orjson_version(lock) or 'nothing'}: check the advisories "
         "and remove the DEP-12 ids from .github/pip-audit-ignore.txt")
+
+
+def test_the_pillow_id_must_go_once_the_lock_moves_past_the_affected_version():
+    lock = (ROOT / "requirements-lock.txt").read_text(encoding="utf-8")
+    assert _dep14_ids_may_stay(lock), (
+        f"the lock pins pillow {_pillow_version(lock) or 'nothing'}: check the advisory "
+        "and remove the DEP-14 id from .github/pip-audit-ignore.txt")
+
+
+@pytest.mark.parametrize("lock_text", [
+    "pillow==13.0.1 \\\n    --hash=sha256:aa\n",
+    "pillow==14.0.0 \\\n    --hash=sha256:aa\n",
+    "requests==2.0.0 \\\n    --hash=sha256:aa\n",
+])
+def test_the_version_check_refuses_a_newer_or_missing_pillow(lock_text):
+    assert not _dep14_ids_may_stay(lock_text)
+
+
+def test_the_version_check_allows_the_affected_pillow():
+    assert _dep14_ids_may_stay("pillow==13.0.0 \\\n    --hash=sha256:aa\n")
+    assert _dep14_ids_may_stay("pillow==12.9.0 \\\n    --hash=sha256:aa\n")
+
+
+def test_an_extra_unreviewed_id_in_the_ignore_file_is_not_accepted():   # NEGATIVE
+    text = (ROOT / ".github" / "pip-audit-ignore.txt").read_text(encoding="utf-8")
+    extra = text + "GHSA-zzzz-0000-0000  # not reviewed\n"
+    assert sorted(lac.read_ignore_ids(extra)) != sorted(DEP12_ORJSON_IDS + DEP14_PILLOW_IDS)
 
 
 @pytest.mark.parametrize("lock_text", [

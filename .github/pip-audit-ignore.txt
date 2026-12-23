@@ -8,3 +8,7 @@ PYSEC-2026-4403  # orjson: no fixed release yet (DEP-12)
 PYSEC-2026-4404  # orjson: no fixed release yet (DEP-12)
 PYSEC-2026-4405  # orjson: no fixed release yet (DEP-12)
 PYSEC-2026-4406  # orjson: no fixed release yet (DEP-12)
+# DEP-14 (23 Dec 2026): pillow ImageMath advisory (GHSA-rr9w-vmjp-9cg9) with no fixed release
+# (13.0.0, the locked version, is the last affected). The app never uses ImageMath. Remove the
+# entry as soon as a fixed pillow ships; tests fail once the lock's pillow moves past 13.0.0.
+CVE-2026-137940  # pillow: no fixed release yet (DEP-14)
