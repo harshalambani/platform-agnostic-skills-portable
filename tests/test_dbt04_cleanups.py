@@ -95,7 +95,7 @@ import ui.webui  # starts the early probe thread, as importing it always does
 import pytest
 from scripted_llm import ScriptedLLM
 mp = pytest.MonkeyPatch()
-h = ScriptedLLM(mp, Path(tempfile.mkdtemp()))
+h = ScriptedLLM(mp, Path(sys.argv[2]))
 for th in threading.enumerate():
     if th.name == "health-prime":
         th.join(timeout=3)
@@ -108,15 +108,37 @@ os._exit(0)
 def _guard_attempts(tmp_path, flag: bool) -> int:
     script = tmp_path / "child.py"
     script.write_text(_CHILD, encoding="utf-8")
+    scratch = tmp_path / "llm-scratch"
+    scratch.mkdir(exist_ok=True)
     env = dict(os.environ, PYTHONPATH="")
     env.pop("PASK_NO_BACKGROUND_PROBE", None)
     if flag:
         env["PASK_NO_BACKGROUND_PROBE"] = "1"
-    cp = subprocess.run([sys.executable, str(script), str(ROOT)], env=env, capture_output=True,
+    cp = subprocess.run([sys.executable, str(script), str(ROOT), str(scratch)], env=env, capture_output=True,
                         text=True, timeout=240, cwd=str(tmp_path), stdin=subprocess.DEVNULL)
     lines = [l for l in cp.stdout.splitlines() if l.startswith("ATTEMPTS ")]
     assert lines, cp.stdout[-1000:] + cp.stderr[-1000:]
     return int(lines[-1].split()[1])
+
+
+def _temp_entries() -> set:
+    import tempfile
+    top = tempfile.gettempdir()
+    return {n for n in os.listdir(top)
+            if os.path.isfile(os.path.join(top, n, "settings", "config.yaml"))}
+
+
+def test_the_probe_tests_leave_nothing_new_in_the_system_temp_folder(tmp_path):   # NEGATIVE
+    """DBT-08: the child process used to make a folder with mkdtemp() and never remove it, one per
+    run of the two probe tests. Scoped to these two runs: snapshot the folders in the temp folder that hold settings/config.yaml (the leak's signature,
+    never opened), run both, compare."""
+    before = _temp_entries()
+    (tmp_path / "on").mkdir()
+    (tmp_path / "off").mkdir()
+    _guard_attempts(tmp_path / "on", flag=True)
+    _guard_attempts(tmp_path / "off", flag=False)
+    left = _temp_entries() - before
+    assert not left, f"left in the system temp folder: {sorted(left)}"
 
 
 def test_with_the_switch_on_a_configured_endpoint_is_not_probed_during_a_guarded_test(tmp_path):   # NEGATIVE
