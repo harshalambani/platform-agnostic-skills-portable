@@ -44,6 +44,12 @@ CI does the same on Linux, minus pywebview and pythonnet, which need a
 desktop (`scripts/ci_lock_subset.py`). Run the tests with this environment's
 python: `cd src`, then `..\.venv\Scripts\python.exe -m pytest ..\tests\`.
 
+CI also checks the code for crash-type mistakes with ruff (pinned to 0.17.8, in its
+own venv, not in the lock). To run the same check: install `ruff==0.17.8` in a
+throwaway venv and, from the repository root, run
+`ruff check src ui scripts tests bundling`. The rule choice is in `pyproject.toml`
+under `[tool.ruff.lint]`.
+
 ## Source-mode development
 
 This is the fastest feedback loop — no freeze step, changes take effect

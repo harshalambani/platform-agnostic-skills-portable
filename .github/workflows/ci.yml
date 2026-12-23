@@ -197,6 +197,31 @@ jobs:
         with:
           python-version: "3.13"
 
+      # DBT-06: crash-type mistakes only (the pyflakes F rules; the rule choice lives in
+      # pyproject.toml [tool.ruff.lint], so a local `ruff check` gives the same answer).
+      # ruff has its own venv, pinned to one exact version, and is not in the lock or in
+      # the test environment.
+      - name: Lint (crash-type mistakes)
+        run: |
+          python -m venv "$RUNNER_TEMP/ruff-venv"
+          "$RUNNER_TEMP/ruff-venv/bin/pip" install --quiet ruff==0.17.8 pytest
+          "$RUNNER_TEMP/ruff-venv/bin/ruff" --version
+          "$RUNNER_TEMP/ruff-venv/bin/ruff" check --no-cache src ui scripts tests bundling
+
+      # Proof that the lint bites: an undefined name fails, an unused import passes, a
+      # duplicate definition outside tests/ fails. PASK_REQUIRE_RUFF=1 turns a skip into a
+      # failure here.
+      - name: The lint fails on an undefined name (and the guard tests ran)
+        env:
+          PASK_REQUIRE_RUFF: "1"
+          RUFF_BIN: ${{ runner.temp }}/ruff-venv/bin/ruff
+        run: |
+          set -o pipefail
+          "$RUNNER_TEMP/ruff-venv/bin/python" -m pytest tests/test_dbt06_lint_step.py -rA -q 2>&1 | tee "$RUNNER_TEMP/lint-tests.txt"
+          grep -q "^PASSED .*test_an_undefined_name_fails_the_lint" "$RUNNER_TEMP/lint-tests.txt"
+          grep -q "^PASSED .*test_a_duplicate_definition_outside_tests_fails_the_lint" "$RUNNER_TEMP/lint-tests.txt"
+          if grep -q "^SKIPPED" "$RUNNER_TEMP/lint-tests.txt"; then echo "::error::a test was skipped"; exit 1; fi
+
       - name: Install test dependencies
         run: |
           # Installs from the LOCK, not from requirements.txt, so the versions
