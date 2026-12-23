@@ -22,7 +22,6 @@ the Date / Transaction ID / Number / Description repeated on every split row.
 """
 from __future__ import annotations
 
-import csv
 import re
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -38,6 +37,7 @@ try:
         _sys.path.insert(0, str(_dbt_root))
 except Exception:  # noqa: BLE001 - never stop a script from starting
     pass
+from agents import safe_cells  # noqa: E402
 
 HEADERS = ["Date", "Transaction ID", "Number", "Description", "Account", "Amount", "Currency"]
 CURRENCY = "INR"
@@ -251,7 +251,7 @@ def write_csv(rows: list, out_path) -> None:
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with out_path.open("w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=HEADERS)
+        w = safe_cells.DictWriter(f, fieldnames=HEADERS)
         w.writeheader()
         w.writerows(rows)
 

@@ -15,11 +15,11 @@ canonical schema, not the arithmetic.
 """
 from __future__ import annotations
 
-import csv
 import json
 import logging
 from pathlib import Path
 
+from agents import safe_cells
 from agents import balance_utils
 from agents.bank_contract import BalanceCheck
 
@@ -122,7 +122,7 @@ def write_canonical_csv(rows: list[dict], output_path: str | Path) -> Path:
     output_path = Path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     with open(output_path, "w", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(f, fieldnames=list(CANONICAL_FIELDS))
+        writer = safe_cells.DictWriter(f, fieldnames=list(CANONICAL_FIELDS))
         writer.writeheader()
         writer.writerows(rows)
     return output_path

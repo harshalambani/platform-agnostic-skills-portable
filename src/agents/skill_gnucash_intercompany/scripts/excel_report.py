@@ -11,6 +11,7 @@ Sheets:
 """
 from __future__ import annotations
 
+from agents import safe_cells
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
@@ -191,5 +192,5 @@ def write_workbook(result: dict, out_path: str) -> str:
                       result["a_exc"], result["a_suggestions"], a_owner, b_owner)
     _exceptions_sheet(wb.create_sheet(f"Exceptions {b_owner.split()[0]}"),
                       result["b_exc"], result["b_suggestions"], b_owner, a_owner)
-    wb.save(out_path)
+    safe_cells.save_text_workbook(wb, out_path)
     return out_path

@@ -16,6 +16,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date
 
+from agents import safe_cells
 from . import journal as J
 from .matcher import CLOSED_STATUSES, S_CSV_PRIOR, BookPayment
 
@@ -683,5 +684,5 @@ def write_workbook(rep: RunReport, path: str) -> str:
           [(p.date, p.amount, j.account, rep.ccp_path, j.status) for p, j in rep.prepayments])
     sheet("Issues", ["Issue"], ([(f"AI pass stopped: {rep.ai_stop}; {rep.ai_stop_suspense} row(s) in Suspense",)]
                                 if rep.ai_stop else []) + [(i,) for i in rep.issues])
-    wb.save(path)
+    safe_cells.save_text_workbook(wb, path)
     return path

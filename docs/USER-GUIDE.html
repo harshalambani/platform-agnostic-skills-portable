@@ -192,6 +192,7 @@ only the rows absent from this bank&#x27;s account. It never writes to the book.
 <tr><td>The reply says this statement &quot;does not belong in this book&quot;.</td><td>The statement&#x27;s account number belongs to another account or another book, so nothing was written. The reply says why (for example that the book&#x27;s only account at that bank carries a different account number) and, when another entity&#x27;s book for the same year holds that number, names that entity and its folder. Open the right book and run again. The message ends with &quot;Nothing was written. Open the right book and run again.&quot;</td></tr>
 <tr><td>The reply says &#x27;more than one statement&#x27; and &#x27;can only convert one statement per run&#x27;.</td><td>The upload holds several statements of one bank (ICICI, HDFC, SBM or Other Bank (CSV)) and only one can be converted per run, so nothing was imported. The reply lists the files. Upload a single file, run, then repeat for the next one.</td></tr>
 <tr><td>Some rows mapped to the wrong account.</td><td>Fix them in GnuCash after import; future runs learn from the correction.</td></tr>
+<tr><td>A description in a CSV file starts with an apostrophe.</td><td>When a bank or card description starts with =, +, - or @, the app puts an apostrophe in front of it in CSV files. Without it, Excel would treat the text as a formula. The rest of the description is unchanged, and amounts are not touched.</td></tr>
 </tbody></table>
 </section>
 <section id="skill_bank_skills" class="skill">

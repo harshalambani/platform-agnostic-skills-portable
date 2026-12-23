@@ -68,6 +68,7 @@ try:
         _sys.path.insert(0, str(_dbt_root))
 except Exception:  # noqa: BLE001 - never stop a script from starting
     pass
+from agents import safe_cells  # noqa: E402
 from agents import _paths  # noqa: E402
 _paths.ensure_agents_dir()
 import book_check as shared_book_check  # noqa: E402
@@ -852,7 +853,7 @@ def book_review_rows(notes):
 
 def write_new_securities(path, new_securities):
     with open(path, "w", newline="", encoding="utf-8") as f:
-        w = csv.writer(f)
+        w = safe_cells.writer(f)
         w.writerow(["Security (as on bill)", "CN No", "Date", "Suggested account path",
                     "Account type", "Commodity"])
         for n in new_securities:
@@ -872,7 +873,7 @@ def write_csv(entries, out_path, currency):
     # and uses the simple signed Amount column (same shape as the 26AS journal).
     has_stock = any(sh not in (None, "") for e in entries for (_a, _m, sh) in e["splits"])
     with open(out_path, "w", newline="", encoding="utf-8") as f:
-        w = csv.writer(f)
+        w = safe_cells.writer(f)
         if has_stock:
             # Value = money (INR, sums to zero). Amount = account-commodity
             # units (SHARES for stock rows, INR for cash rows) -> exact share
@@ -1105,7 +1106,7 @@ def main():
     book_rows = book_review_rows(notes)
     if review or book_rows:
         with open(out / "Review.csv", "w", newline="", encoding="utf-8") as f:
-            w = csv.writer(f); w.writerow(["CN No", "Type", "Security", "Net", "Reason"])
+            w = safe_cells.writer(f); w.writerow(["CN No", "Type", "Security", "Net", "Reason"])
             for b, why in review:
                 w.writerow([b["cn_no"], b["type"], b["security"], b["net"], why])
             for r, why in book_rows:

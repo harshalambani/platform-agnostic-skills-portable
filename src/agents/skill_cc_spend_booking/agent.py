@@ -12,12 +12,13 @@ any of those is open.
 """
 from __future__ import annotations
 
-import csv
 import sys
 import tempfile
 import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
+
+from agents import safe_cells
 
 from . import journal as J
 from . import matcher as M
@@ -257,7 +258,7 @@ def _payment_pool(view, start: date, end: date) -> list:
 def _canonical_csv(rows, path: Path) -> None:
     from agents.canonical_io import CANONICAL_FIELDS
     with open(path, "w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=list(CANONICAL_FIELDS))
+        w = safe_cells.DictWriter(f, fieldnames=list(CANONICAL_FIELDS))
         w.writeheader()
         for j in rows:
             w.writerow({"Date": j.date.strftime("%Y-%m-%d"), "Transaction ID": j.num,
@@ -280,7 +281,7 @@ def _write_import_csv(ready, path: Path) -> None:
     headers = order_import_ready_headers(rows[0].keys())
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=headers, extrasaction="ignore")
+        w = safe_cells.DictWriter(f, fieldnames=headers, extrasaction="ignore")
         w.writeheader()
         w.writerows(rows)
 
@@ -751,7 +752,7 @@ def run(pdf_dir: str, entity_key: str, gnucash_path: str, output_path: str, peri
                 _run_mapper(gnucash_path, cin, cout, config_path, [_strip_root(d) for d in ent.drawings_accounts],
                             _strip_root(getattr(ent, "card_spend_default_account", "")), model_override)
                 with open(cout, newline="", encoding="utf-8") as f:
-                    mapped = {r.get("Transaction ID", ""): r for r in csv.DictReader(f)}
+                    mapped = {r.get("Transaction ID", ""): r for r in safe_cells.DictReader(f)}
             except Exception as e:  # noqa: BLE001
                 mapped = {}
                 rep.issues.append(f"the account mapper failed ({type(e).__name__}: {e}); spends and refunds are "

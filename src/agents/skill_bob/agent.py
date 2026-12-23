@@ -11,7 +11,6 @@ the former ``adapter_bob`` mapping and returns a canonical :class:`BankResult`.
 """
 from __future__ import annotations
 
-import csv
 import logging
 import re
 import subprocess
@@ -21,6 +20,7 @@ import tempfile
 from pathlib import Path
 from typing import Optional
 
+from agents import safe_cells
 from agents.bank_common import normalize as _normalize
 from agents.bank_common.consolidate import StatementGroup, consolidate as _consolidate
 from agents.bank_common.statements import read_statements
@@ -94,7 +94,7 @@ def _run_batch(tmp_dir: Path, pdfs, output_path) -> str:
     groups = []
     for pdf, part_csv in csv_parts:
         with open(part_csv, "r", encoding="utf-8") as f:
-            reader = csv.DictReader(f)
+            reader = safe_cells.DictReader(f)
             if fieldnames is None:
                 fieldnames = reader.fieldnames
             part_rows = list(reader)
@@ -110,7 +110,7 @@ def _run_batch(tmp_dir: Path, pdfs, output_path) -> str:
     consolidated = _consolidate(groups)
 
     with open(output_path, "w", encoding="utf-8", newline="") as out:
-        writer = csv.DictWriter(out, fieldnames=fieldnames)
+        writer = safe_cells.DictWriter(out, fieldnames=fieldnames)
         writer.writeheader()
         writer.writerows(consolidated.rows)
 
@@ -199,7 +199,7 @@ def _native_csv_to_canonical(input_csv: str) -> tuple[list[dict], list[str]]:
     BALANCE) to canonical 8-column rows. Returns (rows, warnings)."""
     warnings: list[str] = []
     with open(input_csv, "r", encoding="utf-8") as f:
-        bob_rows = list(csv.DictReader(f))
+        bob_rows = list(safe_cells.DictReader(f))
 
     rows: list[dict] = []
     for i, bob_row in enumerate(bob_rows, 1):

@@ -31,6 +31,7 @@ import logging
 import re
 from pathlib import Path
 
+from agents import safe_cells
 from agents.balance_utils import (
     verify_running_balance,
     verify_closing_balance,
@@ -659,7 +660,7 @@ def run(pdf_path, output_path, config_path=None, model_override=None, pdf_passwo
 
     Path(output_path).parent.mkdir(parents=True, exist_ok=True)
     with open(output_path, "w", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(f, fieldnames=CANONICAL_COLS)
+        writer = safe_cells.DictWriter(f, fieldnames=CANONICAL_COLS)
         writer.writeheader()
         writer.writerows(transactions)
 

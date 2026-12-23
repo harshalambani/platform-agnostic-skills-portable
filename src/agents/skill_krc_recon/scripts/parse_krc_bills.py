@@ -60,6 +60,7 @@ try:
         _sys.path.insert(0, str(_dbt_root))
 except Exception:  # noqa: BLE001 - never stop a script from starting
     pass
+from agents import safe_cells  # noqa: E402
 from agents._native_resolve import resolve_qpdf  # noqa: E402
 from agents.secret_redact import redact_text  # noqa: E402
 
@@ -583,7 +584,7 @@ def write_workbook(out_path, bills, trade_lines, recon, unmatched, diag):
         ws5.append(["Field", "Value"])
         ws5.append(["Client Code", ", ".join(codes)])
 
-    wb.save(out_path)
+    safe_cells.save_text_workbook(wb, out_path)
 
 
 # ---------- main ----------

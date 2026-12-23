@@ -21,13 +21,13 @@ Three pieces, all pure functions over plain data (no GnuCash writes, ever):
 """
 from __future__ import annotations
 
-import csv
 import json
 import os
 from collections import Counter, defaultdict
 from datetime import date
 from pathlib import Path
 
+from agents import safe_cells
 from agents.canonical_io import (
     IMPORT_READY_FIELDS,
     IMPORT_DEPOSIT_HEADER,
@@ -406,7 +406,7 @@ def write_missing_rows(missing: list[dict], bank_account: str, mapped_rows: list
         out_rows.append(row)
     safe = _confine(out_path, root)
     with open(safe, "w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=headers)
+        w = safe_cells.DictWriter(f, fieldnames=headers)
         w.writeheader()
         w.writerows(out_rows)
     return len(out_rows)
@@ -477,7 +477,7 @@ def write_bank_base_csv(import_ready_rows: list[dict], dst_path, *, root, blocke
         rows = []
     safe = _confine(dst_path, root)
     with open(safe, "w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=BANK_BASE_HEADERS)
+        w = safe_cells.DictWriter(f, fieldnames=BANK_BASE_HEADERS)
         w.writeheader()
         w.writerows(rows)
     return len(rows), problems

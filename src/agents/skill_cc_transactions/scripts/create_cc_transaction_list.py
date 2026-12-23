@@ -52,6 +52,7 @@ try:
         _sys.path.insert(0, str(_dbt_root))
 except Exception:  # noqa: BLE001 - never stop a script from starting
     pass
+from agents import safe_cells  # noqa: E402
 from agents.skill_cc_sort.completeness import _month_back, classify_text, parse_date  # noqa: E402
 from agents.skill_cc_sort.icici_csv import CsvRefused, identify_card, parse_icici_csv  # noqa: E402
 
@@ -2195,7 +2196,7 @@ def write_excel(rows, ties, fees, duplicates, issues, label, output_path, skippe
     for col, w in zip("ABCDEFG", (22, 50, 14, 55, 14, 10, 45)):
         fee_ws.column_dimensions[col].width = w
 
-    wb.save(output_path)
+    safe_cells.save_text_workbook(wb, output_path)
     return len(rows)
 
 

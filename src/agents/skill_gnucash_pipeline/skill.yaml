@@ -200,3 +200,5 @@ help:
       fix: "The upload holds several statements of one bank (ICICI, HDFC, SBM or Other Bank (CSV)) and only one can be converted per run, so nothing was imported. The reply lists the files. Upload a single file, run, then repeat for the next one."
     - problem: "Some rows mapped to the wrong account."
       fix: "Fix them in GnuCash after import; future runs learn from the correction."
+    - problem: "A description in a CSV file starts with an apostrophe."
+      fix: "When a bank or card description starts with =, +, - or @, the app puts an apostrophe in front of it in CSV files. Without it, Excel would treat the text as a formula. The rest of the description is unchanged, and amounts are not touched."

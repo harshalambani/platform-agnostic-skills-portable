@@ -103,6 +103,7 @@ try:
         _sys.path.insert(0, str(_dbt_root))
 except Exception:  # noqa: BLE001 - never stop a script from starting
     pass
+from agents import safe_cells  # noqa: E402
 from agents import _paths  # noqa: E402
 _paths.ensure_scripts("skill_26as_journal")
 import tds_learnings  # noqa: E402
@@ -1531,7 +1532,7 @@ def write_rows_csv(rows: list[dict], out_path: Path) -> None:
     the two files are byte-for-byte the same dialect."""
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with out_path.open("w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=JOURNAL_HEADERS)
+        w = safe_cells.DictWriter(f, fieldnames=JOURNAL_HEADERS)
         w.writeheader()
         w.writerows(rows)
 
@@ -1646,7 +1647,7 @@ def journal_id(j: Journal) -> str:
 def write_review(journals: list[Journal], path: Path, accounts: list[Account]) -> None:
     existing = {a.path for a in accounts}
     with path.open("w", newline="", encoding="utf-8") as f:
-        w = csv.writer(f)
+        w = safe_cells.writer(f)
         # "Tied Candidates" and "TAN" are appended LAST, in that order, after
         # "Basis" — anything that reads this CSV by column position (rather
         # than by header name) must keep working unchanged for the first 12
@@ -1801,7 +1802,7 @@ def preflight_for_csv(journal_csv: Path, gnucash_path: Path,
         accounts = accounts if accounts is not None else load_accounts(gnucash_path)
         balances = load_account_balances(gnucash_path)
         with Path(journal_csv).open("r", encoding="utf-8", newline="") as f:
-            rows = list(csv.DictReader(f))
+            rows = list(safe_cells.DictReader(f))
     except Exception as e:  # noqa: BLE001
         return [], f"balances could not be read ({type(e).__name__}: {e})"
     issues = income_debit_preflight(rows, balances, accounts, "full journal")

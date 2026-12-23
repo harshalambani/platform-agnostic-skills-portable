@@ -28,6 +28,7 @@ import tempfile
 from datetime import datetime
 from pathlib import Path
 
+from agents import safe_cells
 from agents.gnc_book import GncBookUnreadable, read_xml_root
 from agents.balance_utils import (
     verify_running_balance,
@@ -189,7 +190,7 @@ def _apply_confirmed_contras(output_path: str, contra_flags: dict) -> int:
         return 0
 
     with open(output_path, "r", encoding="utf-8", newline="") as f:
-        reader = csv.DictReader(f)
+        reader = safe_cells.DictReader(f)
         fieldnames = reader.fieldnames
         rows = list(reader)
 
@@ -209,7 +210,7 @@ def _apply_confirmed_contras(output_path: str, contra_flags: dict) -> int:
 
     if remapped:
         with open(output_path, "w", encoding="utf-8", newline="") as f:
-            writer = csv.DictWriter(f, fieldnames=fieldnames)
+            writer = safe_cells.DictWriter(f, fieldnames=fieldnames)
             writer.writeheader()
             writer.writerows(rows)
     return remapped
@@ -250,7 +251,7 @@ def _set_aside_booked_transfers(output_path: str, contra_flags: dict,
     """
     import json as _json
     with open(output_path, "r", encoding="utf-8", newline="") as f:
-        reader = csv.DictReader(f)
+        reader = safe_cells.DictReader(f)
         fieldnames = reader.fieldnames
         rows = list(reader)
     by_idx = {int(m["row_idx"]): m for m in matches if 0 <= int(m["row_idx"]) < len(rows)}
@@ -271,7 +272,7 @@ def _set_aside_booked_transfers(output_path: str, contra_flags: dict,
     if not parked:
         return 0
     with open(output_path, "w", encoding="utf-8", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=fieldnames)
+        writer = safe_cells.DictWriter(f, fieldnames=fieldnames)
         writer.writeheader()
         writer.writerows(kept)
     gone = {i for i in by_idx}
@@ -296,14 +297,14 @@ def _drop_balance_carriers(output_path: str, contra_flags: dict) -> int:
     removed) to keep pointing at the same transactions. Returns rows dropped.
     """
     with open(output_path, "r", encoding="utf-8", newline="") as f:
-        reader = csv.DictReader(f)
+        reader = safe_cells.DictReader(f)
         fieldnames = reader.fieldnames
         rows = list(reader)
     kept, dropped = split_balance_carriers(rows)
     if not dropped:
         return 0
     with open(output_path, "w", encoding="utf-8", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=fieldnames)
+        writer = safe_cells.DictWriter(f, fieldnames=fieldnames)
         writer.writeheader()
         writer.writerows(kept)
     gone = set(dropped)
@@ -338,7 +339,7 @@ def _run_closing_gate(*, output_path: str, stmt_rows: list[dict], scoped_data,
     splits = _bg.own_splits(scoped_data, filter_path)
     twins = _bg.assign_twins(points, splits)
     with open(output_path, "r", encoding="utf-8", newline="") as f:
-        final_rows = list(csv.DictReader(f))
+        final_rows = list(safe_cells.DictReader(f))
     flags, extras = _bg.mark_imported(points, twins, final_rows)
     book_open = _bg.book_balance_before(splits, min(p["date"] for p in points)) if points else 0.0
 
@@ -470,7 +471,7 @@ def _own_name_out_advisories(output_path: str, contra_flags: dict,
         return {}
     from agents.amount_headers import find_withdrawal_key, find_deposit_key  # noqa: PLC0415
     with open(output_path, "r", encoding="utf-8", newline="") as f:
-        rows = list(csv.DictReader(f))
+        rows = list(safe_cells.DictReader(f))
     if not rows:
         return {}
 
@@ -513,7 +514,7 @@ def _write_advisory_sidecar(output_path: str, advisories: dict) -> None:
 def _step3_result_line(output_path: str) -> str:
     """PIPE-09: the Step 3 result, counted from the mapped CSV itself."""
     with open(output_path, "r", encoding="utf-8", newline="") as f:
-        rows = list(csv.DictReader(f))
+        rows = list(safe_cells.DictReader(f))
     suspense = sum(1 for r in rows if (r.get("Confidence") or "").lower() == "suspense")
     unmapped = sum(1 for r in rows if not (r.get("Account") or "").strip())
     return (f"Step 3 result -- {len(rows)} statement row(s) mapped "
@@ -1559,7 +1560,7 @@ def _normalise_to_canonical(
 
     Path(output_path).parent.mkdir(parents=True, exist_ok=True)
     with open(output_path, "w", newline="", encoding="utf-8") as out:
-        writer = csv.writer(out)
+        writer = safe_cells.writer(out)
         writer.writerow(CANONICAL_COLS)
         for row in all_rows:
             # Handle single-amount-column case
@@ -1864,7 +1865,7 @@ def run(
         _emit_progress(3, f"{bank}: verifying balances")
         # Read the canonical CSV back for balance checks
         with open(canonical_path, "r", encoding="utf-8") as f:
-            reader = csv.DictReader(f)
+            reader = safe_cells.DictReader(f)
             canonical_rows = list(reader)
         # BNK-09: the FULL statement, before any row is skipped, for the
         # closing-balance gate (running balances + every row's amount).
@@ -1932,7 +1933,7 @@ def run(
                 f"already in GnuCash (date-based filter)"
             )
             with open(canonical_path, "w", newline="", encoding="utf-8") as f:
-                writer = csv.DictWriter(f, fieldnames=CANONICAL_COLS)
+                writer = safe_cells.DictWriter(f, fieldnames=CANONICAL_COLS)
                 writer.writeheader()
                 writer.writerows(recon["filtered_rows"])
             canonical_rows = recon["filtered_rows"]
@@ -2105,7 +2106,7 @@ def run(
                     )
                     log_lines.append(withheld_block)
                     with open(canonical_path, "w", newline="", encoding="utf-8") as f:
-                        writer = csv.DictWriter(f, fieldnames=CANONICAL_COLS)
+                        writer = safe_cells.DictWriter(f, fieldnames=CANONICAL_COLS)
                         writer.writeheader()
                         writer.writerows(new_rows)
                     canonical_rows = new_rows
@@ -2299,7 +2300,7 @@ def run(
         _emit_progress(6, f"{bank}: final balance verification")
         try:
             with open(output_path, "r", encoding="utf-8") as f:
-                final_rows = list(csv.DictReader(f))
+                final_rows = list(safe_cells.DictReader(f))
             sidecar = _read_sidecar(canonical_path)
             stmt_closing = sidecar.get("closing_balance") if sidecar else None
             log_lines.append(

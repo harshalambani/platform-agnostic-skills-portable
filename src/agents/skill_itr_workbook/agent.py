@@ -487,13 +487,14 @@ def _verify_summary(
 
 def _write_stub_workbook(output_path: str, summary: str) -> None:
     from openpyxl import Workbook
+    from agents import safe_cells  # noqa: PLC0415
     wb = Workbook()
     ws = wb.active
     ws.title = "Reconciliation"
     ws["A1"] = "ITR Workbook -- scaffold (mapping/rules unavailable this run)"
     for i, line in enumerate(summary.splitlines(), start=2):
         ws.cell(row=i, column=1, value=line)
-    wb.save(output_path)
+    safe_cells.save_text_workbook(wb, output_path)
 
 
 class EntityResolutionError(Exception):
