@@ -6,7 +6,9 @@ multi-split CSVs (Purchase.csv, SLBM.csv, Sale.csv, and Charges.csv for demat
 charges once an expense account is chosen) by invoking
 build_krc_gnucash.py. FIFO cost basis + LTCG/STCG come from the supplied
 .gnucash book; the holding-period threshold and account paths are read from
-Data/settings/krc_gnucash_config.yaml (editable; see the Usage Guide).
+the settings file the app passes in (settings_path = <data folder>/settings/
+krc_gnucash_config.yaml, the same file the Review tab edits; see the Usage
+Guide). A hand run from the project folder uses the script's own default.
 """
 from __future__ import annotations
 
@@ -27,15 +29,18 @@ def run(
     model_override: str = None,
     entity: str = "",
     demat_expense_account: str = "",
+    settings_path: str = "",
 ) -> str:
     """
     Build Purchase/SLBM/Sale GnuCash import CSVs from a Part II Bills workbook
     and a .gnucash book, writing them into the output_path folder. Returns the
     run summary. Direct mode — no LLM. config_path / model_override (the
     framework's LLM settings) are accepted for interface compatibility and
-    ignored; this skill reads its own config from Data/settings/.
+    ignored; this skill reads its own settings from settings_path.
     """
     cmd = [sys.executable, str(SCRIPT), bills_xlsx, gnucash_path, output_path]
+    if settings_path:
+        cmd.append(str(settings_path))     # the script's 4th positional argument
     if entity:
         cmd += ["--entity", str(entity)]
     if demat_expense_account:

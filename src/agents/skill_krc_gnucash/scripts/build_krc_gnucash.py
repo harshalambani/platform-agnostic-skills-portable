@@ -907,6 +907,66 @@ def _shares(sh):
     return f"{v:.4f}".rstrip("0").rstrip(".") if v != int(v) else str(int(v))
 
 
+# ---------- KRC-06: the accounts this run posts to must be usable ----------
+_ACCOUNT_ORDER = ("broker", "slbs_income", "ltcg", "stcg")
+
+
+def accounts_used(cfg, bills, dem, sales):
+    """The settings keys (of `accounts:`) this run would post to. An account the
+    run does not use is never checked: many books have no SLBS income account."""
+    acct = cfg["accounts"]
+    used = []
+    if bills or dem:
+        used.append("broker")
+    if any(b.get("type") == "SLBM" for b in bills):
+        used.append("slbs_income")
+    for key in ("ltcg", "stcg"):
+        if any(sp[0] == acct.get(key) for e in sales for sp in e["splits"][2:]):
+            used.append(key)
+    return used
+
+
+def unusable_accounts(cfg, used, paths, gnucash_path):
+    """[(key, setting, why)] for every used account that cannot receive a posting:
+    the setting's exact text must be an account path of the book AND the shared
+    TargetGuard must not block it. The root account's path is "" and must never
+    be matched by an empty setting."""
+    from agents.gnucash_accounts import TargetGuard, load_accounts
+    guard = TargetGuard(load_accounts(gnucash_path))
+    in_book = {p for p in paths.values() if p}
+    bad = []
+    for key in used:
+        val = cfg["accounts"].get(key)
+        if not isinstance(val, str) or val not in in_book:
+            bad.append((key, val, "not in this book."))
+            continue
+        why = guard.blocked_target_reason(val)
+        if why:
+            m = re.search(r"parent '(.*)' is hidden", why)
+            if m:
+                text = f"under a hidden parent ({m.group(1)})."
+            elif "placeholder" in why:
+                text = "a placeholder account in the book."
+            else:
+                text = "hidden in the book."
+            bad.append((key, val, text))
+    return bad
+
+
+def accounts_stop_message(bad, cfg_path):
+    n = len(bad)
+    head = (f"RED FLAG - Nothing was written: this run posts to {n} account"
+            f"{'s' if n != 1 else ''} that cannot be used.")
+    lines = [head]
+    for key, val, why in bad:
+        shown = val if isinstance(val, str) else repr(val)
+        lines.append(f'  {key} = "{shown}": {why}')
+    lines.append(f'Correct {"them" if n != 1 else "it"} under "accounts:" in '
+                 f'{Path(cfg_path).resolve()}, or change the account in GnuCash, '
+                 f'save and close the book, then run again.')
+    return "\n".join(lines)
+
+
 # ---------- main ----------
 def _parse_args(argv):
     pos, opts, i = [], {}, 0
@@ -962,6 +1022,17 @@ def main():
 
     notes = {}
     purchases, slbm, sales, review = build_entries(bills, cfg, paths, holdings, notes, book)
+
+    # ---- KRC-06: stop before writing anything (the demat step below can write the
+    # settings file) when an account this run posts to cannot be used ----
+    try:
+        bad = unusable_accounts(cfg, accounts_used(cfg, bills, dem, sales), paths, gnucash_path)
+    except Exception as exc:   # the book was readable a moment ago
+        print(f"ERROR: could not check the accounts: {exc}. Nothing was written.", file=sys.stderr)
+        return 1
+    if bad:
+        print(accounts_stop_message(bad, cfg_path), file=sys.stderr)
+        return 1
 
     # ---- demat charges (KRC-01) ----
     demat_acct, demat_src, demat_msg = resolve_demat_account(

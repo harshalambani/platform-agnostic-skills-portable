@@ -58,3 +58,4 @@ Every transaction's Amount column sums to zero, so each imports as a balanced Gn
 |------|-------|
 | A Review.csv appears. | Open it: either a security name didn't match an account (add/rename it) or a sale lacked enough FIFO lots (check earlier purchases were imported). |
 | Capital gain looks wrong. | Confirm the holding-period threshold and account paths in Data/settings/ match your setup. |
+| The run stops and says an account cannot be used, and nothing was written. | The message names each account and the settings file. Correct the path under accounts: in that file, or fix the account in GnuCash (unhide it, or create it), save and close the book, then run again. |

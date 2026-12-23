@@ -384,6 +384,7 @@ only the rows absent from this bank&#x27;s account. It never writes to the book.
 <h3>Troubleshooting</h3><table class="tbl"><thead><tr><th>If…</th><th>Then…</th></tr></thead><tbody>
 <tr><td>A Review.csv appears.</td><td>Open it: either a security name didn&#x27;t match an account (add/rename it) or a sale lacked enough FIFO lots (check earlier purchases were imported).</td></tr>
 <tr><td>Capital gain looks wrong.</td><td>Confirm the holding-period threshold and account paths in Data/settings/ match your setup.</td></tr>
+<tr><td>The run stops and says an account cannot be used, and nothing was written.</td><td>The message names each account and the settings file. Correct the path under accounts: in that file, or fix the account in GnuCash (unhide it, or create it), save and close the book, then run again.</td></tr>
 </tbody></table>
 </section>
 <section id="skill_gnucash_coverage" class="skill">

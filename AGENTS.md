@@ -96,9 +96,9 @@ brief.
   *Why:* a posting to a header or hidden account is invisible or invalid, so the books look
   complete when they are not.
   *Checked:* src/agents/gnucash_accounts.py (TargetGuard and dormant_reason), used by the mapper,
-  the pipeline, card-spend booking, the foreign-dividend journal, the partner reconciliation and
-  the 26AS journal. *Known gap:* the broker-bills step does not yet check the four accounts it
-  posts to from its settings (KRC-06).
+  the pipeline, card-spend booking, the foreign-dividend journal, the partner reconciliation, the
+  26AS journal and the broker-bills step (it checks the settings accounts the run posts to, and
+  stops before writing anything if one is missing or hidden).
 - **B7. Every entities.yaml key has a field on the Entities screen:** default shown, validated on
   save, kept on save.
   *Why:* a setting with no field gets edited by hand, and a hand edit breaks easily.
@@ -278,4 +278,3 @@ These are on the board. Do not work around them, and do not fix them inside anot
   (ui/tabs/_generic.py, ui/webui.py).
 - **LEG-13.** Where a financial year starts (April) is written out in many places.
 - **UI-43.** Not every settings file has a screen to edit it (see B7).
-- **KRC-06.** The broker-bills step does not check its settings accounts against the book (see B6).

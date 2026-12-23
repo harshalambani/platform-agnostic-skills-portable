@@ -33,7 +33,7 @@ Behaviour you can change lives in an editable YAML file:
 It is created automatically on first run if missing. Options:
 
 - `long_term_threshold_months` — holding period (in months) separating **Long Term** from **Short Term** capital gains. A FIFO lot held *strictly longer* than this at the time of sale is Long Term. Default `12`. **This is not hard-coded — edit it here.**
-- `accounts` — the destination account paths in your book (`broker`, `slbs_income`, `ltcg`, `stcg`). Change these if your account names differ.
+- `accounts` — the destination account paths in your book (`broker`, `slbs_income`, `ltcg`, `stcg`). Change these if your account names differ. Before it writes anything, the run checks the accounts it posts to against your book; if one is missing, hidden or a placeholder, it stops, names the account and this file, and writes nothing.
 - `currency` — the currency for all splits (default `INR`).
 - `security_aliases` — force a specific Bills *Security* name to a specific GnuCash stock account path, overriding the automatic name match. Use this whenever a security lands in `Review.csv`, for example:
 
