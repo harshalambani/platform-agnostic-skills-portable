@@ -8,6 +8,7 @@ is down, and in CI (PASK_REQUIRE_PIP_AUDIT=1) a skip is a failure.
 from __future__ import annotations
 
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -268,3 +269,151 @@ def test_real_audit_passes_a_current_pin_so_the_failure_above_is_not_blind(tmp_p
     lock = _lock(tmp_path, ["six==1.17.0"])
     cp = _run(tmp_path, lock, shlex.quote(exe), floor=1)
     assert cp.returncode == 0, cp.stdout + cp.stderr
+
+
+# ---------------------------------------------------------------------------
+# DBT-09: a workflow step that pipes pytest into another command (for example
+# `| tee`) loses pytest's exit code unless `set -o pipefail` is on, because
+# GitHub's default shell is `bash -e` without pipefail. Standard library only:
+# this file also runs in the audit venv, which has just pytest and pip-audit.
+# ---------------------------------------------------------------------------
+_WORKFLOWS = Path(__file__).resolve().parents[1] / ".github" / "workflows"
+_PIPEFAIL = re.compile(r"^\s*set\s+-[A-Za-z]*o\s+pipefail\b")
+_QUOTED = re.compile(r"\"[^\"]*\"|'[^']*'")
+_PIPE = re.compile(r"(?<!\|)\|(?!\|)")
+
+
+def _run_blocks(text: str):
+    """Yield (step name, [logical lines], one_line) for each `run:` step. A trailing
+    backslash joins a line to the next one; whole-line comments are dropped. A
+    one-line `run: <command>` is read as a block of one line (one_line=True)."""
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    name = ""
+    i = 0
+    while i < len(lines):
+        m = re.match(r"^(\s*)(?:-\s+)?name:\s*(.*)$", lines[i])
+        if m:
+            name = m.group(2).strip()
+        m = re.match(r"^(\s*)(?:-\s+)?run:\s*[|>][-+]?\s*$", lines[i])
+        if m:
+            base = len(m.group(1))
+            i += 1
+            body = []
+            while i < len(lines) and (not lines[i].strip() or
+                                      len(lines[i]) - len(lines[i].lstrip()) > base):
+                body.append(lines[i])
+                i += 1
+            logical, cur = [], ""
+            for ln in body:
+                cur += ln.strip()
+                if cur.endswith("\\"):
+                    cur = cur[:-1].rstrip() + " "
+                    continue
+                if cur and not cur.startswith("#"):
+                    logical.append(cur)
+                cur = ""
+            if cur and not cur.startswith("#"):
+                logical.append(cur)
+            yield name, logical, False
+            continue
+        m = re.match(r"^\s*(?:-\s+)?run:\s*([^|>\s].*)$", lines[i])
+        if m and not m.group(1).startswith("#"):
+            yield name, [m.group(1).strip()], True
+        i += 1
+
+
+def _piped_pytest_steps(text: str):
+    """Return [(step name, has_pipefail_before_the_pytest_line)] for every step
+    whose run block pipes a `-m pytest` command into another command."""
+    found = []
+    for name, logical, one_line in _run_blocks(text):
+        pipefail_seen = False
+        for ln in logical:
+            if not one_line and _PIPEFAIL.match(ln):
+                pipefail_seen = True
+                continue
+            if "-m pytest" in ln:
+                bare = _QUOTED.sub("", ln)
+                tail = bare[bare.index("-m pytest"):]
+                if _PIPE.search(tail):
+                    found.append((name, pipefail_seen))
+    return found
+
+
+def _all_piped_pytest_steps():
+    out = []
+    for f in sorted(_WORKFLOWS.glob("*.yml")):
+        for name, ok in _piped_pytest_steps(f.read_text(encoding="utf-8")):
+            out.append((f.name, name, ok))
+    return out
+
+
+def test_NEGATIVE_every_step_that_pipes_pytest_sets_pipefail_first():
+    steps = _all_piped_pytest_steps()
+    bad = [(f, n) for f, n, ok in steps if not ok]
+    assert not bad, f"pytest is piped without `set -o pipefail` before it: {bad}"
+
+
+def test_the_pipefail_guard_finds_the_advisory_step_and_the_lint_proof_step():
+    names = {(f, n) for f, n, _ in _all_piped_pytest_steps()}
+    assert ("ci.yml", "The check fails on a vulnerable pin and on an empty lock") in names
+    assert ("ci.yml", "The lint fails on an undefined name (and the guard tests ran)") in names
+
+
+_PIPED = "          python -m pytest t.py -rA -q 2>&1 | tee out.txt\n"
+
+
+def _step(*body: str) -> str:
+    return "    steps:\n      - name: S\n        run: |\n" + "".join(body)
+
+
+def test_the_pipefail_guard_catches_a_piped_step_without_pipefail():
+    assert _piped_pytest_steps(_step(_PIPED)) == [("S", False)]
+
+
+def test_the_pipefail_guard_accepts_pipefail_before_the_pytest_line():
+    assert _piped_pytest_steps(_step("          set -o pipefail\n", _PIPED)) == [("S", True)]
+    assert _piped_pytest_steps(_step("          set -euo pipefail\n", _PIPED)) == [("S", True)]
+
+
+def test_the_pipefail_guard_catches_pipefail_after_the_pytest_line():
+    assert _piped_pytest_steps(_step(_PIPED, "          set -o pipefail\n")) == [("S", False)]
+
+
+def test_the_pipefail_guard_ignores_a_commented_out_pipefail_line():
+    assert _piped_pytest_steps(_step("          # set -o pipefail\n", _PIPED)) == [("S", False)]
+
+
+def test_the_pipefail_guard_does_not_flag_a_redirect_or_an_or_operator():
+    redirect = "          python -m pytest t.py > out.txt 2>&1\n"
+    either = "          python -m pytest t.py || echo failed\n"
+    assert _piped_pytest_steps(_step(redirect)) == []
+    assert _piped_pytest_steps(_step(either)) == []
+
+
+def test_the_pipefail_guard_catches_a_continued_pytest_command_that_is_piped():
+    text = _step("          python -m pytest \\\n", "            t.py -rA -q 2>&1 \\\n",
+                 "            | tee out.txt\n")
+    assert _piped_pytest_steps(text) == [("S", False)]
+
+
+def test_the_pipefail_guard_reads_crlf_text():
+    assert _piped_pytest_steps(_step(_PIPED).replace("\n", "\r\n")) == [("S", False)]
+
+
+def test_the_pipefail_guard_catches_a_piped_one_line_run_in_both_forms():
+    cmd = "python -m pytest t.py -q | tee out.txt"
+    named = "    steps:\n      - name: S\n        run: " + cmd + "\n"
+    dash = "    steps:\n      - name: S\n        run: x\n      - run: " + cmd + "\n"
+    assert _piped_pytest_steps(named) == [("S", False)]
+    assert _piped_pytest_steps(dash) == [("S", False)]
+    # even with a pipefail in the same line: a one-line step must become a block
+    both = "    steps:\n      - name: S\n        run: set -o pipefail; " + cmd + "\n"
+    assert _piped_pytest_steps(both) == [("S", False)]
+
+
+def test_the_pipefail_guard_does_not_flag_a_one_line_run_without_a_pipe():
+    one = "    steps:\n      - name: S\n        run: python -m pytest t.py -q\n"
+    other = "    steps:\n      - name: S\n        run: echo a | cat\n"
+    assert _piped_pytest_steps(one) == []
+    assert _piped_pytest_steps(other) == []
