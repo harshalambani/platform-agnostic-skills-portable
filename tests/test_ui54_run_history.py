@@ -378,7 +378,7 @@ def test_a_red_flag_reply_is_recorded_attention(env, hist, monkeypatch):
     assert r["out"]                                               # the file was written; it just needs a look
 
 
-def test_a_delivered_run_with_an_error_progress_line_is_ok(env, hist, monkeypatch):  # NEGATIVE
+def test_a_delivered_run_with_a_later_error_line_needs_a_look_but_is_not_failed(env, hist, monkeypatch):  # NEGATIVE
     _stub_run(monkeypatch, _writes_output("Wrote 1 row.\nError: page 3 could not be read, skipped"))
     _drive(env)
     # AUD-22: a later "Error: ..." line is now a failed check, so the delivered run needs a look
