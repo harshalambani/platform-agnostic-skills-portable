@@ -872,17 +872,50 @@ def _is_success_line(s: str, low: str) -> bool:
 
 _ATTENTION_RX = re.compile(
     r"red\s+flag|\bfail(?:s|ed|ure|ures)?\b|\bmissing statements?\b", re.IGNORECASE)
+# AUD-22: the wordings skills use for a failed check besides "fail". Capital words are matched
+# case-sensitive (so "Error rate" and "0 errors" stay quiet); counts only when above zero.
+_ATTENTION_CAPS_RX = re.compile(
+    r"\b(?:ERRORS?|MISMATCH(?:ES|\(ES\))?|DIFFERS|FAILED|FAILURES?|BLOCKED-FOR-REVIEW|"
+    r"UNREADABLE|OUT OF BALANCE|ISSUES|CONFLICTS?|REFUSED|STATEMENT DISAGREES|IMPORT BLOCKED|"
+    r"NOT BOOKED|UNMATCHED BILL|DID NOT SETTLE)\b|CONFLICT\(S\)|NOT filing-ready|DO NOT FILE|"
+    r"MUST be reviewed before filing|run is NOT complete|NOT INCLUDED")
+_ATTENTION_COUNT_RX = re.compile(
+    r"\b[1-9]\d*\s+(?:\w+\s+)?(?:mismatch(?:es|\(es\))?|differences?)\b", re.IGNORECASE)
+_ATTENTION_PHRASE_RX = re.compile(
+    r"reconciliation variance|could not be matched to a bank credit|did not reconcile|"
+    r"tie-out skipped|NOT a clean run", re.IGNORECASE)
+# "0 failed", "0 errors", "Out of balance: 0", "errors: 0" are zero counts, not failures.
+_ZERO_COUNT_RX = re.compile(
+    r"\b0\s+(?:\w+\s+){0,2}(?:fail\w*|errors?|mismatch(?:es|\(es\))?|differences?|conflicts?)\b|"
+    r"\b(?:errors?|mismatch(?:es|\(es\))?|failed|failures?|out of balance)\s*[:=]\s*0\b",
+    re.IGNORECASE)
 _ATTENTION_HEAD = "### Needs your attention"
 
 
+def _failed_check(line) -> bool:
+    """AUD-22: the ONE rule. True when a line of a skill's reply reports a failed check."""
+    t = _ZERO_COUNT_RX.sub(" ", str(line or ""))
+    # a bare ERROR / Error at the start of a line is an outcome only on the FIRST line of a reply
+    # (UI-54 first-line rule, pinned by test_reply_outcome); here it is left to that rule.
+    t = re.sub(r"^\s*[#*>\- ]*(?:ERROR|Error)\b", " ", t)
+    return bool(_ATTENTION_RX.search(t) or _ATTENTION_CAPS_RX.search(t)
+                or _ATTENTION_COUNT_RX.search(t) or _ATTENTION_PHRASE_RX.search(t))
+
+
 def _attention_count(reply) -> int:
-    """UI-41: how many distinct lines of a skill's reply need the user first (RED FLAG, FAIL,
-    a missing statement). The lines themselves stay where the skill put them (at the top)."""
+    """UI-41 / AUD-22: how many distinct lines of a skill's reply need the user first (RED FLAG,
+    FAIL, a failed check, a missing statement). The lines stay where the skill put them. A reply
+    that opens with Stopped. / ERROR counts too, even when an output file exists."""
     seen = set()
+    first = ""
     for ln in str(reply or "").splitlines():
         t = ln.strip().lstrip("#*-> ").strip()
-        if t and _ATTENTION_RX.search(t):
+        if t and not first:
+            first = t
+        if t and _failed_check(t):
             seen.add(t.lower())
+    if first and (_STOP_RX.match(first) or _ERROR_RX.match(first)):
+        seen.add(first.lower())
     return len(seen)
 
 
@@ -1130,7 +1163,7 @@ def _reply_outcome(reply):
         return "failed", first
     if _attention_count(reply):
         for ln in lines:
-            if ln and _ATTENTION_RX.search(ln):
+            if ln and _failed_check(ln):
                 return "attention", ln
     return None
 
