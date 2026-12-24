@@ -247,6 +247,27 @@ def _refresh_status_markdown() -> str:
 _PROBING_PLACEHOLDER = "_Checking…_"
 
 _deferred_status_panels: list = []
+# SEC-32: the "this service is on the internet" line under the Active endpoint
+# row. Its own list, filled by the same load event as the status panels.
+_deferred_endpoint_notices: list = []
+
+
+def _endpoint_notice(name) -> str:
+    """The sentence for the endpoint called `name`, from the config only."""
+    cfg = _config.load_portable_config()
+    ep = (cfg.get("endpoints") or {}).get(name or "") or {}
+    if not ep:
+        return ""
+    try:
+        from agents import llm_model_params
+    except ImportError:  # run from inside src/agents
+        import llm_model_params  # type: ignore[no-redef]
+    return llm_model_params.settings_notice(
+        ep.get("base_url") or "", _config.default_model_for(ep, cfg))
+
+
+def _on_endpoint_notice(name):
+    return _endpoint_notice(name)
 
 
 def _build_status_placeholder() -> str:
@@ -282,6 +303,7 @@ def _build_status_placeholder() -> str:
 def reset_deferred_status_panels() -> None:
     """Drop registrations from a previous build_app() in this process."""
     _deferred_status_panels.clear()
+    _deferred_endpoint_notices.clear()
 
 
 def wire_deferred_status_loads(app) -> None:
@@ -289,12 +311,15 @@ def wire_deferred_status_loads(app) -> None:
     panels = list(_deferred_status_panels)
     if not panels:
         return
+    notices = list(_deferred_endpoint_notices)
 
     def _fill():
         md = _build_status_markdown()
+        if notices:
+            return [md] * len(panels) + [_endpoint_notice(_load_active())] * len(notices)
         return md if len(panels) == 1 else [md] * len(panels)
 
-    app.load(fn=_fill, inputs=None, outputs=panels)
+    app.load(fn=_fill, inputs=None, outputs=panels + notices)
 
 
 # ---------------------------------------------------------------------------
@@ -371,6 +396,11 @@ def render() -> None:
         switch_btn = gr.Button("Switch", variant="secondary")
         test_btn = gr.Button("Test Connection", variant="secondary")
 
+    # SEC-32: always there, empty when the selected endpoint stays on this PC
+    # or a private network. Filled by the page-load event and by the events below.
+    endpoint_notice_md = gr.Markdown(value=_endpoint_notice(_load_active()))
+    _deferred_endpoint_notices.append(endpoint_notice_md)
+
     status_md = gr.Markdown("_Select an endpoint and click Test Connection._")
 
     # Switch active endpoint.
@@ -378,7 +408,9 @@ def render() -> None:
         msg = _switch_active(name)
         return msg
 
-    switch_btn.click(fn=_on_switch, inputs=[active_dd], outputs=[status_md])
+    switch_btn.click(fn=_on_switch, inputs=[active_dd], outputs=[status_md]).then(
+        fn=_on_endpoint_notice, inputs=[active_dd], outputs=[endpoint_notice_md])
+    active_dd.change(fn=_on_endpoint_notice, inputs=[active_dd], outputs=[endpoint_notice_md])
 
     # Test connectivity.
     def _on_test(name):
@@ -520,7 +552,7 @@ def render() -> None:
         inputs=[ep_name, ep_provider, ep_base_url, ep_default_model,
                 ep_api_key, ep_temperature, ep_min_gap, ep_daily_cap, ep_set_active],
         outputs=[save_status, active_dd],
-    )
+    ).then(fn=_on_endpoint_notice, inputs=[active_dd], outputs=[endpoint_notice_md])
 
     # Delete endpoint.
     def _on_delete(name):
@@ -551,7 +583,7 @@ def render() -> None:
             ep_name, ep_provider, ep_base_url, ep_default_model,
             ep_api_key, ep_temperature, ep_min_gap, ep_daily_cap, ep_set_active,
         ],
-    )
+    ).then(fn=_on_endpoint_notice, inputs=[active_dd], outputs=[endpoint_notice_md])
 
     # -----------------------------------------------------------------------
     # Card large-spend flag (CC-03).

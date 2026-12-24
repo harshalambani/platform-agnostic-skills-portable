@@ -680,6 +680,35 @@ def _refresh_models(*, use_cache: bool = False, allow_probe: bool = True) -> lis
 # browser connects, by which time the background prime has usually answered.
 
 _deferred_model_dropdowns: list = []
+# SEC-32: the "this model runs on the internet" lines under those dropdowns.
+# Kept apart so the load event's outputs are the dropdowns first, then these.
+_deferred_model_notices: list = []
+
+
+def _llm_params():
+    try:
+        from agents import llm_model_params
+    except ImportError:  # run from inside src/agents
+        import llm_model_params  # type: ignore[no-redef]
+    return llm_model_params
+
+
+def _model_notice_text(model) -> str:
+    """SEC-32: the sentence for the ACTIVE endpoint and the model in the box.
+    Reads the config only; never touches the network."""
+    cfg = _config.load_portable_config()
+    ep = (cfg.get("endpoints") or {}).get(cfg.get("active_endpoint", "")) or {}
+    return _llm_params().run_screen_notice(
+        ep.get("base_url") or "", model if isinstance(model, str) else "")
+
+
+def _model_notice_text_for(ep: dict, model) -> str:
+    return _llm_params().run_screen_notice(
+        (ep or {}).get("base_url") or "", model if isinstance(model, str) else "")
+
+
+def _on_model_notice(model):
+    return gr.update(value=_model_notice_text(model))
 
 
 def reset_deferred_model_dropdowns() -> None:
@@ -690,6 +719,7 @@ def reset_deferred_model_dropdowns() -> None:
     into the next one.
     """
     _deferred_model_dropdowns.clear()
+    _deferred_model_notices.clear()
 
 
 def wire_deferred_model_loads(app) -> None:
@@ -697,6 +727,7 @@ def wire_deferred_model_loads(app) -> None:
     dropdowns = list(_deferred_model_dropdowns)
     if not dropdowns:
         return
+    notices = list(_deferred_model_notices)
 
     def _fill():
         # allow_probe stays True here: this runs on a request thread after the
@@ -705,9 +736,12 @@ def wire_deferred_model_loads(app) -> None:
         choices = _refresh_models()
         value = _default_model_value(choices)
         update = gr.update(choices=choices, value=value)
+        if notices:
+            note = _on_model_notice(value)
+            return [update] * len(dropdowns) + [note] * len(notices)
         return update if len(dropdowns) == 1 else [update] * len(dropdowns)
 
-    app.load(fn=_fill, inputs=None, outputs=dropdowns)
+    app.load(fn=_fill, inputs=None, outputs=dropdowns + notices)
 
     wire_model_focus(dropdowns)
 
@@ -721,11 +755,23 @@ def _on_model_focus(current):
     return gr.update(choices=choices, value=value)
 
 
+def _on_model_focus_notice(current):
+    # The same refresh, and the notice for the endpoint that is active now.
+    upd = _on_model_focus(current)
+    return upd, _on_model_notice(upd.get("value") if isinstance(upd, dict) else current)
+
+
 def wire_model_focus(dropdowns) -> None:
-    """UI-49 focus refresh for each dropdown (also used by lazily built groups)."""
+    """UI-49 focus refresh for each dropdown (also used by lazily built groups).
+    A dropdown that has a SEC-32 notice beside it refreshes the notice in the
+    same event."""
     for _dd in dropdowns:
         if hasattr(_dd, "focus"):
-            _dd.focus(fn=_on_model_focus, inputs=_dd, outputs=_dd)
+            _note = getattr(_dd, "_sec32_notice", None)
+            if _note is None:
+                _dd.focus(fn=_on_model_focus, inputs=_dd, outputs=_dd)
+            else:
+                _dd.focus(fn=_on_model_focus_notice, inputs=_dd, outputs=[_dd, _note])
 
 
 # PERF-04 C2: a tab group built AFTER the page loaded cannot be filled by the
@@ -1500,9 +1546,11 @@ def _make_run_handler(skill: SkillInfo):
                     "**Running** — continuing WITHOUT a working AI endpoint."
                 ), gr.update(interactive=False, value=None), gr.update()
             else:
+                _where = _model_notice_text_for(ep, model_choice)
                 yield add(
                     f"**Running** — endpoint OK ({ep.get('base_url', '?')}, model: {model_choice}). "
                     "First call may take 30–60s while the model loads."
+                    + (f" {_where}" if _where else "")
                 ), gr.update(interactive=False, value=None), gr.update()
         else:
             # Deterministic skill — no LLM endpoint required; run fully offline.
@@ -2484,9 +2532,16 @@ def render(skill: SkillInfo, container_tab=None) -> None:
                 interactive=True,
                 visible=skill.requires.llm,
             )
+            # SEC-32: always present for an AI skill, empty when the model runs
+            # here (Gradio 6 does not reliably reveal a part that starts hidden).
+            model_notice = None
             if skill.requires.llm:
+                model_notice = gr.Markdown(value=_model_notice_text(initial_value))
+                model_dd._sec32_notice = model_notice
+                model_dd.change(fn=_on_model_notice, inputs=model_dd, outputs=model_notice)
                 if _lazy_sink is None:
                     _deferred_model_dropdowns.append(model_dd)
+                    _deferred_model_notices.append(model_notice)
                 else:
                     _lazy_sink.append(model_dd)
             refresh_models_btn = gr.Button(
@@ -2553,10 +2608,16 @@ def render(skill: SkillInfo, container_tab=None) -> None:
                 variant=("primary" if skill.output.type == "directory" else "secondary"),
             )
 
-    refresh_models_btn.click(
-        fn=lambda: gr.update(choices=_refresh_models()),
-        outputs=model_dd,
-    )
+    if model_notice is not None:
+        refresh_models_btn.click(
+            fn=lambda cur: (gr.update(choices=_refresh_models()), _on_model_notice(cur)),
+            inputs=model_dd, outputs=[model_dd, model_notice],
+        )
+    else:
+        refresh_models_btn.click(
+            fn=lambda: gr.update(choices=_refresh_models()),
+            outputs=model_dd,
+        )
 
     # Wire each output-folder picker's refresh button to re-scan the outputs dir.
     for _comp, _rbtn, _match, _fts in output_pickers:
