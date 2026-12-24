@@ -567,12 +567,14 @@ RECONCILIATION_TOLERANCE = 1.0  # Re 1, the standing tolerance convention
 
 def _fy_bounds(fy: str) -> Optional[tuple]:
     """"2025-26" -> (date(2025,4,1), date(2026,3,31)), or None if fy doesn't
-    parse (in which case the book read is left unbounded rather than wrongly
+    parse or its second half does not follow the first (in which case the book read is left unbounded rather than wrongly
     scoped)."""
     m = re.match(r"\s*(\d{4})-(\d{2})\s*$", fy or "")
     if not m:
         return None
     y1 = int(m.group(1))
+    if (y1 + 1) % 100 != int(m.group(2)):
+        return None          # "2025-27": the second half must follow the first
     return _dt.date(y1, 4, 1), _dt.date(y1 + 1, 3, 31)
 
 
@@ -1433,22 +1435,66 @@ def build_tcs_journals(collectors: list[Deductor], accounts: list[Account],
 
 # -------------------- output --------------------
 
-def journal_date() -> str:
-    """31-March of the current calendar year, ISO format."""
-    return _dt.date(_dt.date.today().year, 3, 31).isoformat()
+class StatementYearError(ValueError):
+    """The 26AS workbook's financial year is missing, invalid or inconsistent,
+    so the journal entries cannot be dated."""
+
+
+def journal_date(fy: str) -> str:
+    """31 March that closes the financial year `fy`, ISO format
+    ("2025-26" -> "2026-03-31"). Never looks at today's date. A blank or
+    invalid year raises StatementYearError."""
+    bounds = _fy_bounds(fy)
+    if bounds is None:
+        raise StatementYearError(f"'{fy}' is not a valid financial year")
+    return bounds[1].isoformat()
 
 
 def fy_prefix(fy: str) -> str:
     """Compact financial-year prefix for Transaction IDs: '2025-26' -> '2526'.
 
     Keeps Transaction IDs unique across years (next year's TDSJ01 would
-    otherwise collide). Falls back to the journal date's FY when fy is blank
-    (31-March of year Y closes FY (Y-1)-(Y))."""
-    m = re.match(r"\s*(\d{4})-(\d{2})\s*$", fy or "")
-    if m:
-        return m.group(1)[2:] + m.group(2)
-    y = _dt.date.today().year
-    return f"{(y - 1) % 100:02d}{y % 100:02d}"
+    otherwise collide). A blank or invalid year raises StatementYearError."""
+    bounds = _fy_bounds(fy)
+    if bounds is None:
+        raise StatementYearError(f"'{fy}' is not a valid financial year")
+    return f"{bounds[0].year % 100:02d}{bounds[1].year % 100:02d}"
+
+
+_YEAR_STOP_ENDING = ("so the entries cannot be dated. Nothing was built. "
+                     "Run 26AS Convert again on the PDF and pick the new workbook.")
+
+
+def check_statement_year(xlsx_path: Path) -> str:
+    """The one financial year the workbook names, or raise StatementYearError
+    with a plain message. Reads Part I, Part II and Part VI (a part that is
+    absent or carries no year line is ignored). Stops for: no year at all, an
+    invalid year, or parts that name different years. parse_parts() keeps its
+    own return value; this is a separate check."""
+    wb = load_workbook(xlsx_path, data_only=True)
+    named: list[str] = []
+    for sheet in ("Part I", "Part II", "Part VI"):
+        if sheet not in wb.sheetnames:
+            continue
+        meta = wb[sheet].cell(2, 1).value or ""
+        m = re.search(r"Financial Year:\s*([^\s,;|]+)", str(meta))
+        if m:
+            named.append(m.group(1))
+    if not named:
+        raise StatementYearError(
+            "this 26AS workbook does not say which financial year it is for, "
+            + _YEAR_STOP_ENDING)
+    for fy in named:
+        if _fy_bounds(fy) is None:
+            raise StatementYearError(
+                f"this 26AS workbook names the financial year {fy}, which is "
+                "not a valid year, " + _YEAR_STOP_ENDING)
+    years = sorted(set(named))
+    if len(years) > 1:
+        raise StatementYearError(
+            f"the parts of this 26AS workbook name different financial years "
+            f"({', '.join(years)}), " + _YEAR_STOP_ENDING)
+    return years[0]
 
 
 def _fmt(x: float) -> str:
@@ -1473,7 +1519,7 @@ def build_csv_rows(journals: list[Journal], fy: str) -> list[dict]:
     review screen's Save path partitions the same shape read back off disk
     via csv.DictReader, so one splitter serves both call sites.
     """
-    date = journal_date()
+    date = journal_date(fy)
     fy_pfx = fy_prefix(fy)
     rows: list[dict] = []
     for j in journals:
@@ -1495,9 +1541,7 @@ def build_csv_rows(journals: list[Journal], fy: str) -> list[dict]:
         else:
             tag, part_label = "TDS", "Part I"
         txn_id = f"{fy_pfx}-{kind}{j.sr:02d}"
-        desc = (f"{part_label} {tag} FY {fy} - {j.deductor} (Sec {j.section_label})"
-                 if fy else
-                 f"{part_label} {tag} - {j.deductor} (Sec {j.section_label})")
+        desc = f"{part_label} {tag} FY {fy} - {j.deductor} (Sec {j.section_label})"
         # Repeat Date / Transaction ID / Description on EVERY split row.
         # GnuCash's multi-split importer groups splits by matching
         # transaction fields (and the Transaction ID), NOT by blank-date
@@ -2061,6 +2105,9 @@ def run(xlsx_path: Path, gnucash_path: Path, out_path: Path,
         g_overrides: Optional[dict] = None,
         partner_comp_configured: bool = False,
         tds_expense_account: str = "") -> dict:
+    # The year check comes first: a workbook that cannot be dated stops here,
+    # before the book is read and before anything is written.
+    check_statement_year(xlsx_path)
     deductors, g_deductors, collectors, fy = parse_parts(xlsx_path)
     accounts = load_accounts(gnucash_path)
     # TDS-11: auto-load persisted human confirmations for this book. The
@@ -2126,6 +2173,9 @@ def run(xlsx_path: Path, gnucash_path: Path, out_path: Path,
         "already_posted": posted_ids, "mismatched": mismatches,
         "possibly_posted": lookalikes,
         "nothing_to_import": nothing_to_import, "error": posted_error,
+        "fy": fy, "journal_date": journal_date(fy),
+        # A statement with no entry in Part I, II or VI: nothing to journal.
+        "no_entries": not (deductors or g_deductors or collectors),
     }), encoding="utf-8")
 
     review_path = out_path.with_name(out_path.stem + "-review.csv")
@@ -2193,7 +2243,7 @@ def run(xlsx_path: Path, gnucash_path: Path, out_path: Path,
         "preflight_issues": pf_issues,
         "preflight_error": pf_error,
         "fy": fy,
-        "journal_date": journal_date(),
+        "journal_date": journal_date(fy),
         "deductors": len(deductors),
         "part_ii_deductors": len(g_deductors),
         "collectors": len(collectors),
@@ -2299,10 +2349,14 @@ def main(argv: list[str]) -> int:
         overrides, g_overrides, tcs_overrides = split_overrides(raw)
     else:
         g_overrides = tcs_overrides = None
-    stats = run(Path(argv[1]), Path(argv[2]), Path(argv[3]), overrides,
-               tcs_overrides=tcs_overrides, g_overrides=g_overrides,
-               partner_comp_configured=partner_comp_configured,
-               tds_expense_account=tds_expense_account)
+    try:
+        stats = run(Path(argv[1]), Path(argv[2]), Path(argv[3]), overrides,
+                    tcs_overrides=tcs_overrides, g_overrides=g_overrides,
+                    partner_comp_configured=partner_comp_configured,
+                    tds_expense_account=tds_expense_account)
+    except StatementYearError as e:
+        print(str(e), file=sys.stderr)
+        return 2
     for m in stats.get("posted_mismatches") or []:
         print(mismatch_red_flag(m))
     if stats.get("posted_check_error"):

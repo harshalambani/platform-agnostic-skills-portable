@@ -160,7 +160,7 @@ def test_s194t_stays_out_of_the_journal():
     d = ded(4, "ZENITH PARTNERS LLP", "194T", 100000.0, 10000.0)
     js = m.build_journals([d], chart(asset(ZEN_FD)), partner_comp_configured=True)
     assert js[0].category == "C" and js[0].excluded_from_journal is True
-    rows = m.build_csv_rows(js, "2526")
+    rows = m.build_csv_rows(js, "2025-26")
     assert rows == []                                                # NEGATIVE: nothing posted
 
 

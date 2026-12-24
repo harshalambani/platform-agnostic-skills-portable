@@ -12,8 +12,8 @@ accounts matched to the user's own chart of accounts.
 ## The three journal templates
 For each deductor, the section decides the category. Amounts come from that
 deductor's Part I sub-totals: `a` = Total Tax Deducted, `c` = Total Amount
-Paid/Credited. Every transaction is dated 31-March of the current calendar
-year.
+Paid/Credited. Every transaction is dated 31 March at the end of the
+statement's own financial year (FY 2025-26: 31 March 2026), never by today's date.
 
 **A. Interest — sections 194A, 193**
 - Dr `Expense:TDS on Interest` = a

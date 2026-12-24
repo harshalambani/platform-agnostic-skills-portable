@@ -38,7 +38,7 @@ Data/outputs/YYYY-MM-DD-HHMMSS-<input>-tds-journals.csv
 
 Files produced:
 
-- **`YYYY-MM-DD-HHMMSS-<input>-tds-journals.csv`** — One balanced journal transaction per TDS entry (every transaction's amounts sum to zero), debiting the TDS receivable / asset account and crediting the income account, ready for GnuCash CSV import.
+- **`YYYY-MM-DD-HHMMSS-<input>-tds-journals.csv`** — One balanced journal transaction per TDS entry (every transaction's amounts sum to zero), debiting the TDS receivable / asset account and crediting the income account, ready for GnuCash CSV import. Every entry is dated 31 March at the end of the statement's own financial year (FY 2025-26: 31 March 2026), not today's date.
 - **`YYYY-MM-DD-HHMMSS-<input>-tds-journals-partI.csv`** — Only written when the 26AS has 15G/15H (Part II) entries: the same journal with every 15G/15H transaction dropped whole. Import this instead of the full journal if you post 15G/15H entries by hand in GnuCash yourself, so the Interest-on-FD reclassification is not double-booked. Regenerated on every save from the Review screen, so it can never go stale.
 
 ## Tips
@@ -51,5 +51,6 @@ Entries whose deductor could not be matched to an account are flagged so you can
 |------|-------|
 | Run errors mentioning the endpoint / model. | This skill uses the LLM for fallback matching. Start Ollama (or set an endpoint in Settings). If the run stops because the endpoint address is not allowed: http:// works only for this computer and private-network addresses, and never with an API key. Anything else needs https://. Change the Base URL in Settings. |
 | The run stops with a message about a time limit or a step limit. | The model did not answer in time (10 minutes for a model on this computer or a private network, 2 minutes for any other, including Ollama cloud models), or the run used 15 steps without finishing. Use a smaller or faster model, or try a simpler request. A reply longer than 4,096 tokens is cut off and ends with a note saying so. |
+| The run stops saying the workbook does not say which financial year it is for, names an invalid year, or names different years. | The entries are dated 31 March of the statement's own financial year, so the workbook must name one valid year. Nothing was built. Run 26AS Convert again on the PDF and pick the new workbook. |
 | A deductor was assigned the wrong account. | Rename/add the account in GnuCash so its name is closer to the deductor, then re-run. |
 | s.194T reconciliation shows OPEN or VARIANCE. | OPEN means the Partner Compensation Reconciliation journal has not been run/posted yet for this FY -- run it first, then re-run this skill. VARIANCE or PARTIAL names the month(s) where 26AS and the posted journal disagree (or a month is missing) -- check that journal's postings for those months before importing. |

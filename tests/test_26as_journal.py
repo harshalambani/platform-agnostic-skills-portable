@@ -1255,8 +1255,9 @@ def test_tcs_and_tds_transaction_ids_never_collide(tmp_path):
 # Date + CSV output
 # ---------------------------------------------------------------------------
 
-def test_journal_date_is_march_31_current_year():
-    assert m.journal_date() == f"{dt.date.today().year}-03-31"
+def test_journal_date_is_march_31_closing_the_statements_own_year():
+    assert m.journal_date("2025-26") == "2026-03-31"
+    assert m.journal_date("2024-25") == "2025-03-31"
 
 
 def test_csv_roundtrips_and_balances(tmp_path):
