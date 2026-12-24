@@ -272,7 +272,7 @@ def test_scope_from_inputs():
     ("- Stopped payments: none", None),
     ("Error rate: 0", None),
     ("Done.\nStopped. is mentioned later", None),
-    ("Done.\nERROR: only the first line counts", None),
+    ("Done.\nERROR: a later error line", ("attention", "ERROR: a later error line")),
 ])
 def test_reply_outcome(reply, expect):
     assert _generic._reply_outcome(reply) == expect
@@ -381,7 +381,9 @@ def test_a_red_flag_reply_is_recorded_attention(env, hist, monkeypatch):
 def test_a_delivered_run_with_an_error_progress_line_is_ok(env, hist, monkeypatch):  # NEGATIVE
     _stub_run(monkeypatch, _writes_output("Wrote 1 row.\nError: page 3 could not be read, skipped"))
     _drive(env)
-    assert [r["result"] for r in _runhistory.tail(5)] == ["ok"]
+    # AUD-22: a later "Error: ..." line is now a failed check, so the delivered run needs a look
+    # ("attention"); it is still NOT recorded as failed, because the file was delivered.
+    assert [r["result"] for r in _runhistory.tail(5)] == ["attention"]
 
 
 def test_a_staging_failure_is_still_recorded_failed(env, hist, monkeypatch):

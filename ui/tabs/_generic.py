@@ -877,27 +877,43 @@ _ATTENTION_RX = re.compile(
 _ATTENTION_CAPS_RX = re.compile(
     r"\b(?:ERRORS?|MISMATCH(?:ES|\(ES\))?|DIFFERS|FAILED|FAILURES?|BLOCKED-FOR-REVIEW|"
     r"UNREADABLE|OUT OF BALANCE|ISSUES|CONFLICTS?|REFUSED|STATEMENT DISAGREES|IMPORT BLOCKED|"
-    r"NOT BOOKED|UNMATCHED BILL|DID NOT SETTLE)\b|CONFLICT\(S\)|NOT filing-ready|DO NOT FILE|"
-    r"MUST be reviewed before filing|run is NOT complete|NOT INCLUDED")
+    r"NOT BOOKED|UNMATCHED BILL|DID NOT SETTLE|DOES NOT TIE|does NOT match|APPORTION OFF|are EXCLUDED|"
+    r"NOT (?:TIED|POSTED|SETTLED|complete|clean|written|run))\b|"
+    r"\bNOT CHECKED\b(?!\s*\(return not supplied\)|\s+YET\b)|"
+    r"CONFLICT\(S\)|NOT filing-ready|DO NOT FILE|MUST be reviewed before filing|NOT INCLUDED|"
+    "[\u274c\U0001f534]")
+# a count above zero, before or after the word; "0.50" is not a zero
 _ATTENTION_COUNT_RX = re.compile(
-    r"\b[1-9]\d*\s+(?:\w+\s+)?(?:mismatch(?:es|\(es\))?|differences?)\b", re.IGNORECASE)
-_ATTENTION_PHRASE_RX = re.compile(
-    r"reconciliation variance|could not be matched to a bank credit|did not reconcile|"
-    r"tie-out skipped|NOT a clean run", re.IGNORECASE)
-# "0 failed", "0 errors", "Out of balance: 0", "errors: 0" are zero counts, not failures.
-_ZERO_COUNT_RX = re.compile(
-    r"\b0\s+(?:\w+\s+){0,2}(?:fail\w*|errors?|mismatch(?:es|\(es\))?|differences?|conflicts?)\b|"
-    r"\b(?:errors?|mismatch(?:es|\(es\))?|failed|failures?|out of balance)\s*[:=]\s*0\b",
+    r"(?<![\d.,])[1-9](?:[\d,]*\d)?\s+(?:[A-Za-z]\w*\s+)?"
+    r"(?:mismatch(?:es|\(es\))?|differences?|errors?|failures?|conflicts?|out of balance)\b|"
+    r"(?<!OCR )\b(?:errors?|mismatch(?:es|\(es\))?|failures?|conflicts?|out of balance|unreconciled)"
+    r"\s*[:=]?\s*(?=[\d.,]*[1-9])\d|"
+    r"\bmismatch(?:es|\(es\))?\s*[:=]\s*(?!none\b|no\b)[A-Za-z]",
     re.IGNORECASE)
+_ATTENTION_PHRASE_RX = re.compile(
+    r"reconciliation variance|could not be matched to a bank credit|did not reconcile|did not tie|"
+    r"tie-out skipped|NOT a clean run|could not be (?:read|checked)|"
+    r"completed with (?:[1-9]\d* issue|warnings|items to review)|"
+    r"s\.194T reconciliation \([^)]*\): (?!MATCH\b)", re.IGNORECASE)
+# "0 failed", "0 errors", "Out of balance: 0", "errors: 0" are TRUE zero counts, not failures
+# ("0.50" and "5,000.0 failed" are not zeros).
+_ZERO_COUNT_RX = re.compile(
+    r"(?<![\d.,])0\s+(?:of\s+\d+\s+|(?:[A-Za-z]\w*\s+){0,2})"
+    r"(?:fail\w*|errors?|mismatch(?:es|\(es\))?|differences?|conflicts?|out of balance)\b(?!\s*[:=])|"
+    r"\b(?:errors?|mismatch(?:es|\(es\))?|failed|failures?|conflicts?|out of balance)\s*[:=]\s*0(?:\.0+)?(?![.,]?\d)",
+    re.IGNORECASE)
+# the skill's own number in "completed with N issue(s)" / "NOT complete: N open item(s)"
+_OWN_COUNT_RX = re.compile(
+    r"completed with (\d+) issue|NOT complete:\s*(\d+) open item", re.IGNORECASE)
 _ATTENTION_HEAD = "### Needs your attention"
 
 
 def _failed_check(line) -> bool:
     """AUD-22: the ONE rule. True when a line of a skill's reply reports a failed check."""
-    t = _ZERO_COUNT_RX.sub(" ", str(line or ""))
-    # a bare ERROR / Error at the start of a line is an outcome only on the FIRST line of a reply
-    # (UI-54 first-line rule, pinned by test_reply_outcome); here it is left to that rule.
-    t = re.sub(r"^\s*[#*>\- ]*(?:ERROR|Error)\b", " ", t)
+    t = str(line or "").strip().lstrip("#*-> ").strip()
+    if _ERROR_RX.match(t):
+        return True
+    t = _ZERO_COUNT_RX.sub(" ", t)
     return bool(_ATTENTION_RX.search(t) or _ATTENTION_CAPS_RX.search(t)
                 or _ATTENTION_COUNT_RX.search(t) or _ATTENTION_PHRASE_RX.search(t))
 
@@ -905,18 +921,22 @@ def _failed_check(line) -> bool:
 def _attention_count(reply) -> int:
     """UI-41 / AUD-22: how many distinct lines of a skill's reply need the user first (RED FLAG,
     FAIL, a failed check, a missing statement). The lines stay where the skill put them. A reply
-    that opens with Stopped. / ERROR counts too, even when an output file exists."""
+    that opens with Stopped. / ERROR counts too, even when an output file exists. Where a caught
+    line carries the skill's own count ("completed with 3 issue(s)"), the larger number wins."""
     seen = set()
     first = ""
+    own = 0
     for ln in str(reply or "").splitlines():
         t = ln.strip().lstrip("#*-> ").strip()
         if t and not first:
             first = t
         if t and _failed_check(t):
             seen.add(t.lower())
-    if first and (_STOP_RX.match(first) or _ERROR_RX.match(first)):
+            for m in _OWN_COUNT_RX.finditer(t):
+                own = max(own, int(m.group(1) or m.group(2)))
+    if first and _STOP_RX.match(first):
         seen.add(first.lower())
-    return len(seen)
+    return max(len(seen), own)
 
 
 def _done_heading(reply) -> str:

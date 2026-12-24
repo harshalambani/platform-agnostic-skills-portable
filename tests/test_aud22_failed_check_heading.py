@@ -208,14 +208,113 @@ def test_a_plain_warning_keeps_the_amber_box_but_not_the_attention_heading():
     assert "rag-warn" in G._colorize_status(reply) or "WARNING" in G._colorize_status(reply)
 
 
-def test_a_later_line_starting_with_error_still_follows_the_first_line_rule():   # NEGATIVE
-    assert G._reply_outcome("Done.\nERROR: only the first line counts") is None
+def test_a_later_line_starting_with_error_is_a_failed_check():
+    for ln in ("ERROR: a later error line", "Error: x", "Error processing a.pdf: x", "ERROR - bank: x"):
+        _red("Wrote 12 rows.\n" + ln)
+    assert G._reply_outcome("Done.\nERROR: a later error line") == ("attention", "ERROR: a later error line")
 
 
 def test_lowercase_words_do_not_trip_the_capital_rule():                         # NEGATIVE
     for ln in ("no errors found", "the mismatch column is empty", "differs from last year",
                "issues are listed in the sheet", "refused nothing", "conflicts: 0"):
         assert not G._failed_check(ln), ln
+
+
+# ------------------------------------------- AUD-22 round 2: true zeros, counts, the skills' own verdicts ---
+
+@pytest.mark.parametrize("line", [
+    "OUT OF BALANCE: 0.50", "Out of balance: 0.50", "mismatch: 0.01", "MISMATCH = 0,50",
+    "0 rows 3 mismatches", "balance 5,000.0 failed the check", "0 checked, FAIL: 3",
+    "3 of 3 failed", "10 of 30 failed", "1,250 mismatches",
+    "\U0001f534 Step 6 result - final balance check: Could not verify closing balance",
+    "\u274c Step 3 result -- the mapped CSV was refused",
+    "Unresolved reconciliation errors: 4",
+    "Out of balance: 2   |   With exceptions: 0",
+    "Row count mismatch: 10 original -> 9",
+    "Withdrawal sum mismatch: original=5, transformed=4",
+    "unreconciled 12.50 -- opening-balance adjustment or investigate",
+])
+def test_true_counts_and_markers_are_red(line):
+    assert G._failed_check(line), line
+    _red("Wrote 12 rows.\n" + line)
+
+
+@pytest.mark.parametrize("line", [
+    "Out of balance: 0", "Out of balance: 0.00", "0 failed, 3 passed", "0 of 3 failed", "failed: 0 (of 12)",
+    "Unresolved reconciliation errors: 0", "Rows auto-corrected for OCR errors: 3",
+    "s.194T reconciliation (26AS vs Partner Comp journal): MATCH -- x",
+    "NOT CHECKED (return not supplied)", "NOT CHECKED YET (needs the book)",
+    "NOT corroborated by Form 16", "NOT determinable", "NOT counted",
+    "NOTE: 2 category(ies) could not be reconciled -- see Exceptions for the explicit reason",
+    "\U0001f7e1 Closing-balance gate -- unverified",
+    "BALANCE BREAK (continued by your choice): 3",
+    "Closing balance VERIFIED (independent): 100.00",
+    "unreconciled 0.00",
+])
+def test_true_zeros_and_other_notes_stay_quiet(line):                              # NEGATIVE
+    assert not G._failed_check(line), line
+    _green("Wrote 12 rows.\n" + line)
+
+
+def _src(rel):
+    return (AGENTS / rel).read_text(encoding="utf-8")
+
+
+# (the skill's own wording, file under src/agents, a fixed part that must still stand in that file)
+_OWN_VERDICTS = [
+    ("Sort completed with 3 issue(s):\n\n- one\n- two\n- three", "skill_cc_sort/agent.py", "Sort completed with {len(issues)} issue(s):"),
+    ("Credit card transactions completed with 2 issue(s):", "skill_cc_transactions/scripts/create_cc_transaction_list.py", "completed with"),
+    ("Gap report (statements that did not tie out):", "skill_cc_transactions/scripts/create_cc_transaction_list.py", "Gap report (statements that did not tie out):"),
+    ("1 statement(s) could not be read", "skill_cc_transactions/scripts/create_cc_transaction_list.py", "could not be read"),
+    ("Credit card spend booking NOT complete: 2 open item(s) above.", "skill_cc_spend_booking/report.py", "NOT complete:"),
+    ("NOT TIED - IMPORTED, CHECK BEFORE IMPORT", "skill_cc_spend_booking/report.py", "NOT TIED - IMPORTED, CHECK BEFORE IMPORT"),
+    ("Closing balance DOES NOT TIE to the statement", "skill_cc_spend_booking/report.py", "DOES NOT TIE"),
+    ("- NOT CHECKED - the already-posted check did not run: x", "skill_26as_journal/tools.py", "NOT CHECKED - the already-posted check did not run:"),
+    ("- NOT CHECKED - income-account balance pre-flight did not run: x", "skill_26as_journal/tools.py", "NOT CHECKED - income-account balance pre-flight did not run:"),
+    ("- *** NOT POSTED to a placeholder/hidden account (that leg is on Suspense)", "skill_26as_journal/tools.py", "*** NOT POSTED to a placeholder/hidden account"),
+    ("- Accounts to create in GnuCash: NOT CHECKED, book unreadable", "skill_26as_journal/tools.py", "Accounts to create in GnuCash: NOT CHECKED"),
+    ("- *** s.194T reconciliation (26AS vs Partner Comp journal): VARIANCE -- x", "skill_26as_journal/tools.py", "s.194T reconciliation (26AS vs Partner"),
+    ("NOT CHECKED against the book. Duplicate check skipped", "skill_gnucash_pipeline/agent.py", "NOT CHECKED against the book."),
+    ("Foreign dividend journal: NOT written -- x", "skill_itr_workbook/scripts/foreign_dividend_journal.py", "NOT written"),
+    ("2 certificate(s) could not be parsed and are EXCLUDED from the aggregate totals above", "skill_itr_workbook/agent.py", "are EXCLUDED from the aggregate totals above"),
+    ("Settings were NOT run with this entity's settings.", "skill_partner_comp_recon/agent.py", "NOT run with this entity's settings."),
+    ("Closing balance does NOT match the statement", "skill_krc/scripts/parse_krc_ledger.py", "does NOT match"),
+]
+
+
+@pytest.mark.parametrize("text,rel,fragment", _OWN_VERDICTS)
+def test_the_skills_own_verdict_is_red_and_still_stands_in_its_source(text, rel, fragment):
+    assert fragment in _src(rel), f"{rel} no longer says {fragment!r}"
+    _red("Wrote the output.\n" + text)
+
+
+def test_krc_recon_and_krc_gnucash_with_warnings_are_not_done(monkeypatch, tmp_path):
+    from agents.skill_krc_gnucash import agent as kg
+    from agents.skill_krc_recon import agent as kr
+    fake = types.SimpleNamespace(returncode=2, stdout="3 unmatched bills", stderr="")
+    monkeypatch.setattr(kr.subprocess, "run", lambda *a, **k: fake)
+    _red(kr.run(str(tmp_path), str(tmp_path / "l.xlsx"), "", str(tmp_path / "o.xlsx")))
+    monkeypatch.setattr(kg.subprocess, "run", lambda *a, **k: fake)
+    reply = kg.run(str(tmp_path / "b.xlsx"), str(tmp_path / "x.gnucash"), str(tmp_path / "out"))
+    _red(str(getattr(reply, "text", reply)))
+
+
+def test_the_26as_journal_reco_line_is_red_except_for_a_match(monkeypatch):
+    from agents.skill_26as_journal import tools
+    line = lambda status: f"- s.194T reconciliation (26AS vs Partner Comp journal): {status} -- x"  # noqa: E731
+    _red("Journals built\n" + line("VARIANCE"))
+    _green("Journals built\n" + line("MATCH"))
+    assert "s.194T reconciliation (26AS vs Partner" in _src("skill_26as_journal/tools.py")
+    assert hasattr(tools, "_reco_line")
+
+
+def test_the_heading_shows_the_skills_own_count_or_the_number_of_lines():
+    assert "3 item(s)" in G._done_heading("Sort completed with 3 issue(s):")
+    assert "4 item(s)" in G._done_heading("Credit card spend booking NOT complete: 4 open item(s) above.")
+    assert "2 item(s)" in G._done_heading("RED FLAG: a\nERROR - b: x")
+    assert "1 item(s)" in G._done_heading("RED FLAG: a\n- RED FLAG: a")
+    assert G._done_heading("Sort completed successfully.") == "### Done"
+    assert G._done_heading("Sort completed with 0 issue(s):") == "### Done"            # NEGATIVE
 
 
 # ------------------------------------------------ (b) a clean reply for every skill in the registry ---
@@ -226,9 +325,9 @@ CLEAN = {
     "skill_ais_reconcile": "26AS: aggregate TDS matches (1.00)\nBooks: aggregate TDS matches (1.00)",
     "skill_bank_skills": "Wrote 40 rows. Running balance: OK (1.00 -> 5.00)\nClosing balance: VERIFIED (5.00)",
     "skill_bob": "**a.pdf:** Wrote 5 rows\nBatch complete -- processed 1 PDF(s), produced 1 CSV(s)",
-    "skill_cc_sort": "Sorted 4 statement(s) into 2 folder(s).",
-    "skill_cc_spend_booking": "Booked 30 spend(s) in 4 statement(s). Nothing was refused.",
-    "skill_cc_transactions": "Listed 120 transaction(s) from 4 statement(s).",
+    "skill_cc_sort": "Sort completed successfully.",
+    "skill_cc_spend_booking": "Credit card spend booking completed successfully.",
+    "skill_cc_transactions": "Credit card transactions completed successfully.",
     "skill_csv_analyzer": "The file has 40 rows and 5 columns.",
     "skill_gnucash_account_mapper": "Mapped 40 of 40 accounts.",
     "skill_gnucash_coverage": "Coverage: 40 of 40 accounts have a mapping.",
@@ -244,10 +343,10 @@ CLEAN = {
     "skill_itr_workbook": "Verify: OK -- all identity checks passed.\nForm16: internal consistency OK (3 check(s)).\n"
                           "Form16: no form16_pdf supplied -- skipped.",
     "skill_kotak": "Wrote 40 rows. Running balance: OK (1.00 -> 5.00)",
-    "skill_krc": "Wrote 12 rows. Closing balance matches.",
-    "skill_krc_gnucash": "Booked 12 row(s) into the book.",
-    "skill_krc_recon": "All 12 bills match the ledger.",
-    "skill_mf_cas": "Three-way reconciliation: all categories agree.\nNOTE: 2 category(ies) could not be reconciled -- see Exceptions for the explicit reason",
+    "skill_krc": "Simplification complete.",
+    "skill_krc_gnucash": "GnuCash CSVs generated.",
+    "skill_krc_recon": "Reconciliation complete.",
+    "skill_mf_cas": "Three-way reconciliation: all categories agree.",
     "skill_msg_parser": "Read 3 message(s).",
     "skill_parser_generator": "Parser written and 12 of 12 sample rows matched.",
     "skill_partner_comp_recon": "All reconciliation categories agree; no exceptions raised.",
@@ -264,6 +363,37 @@ def test_the_clean_reply_table_covers_every_skill_in_the_registry():           #
     assert dirs == set(CLEAN), (sorted(dirs - set(CLEAN)), sorted(set(CLEAN) - dirs))
 
 
+# skill dir -> (file, fixed part of its clean sentence). Skills left out write their reply with the AI
+# model or build it from many parts, so they have no fixed sentence (their entry above is a stand-in).
+_CLEAN_SOURCE = {
+    "skill_cc_sort": ("skill_cc_sort/agent.py", "Sort completed successfully."),
+    "skill_cc_spend_booking": ("skill_cc_spend_booking/report.py", "Credit card spend booking completed successfully."),
+    "skill_cc_transactions": ("skill_cc_transactions/scripts/create_cc_transaction_list.py", "Credit card transactions completed successfully."),
+    "skill_krc": ("skill_krc/agent.py", "Simplification complete."),
+    "skill_krc_gnucash": ("skill_krc_gnucash/agent.py", "GnuCash CSVs generated."),
+    "skill_krc_recon": ("skill_krc_recon/agent.py", "Reconciliation complete."),
+    "skill_mf_cas": ("skill_mf_cas/agent.py", "Three-way reconciliation: all categories agree."),
+    "skill_partner_comp_recon": ("skill_partner_comp_recon/agent.py", "All reconciliation categories agree; no exceptions raised."),
+    "skill_itr_workbook": ("skill_itr_workbook/agent.py", "Verify: OK -- all identity checks passed."),
+    "skill_26as": ("skill_26as/agent.py", "Verify: OK"),
+}
+_CLEAN_MODEL_WRITTEN = {
+    "skill_csv_analyzer", "skill_summarize", "skill_translate", "skill_parser_generator", "skill_scaffold",
+    "skill_msg_parser", "skill_gnucash_account_mapper", "skill_gnucash_mapping_generator",
+}
+
+
+@pytest.mark.parametrize("skill", sorted(_CLEAN_SOURCE))
+def test_the_fixed_clean_sentence_still_stands_in_the_skills_source(skill):
+    rel, fragment = _CLEAN_SOURCE[skill]
+    assert fragment in _src(rel)
+    assert fragment.split(" -- ")[0].split(" \u2014")[0] in CLEAN[skill]
+
+
+def test_model_written_skills_are_only_those_named():
+    assert _CLEAN_MODEL_WRITTEN <= set(CLEAN) and not (_CLEAN_MODEL_WRITTEN & set(_CLEAN_SOURCE))
+
+
 @pytest.mark.parametrize("skill", sorted(CLEAN))
 def test_a_clean_reply_of_every_skill_shows_done_and_ok(skill):                  # NEGATIVE
     _green(CLEAN[skill])
@@ -275,7 +405,9 @@ def test_a_clean_reply_of_every_skill_shows_done_and_ok(skill):                 
 _VOCAB = re.compile(
     r"\b(?:ERRORS?|MISMATCH\w*|DIFFERS|FAIL\w*|BLOCKED\w*|UNREADABLE|REFUSED|REJECTED|CANNOT[ -]\w+|FATAL|"
     r"CONFLICT\w*|DISAGREES|UNMATCHED|UNVALIDATED|INVALID|NEEDS REVIEW|MANUAL REVIEW|"
-    r"NOT (?:READ|FOUND|BOOKED|SETTLE)|OUT OF BALANCE|BREAK|FLAGGED|TIMEOUT)\b")
+    r"NOT (?:READ|FOUND|BOOKED|SETTLE|TIED|CHECKED|POSTED|SETTLED|clean|complete|written|run|released)|"
+    r"DOES NOT TIE|does NOT match|VARIANCE|EXCLUDED|OUT OF BALANCE|BREAK|FLAGGED|TIMEOUT)\b|"
+    r"[\u274c\U0001f534]|completed with|did not tie|could not be read|could not be checked")
 
 # (file under src/agents, text on the line, why it is not a failed check of a reply)
 _QUIET = [
@@ -302,8 +434,13 @@ _QUIET = [
     ("skill_partner_comp_recon/gnucash_tieout.py", "CANNOT CHECK", "status cell value"),
     ("skill_partner_comp_recon/writer.py", "CANNOT CHECK", "status cell value"),
     ("skill_partner_comp_recon/writer.py", "CANNOT RECONCILE", "status cell value"),
+    ("skill_26as_journal/scripts/build_tds_journals.py", "VARIANCE", "status value in the data model / sheet cell"),
+    ("skill_26as_journal/tools.py", "VARIANCE", "status word in a docstring or message; the printed reco line is caught by its own phrase"),
+    ("skill_mf_cas/cg_writer.py", "VARIANCE", "status cell value; the reply carries the variance line"),
+    ("skill_partner_comp_recon/agent.py", "VARIANCE", "status cell value; the reply carries the variance line"),
+    ("skill_partner_comp_recon/writer.py", "VARIANCE", "status cell value"),
+    ("skill_partner_comp_recon/engine.py", "NOT CHECKED", "the return was not supplied or the check comes later: a note, not a failed check"),
 ]
-
 
 def _literals(tree):
     skip = set()
@@ -328,8 +465,8 @@ def test_every_failure_wording_in_src_agents_is_caught_or_listed_with_a_reason()
             if len(text) > 400:
                 continue
             for ln in text.splitlines():
-                if not _VOCAB.search(ln) or re.match(r"\s*[#*>\- ]*(ERROR|Error)\b", ln):
-                    continue                                   # a line starting ERROR is the first-line rule
+                if not _VOCAB.search(ln):
+                    continue
                 if G._failed_check(ln):
                     continue
                 if any(rel == f and sub in ln for f, sub, _why in _QUIET):
