@@ -10,12 +10,15 @@ Supported providers: "ollama", "openai_compatible".
 """
 from __future__ import annotations
 
+import time
+
 import gradio as gr
 
 from .. import _buildinfo
 from .. import _config
 from .. import _health
 from .. import _update
+from . import _generic
 
 
 # ---------------------------------------------------------------------------
@@ -398,8 +401,17 @@ def render() -> None:
 
     # SEC-32: always there, empty when the selected endpoint stays on this PC
     # or a private network. Filled by the page-load event and by the events below.
+    signals = _generic.endpoint_signals()
     endpoint_notice_md = gr.Markdown(value=_endpoint_notice(_load_active()))
     _deferred_endpoint_notices.append(endpoint_notice_md)
+
+    # After Switch, Save and Delete: this line, and through the signals the line
+    # on every skill's screen, so it is right when the skill is opened again.
+    def _on_endpoints_changed(name):
+        return [_endpoint_notice(name), *[time.time_ns()] * len(signals)]
+
+    tell = {"fn": _on_endpoints_changed, "inputs": [active_dd],
+            "outputs": [endpoint_notice_md, *signals]}
 
     status_md = gr.Markdown("_Select an endpoint and click Test Connection._")
 
@@ -408,8 +420,7 @@ def render() -> None:
         msg = _switch_active(name)
         return msg
 
-    switch_btn.click(fn=_on_switch, inputs=[active_dd], outputs=[status_md]).then(
-        fn=_on_endpoint_notice, inputs=[active_dd], outputs=[endpoint_notice_md])
+    switch_btn.click(fn=_on_switch, inputs=[active_dd], outputs=[status_md]).then(**tell)
     active_dd.change(fn=_on_endpoint_notice, inputs=[active_dd], outputs=[endpoint_notice_md])
 
     # Test connectivity.
@@ -552,7 +563,7 @@ def render() -> None:
         inputs=[ep_name, ep_provider, ep_base_url, ep_default_model,
                 ep_api_key, ep_temperature, ep_min_gap, ep_daily_cap, ep_set_active],
         outputs=[save_status, active_dd],
-    ).then(fn=_on_endpoint_notice, inputs=[active_dd], outputs=[endpoint_notice_md])
+    ).then(**tell)
 
     # Delete endpoint.
     def _on_delete(name):
@@ -583,7 +594,7 @@ def render() -> None:
             ep_name, ep_provider, ep_base_url, ep_default_model,
             ep_api_key, ep_temperature, ep_min_gap, ep_daily_cap, ep_set_active,
         ],
-    ).then(fn=_on_endpoint_notice, inputs=[active_dd], outputs=[endpoint_notice_md])
+    ).then(**tell)
 
     # -----------------------------------------------------------------------
     # Card large-spend flag (CC-03).

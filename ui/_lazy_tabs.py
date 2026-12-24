@@ -45,6 +45,10 @@ def register_group(app, tab, label: str, body) -> None:
     """
     from ui.tabs import _generic  # noqa: PLC0415
 
+    # Made here, outside the render, and never shared with another group: see
+    # _generic._endpoint_signals.
+    signal = _generic.new_endpoint_signal()
+
     @gr.render(
         triggers=[app.load],
         concurrency_limit=1,
@@ -59,4 +63,4 @@ def register_group(app, tab, label: str, body) -> None:
         # The page-wide model fill (wire_deferred_model_loads) ran against the
         # dropdowns that existed at build time; these are new, so they were
         # created already filled and only need the focus refresh.
-        _generic.wire_model_focus(dropdowns)
+        _generic.wire_model_focus(dropdowns, signal)

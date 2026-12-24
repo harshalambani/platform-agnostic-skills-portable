@@ -683,6 +683,27 @@ _deferred_model_dropdowns: list = []
 # SEC-32: the "this model runs on the internet" lines under those dropdowns.
 # Kept apart so the load event's outputs are the dropdowns first, then these.
 _deferred_model_notices: list = []
+# How the notices learn that Settings switched, saved or deleted an endpoint:
+# Settings gives each of these gr.State parts a new value, and the notices listen.
+# One for the page and one for each group that is built later. They cannot share
+# one: when a later group is drawn, Gradio's page replaces the listeners that other
+# groups have on the same outer part. (A tab's own select event would not do: it
+# does not fire for an inner tab that is reached again through its outer tab.)
+_endpoint_signals: list = []
+_page_signal: list = []
+
+
+def new_endpoint_signal():
+    signal = gr.State(0)
+    _endpoint_signals.append(signal)
+    return signal
+
+
+def endpoint_signals() -> list:
+    """All signals of this page, for the Settings events that raise them."""
+    if not _page_signal:
+        _page_signal.append(new_endpoint_signal())
+    return list(_endpoint_signals)
 
 
 def _llm_params():
@@ -720,6 +741,8 @@ def reset_deferred_model_dropdowns() -> None:
     """
     _deferred_model_dropdowns.clear()
     _deferred_model_notices.clear()
+    _endpoint_signals.clear()
+    _page_signal.clear()
 
 
 def wire_deferred_model_loads(app) -> None:
@@ -743,7 +766,7 @@ def wire_deferred_model_loads(app) -> None:
 
     app.load(fn=_fill, inputs=None, outputs=dropdowns + notices)
 
-    wire_model_focus(dropdowns)
+    wire_model_focus(dropdowns, _page_signal[0] if _page_signal else None)
 
 
 def _on_model_focus(current):
@@ -761,10 +784,10 @@ def _on_model_focus_notice(current):
     return upd, _on_model_notice(upd.get("value") if isinstance(upd, dict) else current)
 
 
-def wire_model_focus(dropdowns) -> None:
+def wire_model_focus(dropdowns, signal=None) -> None:
     """UI-49 focus refresh for each dropdown (also used by lazily built groups).
     A dropdown that has a SEC-32 notice beside it refreshes the notice in the
-    same event."""
+    same event, and the notice listens to ``signal`` (see _endpoint_signals)."""
     for _dd in dropdowns:
         if hasattr(_dd, "focus"):
             _note = getattr(_dd, "_sec32_notice", None)
@@ -772,6 +795,8 @@ def wire_model_focus(dropdowns) -> None:
                 _dd.focus(fn=_on_model_focus, inputs=_dd, outputs=_dd)
             else:
                 _dd.focus(fn=_on_model_focus_notice, inputs=_dd, outputs=[_dd, _note])
+                if signal is not None:
+                    signal.change(fn=_on_model_notice, inputs=_dd, outputs=_note)
 
 
 # PERF-04 C2: a tab group built AFTER the page loaded cannot be filled by the

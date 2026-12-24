@@ -5,10 +5,12 @@ connection: every function of ui/_health that could is patched to raise.
 """
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
 import gradio as gr
+import httpx
 import pytest
 
 from agents import llm_model_params as lmp
@@ -16,6 +18,8 @@ from agents.registry import discover
 from ui import _config, _health, webui
 from ui.tabs import _generic
 from ui.tabs import settings as tab_settings
+
+from tests.test_perf04c2_lazy_groups import _free_port, fire_page_load  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -382,30 +386,96 @@ def test_settings_notice_follows_the_selected_endpoint(app):
     assert chg.fn(None) == ""
 
 
+def _follow_ups(app, note):
+    """The follow-up events of Switch, Save and Delete: they run AFTER the button's
+    own event and read the dropdown."""
+    signals = list(_generic._endpoint_signals)
+    dd, _ = _settings_parts(app)
+    return [f for f in app.fns.values() if f.outputs == [note, *signals] and f.inputs == [dd]], signals
+
+
 def test_settings_notice_is_refreshed_after_switch_save_and_delete(app):
     dd, note = _settings_parts(app)
-    # follow-up events (run after the button's own event) that read the dropdown
-    followers = [f for f in app.fns.values() if f.outputs == [note] and f.inputs == [dd]
-                 and f.targets and f.targets[0][0] is None]
+    followers, signals = _follow_ups(app, note)
+    assert len(signals) == 1, "an early build has the page's signal only"
     assert len(followers) == 3, "one follow-up each for Switch, Save and Delete"
     # they run AFTER the button's event, so they see the saved address
     _set("hosted", {"hosted": dict(EP_HOSTED), "local": EP_LOCAL})
-    assert followers[0].fn("hosted") == SET_HOSTED.format(d="api.example.com")
+    assert followers[0].fn("hosted")[0] == SET_HOSTED.format(d="api.example.com")
     Cfg.data["endpoints"]["hosted"]["base_url"] = LOCAL          # the saved address changed
-    assert followers[0].fn("hosted") == ""
+    assert followers[0].fn("hosted")[0] == ""
     Cfg.data["endpoints"].pop("hosted")                          # deleted
-    assert followers[0].fn("hosted") == ""
+    assert followers[0].fn("hosted")[0] == ""
+
+
+def test_the_follow_up_gives_the_sentence_first_and_a_new_value_for_every_signal(app):
+    import time
+    dd, note = _settings_parts(app)
+    (first, *_), signals = _follow_ups(app, note)[0], _follow_ups(app, note)[1]
+    one = first.fn("hosted")
+    time.sleep(0.01)
+    two = first.fn("hosted")
+    assert one[0] == two[0] == SET_HOSTED.format(d="api.example.com")
+    assert len(one) == len(two) == 1 + len(signals)
+    for a, b in zip(one[1:], two[1:]):
+        assert a != b, "a signal must differ from call to call, or nothing is told"
+    # NEGATIVE: a local endpoint gives no sentence, and the signals still change
+    assert first.fn("local")[0] == "" and first.fn("local")[1] != one[1]
 
 
 def test_settings_page_load_fills_the_notice_in_the_same_event_as_the_status(app, monkeypatch):
     dd, note = _settings_parts(app)
     monkeypatch.setattr(tab_settings, "_build_status_markdown", lambda *a, **k: "status")
-    (load,) = [f for f in app.fns.values() if note in f.outputs and len(f.outputs) > 1]
-    assert load.outputs == list(tab_settings._deferred_status_panels) + [note]
+    loads = [f for f in app.fns.values()
+             if f.outputs == list(tab_settings._deferred_status_panels) + [note]]
+    assert len(loads) == 1
+    (load,) = loads
     out = load.fn()
     assert out[-1] == SET_HOSTED.format(d="api.example.com")
     _set("local", {"local": EP_LOCAL})
     assert load.fn()[-1] == ""
+
+
+def test_every_line_listens_to_exactly_one_signal_that_the_follow_ups_raise(app):
+    boxes = _with_notice(app)
+    _dd, note = _settings_parts(app)
+    followers, signals = _follow_ups(app, note)
+    ids = {sg._id for sg in signals}
+    for dd in boxes:
+        n = dd._sec32_notice
+        listening = [f for f in app.fns.values() if f.outputs == [n]
+                     and any(t[1] == "change" and t[0] in ids for t in f.targets)]
+        assert len(listening) == 1, "exactly one signal per line"
+        assert listening[0].inputs == [dd]
+    # NEGATIVE: the lines do not also listen to anything else that Settings raises
+    other = [f for f in app.fns.values() if f.outputs and f.outputs[0] in
+             [b._sec32_notice for b in boxes] and not any(
+                 t[1] in ("change", "focus", "load", "click") for t in f.targets)]
+    assert other == []
+
+
+def test_a_page_built_without_settings_still_works():
+    skill = next(s for s in discover(refresh=True) if s.requires.llm)
+    _generic.reset_deferred_model_dropdowns()
+    assert _generic._page_signal == [] and _generic._endpoint_signals == []
+    with gr.Blocks() as demo:
+        with _generic.lazy_group_scope() as sink:
+            _generic.render(skill)
+        _generic.wire_model_focus(sink)                  # no signal: no error, no listener
+    (dd,) = [b for b in demo.blocks.values() if isinstance(b, gr.Dropdown) and b.label == "Model"]
+    assert [f for f in demo.fns.values() if f.outputs == [dd._sec32_notice]
+            and any(t[1] == "change" and t[0] != dd._id for t in f.targets)] == []
+    with gr.Blocks() as demo2:
+        _generic.render(skill)
+        _generic.wire_deferred_model_loads(demo2)           # page signal absent: still fine
+
+
+def test_the_reset_empties_both_signal_lists():
+    _generic.new_endpoint_signal()
+    _generic.endpoint_signals()
+    assert _generic._endpoint_signals and _generic._page_signal
+    _generic.reset_deferred_model_dropdowns()
+    assert _generic._endpoint_signals == [] and _generic._page_signal == []
 
 
 def test_settings_registry_resets_with_its_notices():
@@ -419,3 +489,160 @@ def test_the_notices_never_probe_the_network(app):
     assert _generic._model_notice_text("x:cloud") == RUN_SENTENCE.format(d="api.example.com")
     assert tab_settings._endpoint_notice("lcloud") == SET_LOCAL_CLOUD
     assert lmp.ai_destination(HOSTED, "m") == "api.example.com"
+
+
+# ------------------------------------------- the launched app, groups built later ---
+
+def _patch_all(mp):
+    def boom(*a, **k):
+        raise AssertionError("the notice must never probe the network")
+    for name in ("_get_json", "_post_json", "check", "check_cached", "check_with_model",
+                 "probe_model", "get_model_choices", "get_model_choices_if_known",
+                 "_check_uncached"):
+        mp.setattr(_health, name, boom)
+    mp.setattr(_health, "prime_async", lambda *a, **k: None)
+    mp.setattr(_config, "load_portable_config", lambda *a, **k: Cfg.data)
+    mp.setattr(_generic, "_refresh_models", lambda **kw: [("m1", "m1"), ("x:cloud", "x:cloud")])
+    mp.setattr(_generic, "_default_model_value", lambda ch: "m1")
+    mp.setattr(_generic, "_startup_model_choices",
+               lambda: ([("m1", "m1"), ("x:cloud", "x:cloud")], "m1"))
+
+
+def _post(base, sh, fn_index, data):
+    """Send one event through the queue, the way the page does; return its answer."""
+    r = httpx.post(f"{base}/gradio_api/queue/join", timeout=30, json={
+        "data": data, "fn_index": fn_index, "session_hash": sh, "trigger_id": None})
+    assert r.status_code == 200
+    with httpx.stream("GET", f"{base}/gradio_api/queue/data?session_hash={sh}", timeout=60) as s:
+        for line in s.iter_lines():
+            if line.startswith("data:"):
+                m = json.loads(line[5:])
+                if m.get("msg") == "process_completed":
+                    assert m.get("success"), m
+                    return m["output"]
+    raise AssertionError("no answer")
+
+
+@pytest.fixture(scope="module")
+def launched():
+    mp = pytest.MonkeyPatch()
+    _patch_all(mp)
+    _set("hosted", {"hosted": EP_HOSTED, "local": EP_LOCAL, "lcloud": EP_LOCAL_CLOUD})
+    eager = webui.build_app(launch=False)
+    n_lines = len(_with_notice(eager))
+    app = webui.build_app(launch=False, lazy=True)
+    cfg = app.get_config_file()
+    page = [s._id for s in _generic._page_signal]
+    later = [s._id for s in _generic._endpoint_signals if s._id not in page]
+    (note,) = tab_settings._deferred_endpoint_notices
+    dd, _ = _settings_parts(app)
+    port = _free_port()
+    app.launch(server_name="127.0.0.1", server_port=port, prevent_thread_lock=True, quiet=True)
+    base = f"http://127.0.0.1:{port}"
+    try:
+        outs, sh = fire_page_load(base, cfg)
+        yield {"app": app, "cfg": cfg, "base": base, "outs": outs, "sh": sh, "page": page,
+               "later": later, "note": note._id, "dd": dd._id, "n_lines": n_lines}
+    finally:
+        app.close()
+        mp.undo()
+
+
+def _all_deps(L):
+    """(dependency, group) for the page's own events (group None) and every built group's."""
+    for d in L["cfg"]["dependencies"]:
+        if d.get("render_id") is None and d.get("rendered_in") is None:
+            yield d, None
+    for rid, o in L["outs"].items():
+        for d in o["render_config"]["dependencies"]:
+            yield d, rid
+
+
+def _signal_listeners(L):
+    """signal id -> notice ids that listen to it (a notice event reads the Model box)."""
+    sig = set(L["page"]) | set(L["later"])
+    seen = {}
+    for d, _g in _all_deps(L):
+        for t in d["targets"]:
+            if t[1] == "change" and t[0] in sig and len(d["outputs"]) == 1 and len(d["inputs"]) == 1:
+                seen.setdefault(t[0], []).append(d["outputs"][0])
+    return seen
+
+
+def _follow_up_deps(L):
+    sig = L["later"] + L["page"]
+    return [d for d, g in _all_deps(L) if g is None and d["outputs"] == [L["note"], *sig]
+            and d["inputs"] == [L["dd"]]]
+
+
+def test_launched_every_line_listens_to_exactly_one_signal_and_no_two_groups_share(launched):
+    L = launched
+    assert len(L["later"]) >= 2 and len(set(L["later"])) == len(L["later"]), \
+        "every later group has a signal of its own"
+    assert len(L["page"]) == 1 and L["page"][0] not in L["later"]
+    seen = _signal_listeners(L)
+    notices = [n for ns in seen.values() for n in ns]
+    assert len(notices) == len(set(notices)) == L["n_lines"] == 8, \
+        "every one of the 8 lines listens to exactly one signal"
+    # NEGATIVE: a later group's signal is listened to only from inside that one group
+    for s in L["later"]:
+        owners = {g for d, g in _all_deps(L) for t in d["targets"] if t[0] == s}
+        assert len(owners - {None}) <= 1
+    # the signal of every line is among the outputs of all three follow-ups
+    follow = _follow_up_deps(L)
+    assert len(follow) == 3
+    for d in follow:
+        assert set(seen) <= set(d["outputs"][1:])
+
+
+def test_launched_NEGATIVE_no_outer_part_is_listened_to_from_two_groups_or_group_and_page(launched):
+    L = launched
+    page_ids = {c["id"] for c in L["cfg"]["components"]}
+    who = {}
+    for d, g in _all_deps(L):
+        for t in d["targets"]:
+            if t[0] in page_ids:
+                who.setdefault((t[0], t[1]), set()).add(g)
+    assert who, "the check found nothing to look at"
+    for key, groups in who.items():
+        later = groups - {None}
+        assert len(later) <= 1, f"{key} is listened to from several later groups"
+        assert not (later and None in groups), f"{key} is listened to by the page and a later group"
+
+
+def test_launched_the_follow_up_of_a_switch_tells_every_line_and_each_line_then_answers(launched):
+    L = launched
+    follow = _follow_up_deps(L)[0]
+    line_by_signal = {}
+    for d, g in _all_deps(L):
+        for t in d["targets"]:
+            if t[1] == "change" and t[0] in L["later"] and len(d["outputs"]) == 1:
+                line_by_signal.setdefault(t[0], d)
+    # only some groups hold an AI skill; each of those listens to its own signal
+    assert line_by_signal and set(line_by_signal) == set(_signal_listeners(L)) & set(L["later"])
+    # Gradio reports a changed State only when something listens to it: a group with
+    # no AI skill has a signal nobody listens to, and is rightly left out.
+    sig = set(_signal_listeners(L))
+    assert len(sig) == len(line_by_signal) + 1
+
+    def switch_to(name, active, endpoints):
+        _set(active, endpoints)                           # what the button's own event saved
+        out = _post(L["base"], L["sh"], follow["id"], [name])
+        assert set(out.get("changed_state_ids", [])) >= set(sig), \
+            "every signal must be reported as changed"
+        return out
+
+    eps = {"hosted": EP_HOSTED, "local": EP_LOCAL}
+    out = switch_to("local", "local", eps)
+    assert out["data"][0] == ""
+    for d in line_by_signal.values():
+        assert _text(_post(L["base"], L["sh"], d["id"], ["x:cloud"])["data"][0]) == \
+            RUN_SENTENCE.format(d="Ollama's cloud")
+    out = switch_to("hosted", "hosted", eps)               # and back
+    assert out["data"][0] == SET_HOSTED.format(d="api.example.com")
+    for d in line_by_signal.values():
+        assert _text(_post(L["base"], L["sh"], d["id"], ["m1"])["data"][0]) == \
+            RUN_SENTENCE.format(d="api.example.com")
+    # NEGATIVE: the same switch twice still tells every line (the value is new each time)
+    out = switch_to("hosted", "hosted", eps)
+    assert set(out["changed_state_ids"]) >= set(sig)
