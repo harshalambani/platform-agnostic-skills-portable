@@ -54,6 +54,7 @@ try:
         _sys.path.insert(0, str(_dbt_root))
 except Exception:  # noqa: BLE001 - never stop a script from starting
     pass
+from agents import safe_cells  # noqa: E402
 from agents._native_resolve import resolve_pdftotext, WrongPdftextFlavourError  # noqa: E402
 
 
@@ -1084,7 +1085,7 @@ def run(pdf_path: Path, out_path: Path) -> dict:
             build_part_viii(ws, assessee, p8)
         else:
             build_empty_part(ws, assessee, title)
-    wb.save(out_path)
+    safe_cells.save_text_workbook(wb, out_path)
 
     recon_mismatches = reconcile_part_i(p1)
     recon_mismatches_ii = reconcile_part_i(p2)

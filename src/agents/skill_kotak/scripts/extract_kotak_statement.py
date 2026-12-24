@@ -36,7 +36,6 @@ Usage:
 
 from __future__ import annotations
 
-import csv
 import re
 import sys
 from dataclasses import dataclass
@@ -79,6 +78,7 @@ try:
 except Exception:  # noqa: BLE001 - never stop a script from starting
     pass
 
+from agents import safe_cells  # noqa: E402
 from agents.bank_common import normalize as _normalize  # noqa: E402
 from agents.bank_common import password as _password  # noqa: E402
 from agents.bank_common import text_quality as _text_quality  # noqa: E402
@@ -212,7 +212,7 @@ def extract(pdf_path: Path, password: Optional[str] = None) -> list[Row]:
 
 def write_csv(rows: list[Row], out_path: Path) -> None:
     with out_path.open("w", newline="", encoding="utf-8") as f:
-        w = csv.writer(f)
+        w = safe_cells.writer(f)
         w.writerow(["#", "DATE", "DESCRIPTION", "CHQ/REF.NO.", "WITHDRAWAL", "DEPOSIT", "BALANCE"])
         for r in rows:
             w.writerow(r.as_csv())

@@ -33,6 +33,17 @@ import re
 from datetime import datetime
 from pathlib import Path
 
+# DBT-01: put the folder that holds the `agents` package on sys.path (see agents/_paths.py).
+try:
+    import sys as _sys
+    from pathlib import Path as _Path
+    _dbt_root = next((_p for _p in _Path(__file__).resolve().parents
+                      if (_p / "agents" / "_paths.py").is_file()), None)
+    if _dbt_root is not None and str(_dbt_root) not in _sys.path:
+        _sys.path.insert(0, str(_dbt_root))
+except Exception:  # noqa: BLE001 - never stop a script from starting
+    pass
+from agents import safe_cells  # noqa: E402
 from openpyxl import Workbook
 from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
 
@@ -223,7 +234,7 @@ def main():
     ws2.column_dimensions['B'].width = 32
 
     args.out_path.parent.mkdir(parents=True, exist_ok=True)
-    wb.save(args.out_path)
+    safe_cells.save_text_workbook(wb, args.out_path)
     print(f"Saved {args.out_path}")
     print(f"Data rows: {len(rows)}  (1 brought-forward + {len(data_only)} transactions)")
     print(f"Rows with Txn Number: {with_txn_id}/{len(data_only)}")

@@ -19,6 +19,7 @@ cells), never a baked number for that arithmetic.
 """
 from __future__ import annotations
 
+from agents import safe_cells
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill
 
@@ -46,8 +47,13 @@ class _SW:
         self.ws = ws
         self.row = 1
 
+    def formula(self, col: int, text: str, **kwargs):
+        """A cell the app itself means as a formula."""
+        return self.cell(col, safe_cells.Formula(text), **kwargs)
+
     def cell(self, col: int, value=None, *, bold: bool = False, number_format: str | None = None, flag: bool = False):
-        c = self.ws.cell(row=self.row, column=col, value=value)
+        c = self.ws.cell(row=self.row, column=col)
+        safe_cells.put(c, value)  # text from outside stays text; Formula stays a formula
         if bold:
             _bold(c)
         if number_format:
@@ -148,7 +154,7 @@ def _write_instalment_sheet(ws, estimate: "adv.AdvanceTaxEstimate", regime_estim
 
     sw.cell(1, "Tax due on returned income (= Tax liability - full-year TDS)", bold=True)
     due_row = sw.row
-    sw.cell(2, f"=MAX(0,{refs['tax_liability']}-{refs['tds']})", number_format=INR_FORMAT)
+    sw.formula(2, f"=MAX(0,{refs['tax_liability']}-{refs['tds']})", number_format=INR_FORMAT)
     sw.row += 2
 
     sw.cell(1, "Instalment", bold=True)
@@ -175,9 +181,9 @@ def _write_instalment_sheet(ws, estimate: "adv.AdvanceTaxEstimate", regime_estim
         sw.cell(2, due_date)
         sw.cell(3, pct)
         sw.cell(4, _excluded_amount(estimate, regime_estimate, i), number_format=INR_FORMAT)
-        sw.cell(5, f"=MAX(0,({due_cell}-D{row})*{pct})", number_format=INR_FORMAT)
+        sw.formula(5, f"=MAX(0,({due_cell}-D{row})*{pct})", number_format=INR_FORMAT)
         sw.cell(6, estimate.advance_tax_cumulative_paid[i], number_format=INR_FORMAT)
-        sw.cell(7, f"=MAX(0,E{row}-F{row})", number_format=INR_FORMAT)
+        sw.formula(7, f"=MAX(0,E{row}-F{row})", number_format=INR_FORMAT)
         sw.cell(8, inst.amount, number_format=INR_FORMAT)
         sw.row += 1
         table_rows.append(row)
@@ -199,14 +205,14 @@ def _write_instalment_sheet(ws, estimate: "adv.AdvanceTaxEstimate", regime_estim
         sw.cell(2, due_dates[idx])
         sw.row += 1
         sw.cell(1, "Due so far (cumulative)")
-        sw.cell(2, f"=E{trow}", number_format=INR_FORMAT)
+        sw.formula(2, f"=E{trow}", number_format=INR_FORMAT)
         due_so_far_row = sw.row
         sw.row += 1
         sw.cell(1, "Paid so far (cumulative)")
-        sw.cell(2, f"=F{trow}", number_format=INR_FORMAT)
+        sw.formula(2, f"=F{trow}", number_format=INR_FORMAT)
         sw.row += 1
         sw.cell(1, "To pay", bold=True)
-        sw.cell(2, f"=MAX(0,B{due_so_far_row}-B{due_so_far_row + 1})", number_format=INR_FORMAT, bold=True)
+        sw.formula(2, f"=MAX(0,B{due_so_far_row}-B{due_so_far_row + 1})", number_format=INR_FORMAT, bold=True)
         sw.row += 1
 
 

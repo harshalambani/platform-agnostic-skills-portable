@@ -19,6 +19,7 @@ try:
         _sys.path.insert(0, str(_dbt_root))
 except Exception:  # noqa: BLE001 - never stop a script from starting
     pass
+from agents import safe_cells  # noqa: E402
 from agents.gnc_book import GncBookUnreadable, read_xml_root  # noqa: E402,F401
 
 logger = logging.getLogger(__name__)
@@ -279,7 +280,7 @@ def parse_gnucash_file(gnucash_file: str, gnucash_bank_account: Optional[str] = 
 
         # Extract description
         description_elem = txn.find(f'{NS["trn"]}description')
-        description = description_elem.text if description_elem is not None else ""
+        description = safe_cells.plain_cell(description_elem.text) if description_elem is not None else ""
 
         # Extract splits
         splits_container = txn.find(f'{NS["trn"]}splits')

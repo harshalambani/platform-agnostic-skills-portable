@@ -9,7 +9,6 @@ Public surface:
     map_accounts()   — apply a pre-built mapping YAML to a canonical CSV.
 """
 
-import csv
 import functools
 import json
 import math
@@ -22,6 +21,7 @@ from urllib.error import HTTPError as _HTTPError
 
 import yaml
 
+from agents import safe_cells
 from agents import _paths
 from agents.balance_utils import _safe_float
 from agents import llm_client as _llm_client
@@ -3319,7 +3319,7 @@ def _rewrite_confidence_report_from_csv(mapped_csv_path: str, report_path: str) 
     Returns the recomputed confidence_counts.
     """
     with open(mapped_csv_path, 'r', encoding='utf-8', errors='replace') as f:
-        rows = list(csv.DictReader(f))
+        rows = list(safe_cells.DictReader(f))
 
     confidence_counts: Dict[str, int] = {}
     manual_review: List[Dict] = []
@@ -3535,7 +3535,7 @@ def _statement_end(canonical_csv: str):
     """MAP-31: the last row date of the canonical CSV (None if none parse)."""
     try:
         with open(canonical_csv, 'r', encoding='utf-8', errors='replace') as f:
-            return _period_end(list(csv.DictReader(f)))
+            return _period_end(list(safe_cells.DictReader(f)))
     except OSError:
         return None
 
@@ -3617,7 +3617,7 @@ def map_accounts(
 
     print(f"[mapper] Loading canonical CSV: {canonical_csv_path}")
     with open(canonical_csv_path, 'r', encoding='utf-8', errors='replace') as f:
-        reader = csv.DictReader(f)
+        reader = safe_cells.DictReader(f)
         canonical_rows = list(reader)
         headers = reader.fieldnames or []
 
@@ -3718,7 +3718,7 @@ def map_accounts(
     output_headers = list(headers) + ['Account', 'Confidence', 'MatchReason']
     Path(output_mapped_csv).parent.mkdir(parents=True, exist_ok=True)
     with open(output_mapped_csv, 'w', newline='', encoding='utf-8') as f:
-        writer = csv.DictWriter(f, fieldnames=output_headers, extrasaction='ignore')
+        writer = safe_cells.DictWriter(f, fieldnames=output_headers, extrasaction='ignore')
         writer.writeheader()
         writer.writerows(mapped_rows)
     print(f"[mapper] Wrote {len(mapped_rows)} rows")
@@ -4036,10 +4036,10 @@ def run(
     blocked_log: Dict[int, str] = {}
     if guard is not None:
         with open(str(out_path), 'r', encoding='utf-8', errors='replace') as f:
-            _g_rows = list(csv.DictReader(f))
+            _g_rows = list(safe_cells.DictReader(f))
         if _g_rows and _apply_target_guard(_g_rows, guard, blocked_log, result['confidence_counts']):
             with open(str(out_path), 'w', newline='', encoding='utf-8') as f:
-                w = csv.DictWriter(f, fieldnames=list(_g_rows[0].keys()))
+                w = safe_cells.DictWriter(f, fieldnames=list(_g_rows[0].keys()))
                 w.writeheader()
                 w.writerows(_g_rows)
             _emit_mapper_progress(
@@ -4076,7 +4076,7 @@ def run(
     _OWN_EVIDENCE_FN[0] = _own_ev
     if historical_pairs_for_llm:
         with open(str(out_path), 'r', encoding='utf-8', errors='replace') as f:
-            mapped_rows = list(csv.DictReader(f))
+            mapped_rows = list(safe_cells.DictReader(f))
         history_model = _build_history_token_model(historical_pairs_for_llm, _stmt_ref)
         # MAP-13: own-transfer evidence for the IFSC fallback, from this book's
         # history (same vocabulary as the MAP-14 gate on the AI pass).
@@ -4136,7 +4136,7 @@ def run(
             _emit_mapper_progress(f"history pass: {history_mapped_count + _hist_low_count} rows matched")
             raw_keys = list(mapped_rows[0].keys())
             with open(str(out_path), 'w', newline='', encoding='utf-8') as f:
-                writer = csv.DictWriter(f, fieldnames=raw_keys)
+                writer = safe_cells.DictWriter(f, fieldnames=raw_keys)
                 writer.writeheader()
                 writer.writerows(mapped_rows)
 
@@ -4155,7 +4155,7 @@ def run(
     # both mapped_rows and account_list are needed below by the Step 5
     # suspense pass regardless of whether unmatched_count was > 0 here.
     with open(str(out_path), 'r', encoding='utf-8', errors='replace') as f:
-        mapped_rows = list(csv.DictReader(f))
+        mapped_rows = list(safe_cells.DictReader(f))
     account_list = sorted(all_account_paths)
 
     # --- Step 4.0: built-in "ATM cash -> Cash" rule (medium) ---
@@ -4626,7 +4626,7 @@ def run(
     mapped_rows = import_ready_rows(mapped_rows)
     headers_out = order_import_ready_headers(mapped_rows[0].keys())
     with open(str(out_path), 'w', newline='', encoding='utf-8') as f:
-        writer = csv.DictWriter(f, fieldnames=headers_out, extrasaction='ignore')
+        writer = safe_cells.DictWriter(f, fieldnames=headers_out, extrasaction='ignore')
         writer.writeheader()
         writer.writerows(mapped_rows)
     _emit_mapper_progress(f"CSV written: {len(mapped_rows)} rows")

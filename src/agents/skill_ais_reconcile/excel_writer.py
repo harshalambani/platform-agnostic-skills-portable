@@ -27,6 +27,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
 
+from agents import safe_cells
 from agents.skill_ais_reconcile import ais_categories as AC
 from agents.skill_ais_reconcile.reconcile import AisRecoReport, ElementReco
 from agents.skill_ais_reconcile.reconcile_26as import Ais26asReport, CategoryTieOut, QuarterTieOut
@@ -677,4 +678,4 @@ def write_reco_workbook(report: AisRecoReport, out_path: str,
     if suggestions is not None:
         _write_feedback_sheet(wb, suggestions)
 
-    wb.save(out_path)
+    safe_cells.save_text_workbook(wb, out_path)

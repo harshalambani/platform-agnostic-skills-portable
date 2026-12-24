@@ -12,7 +12,6 @@ Output: Canonical 8-column CSV for Phase 3/4/6 consumption:
         missing; includes Balance for Phase 4 reconciliation)
 """
 
-import csv
 import io
 import json
 import logging
@@ -23,6 +22,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from agents import safe_cells
 from agents.balance_utils import format_balance_summary as _fmt_bal
 from agents.bank_common import normalize as _normalize
 from agents.bank_common.consolidate import StatementGroup, consolidate as _consolidate
@@ -740,7 +740,7 @@ def transform_icici_statement(xls_path: str, output_path: str) -> Dict[str, Any]
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
     with open(output_path, 'w', newline='', encoding='utf-8') as f:
-        writer = csv.writer(f)
+        writer = safe_cells.writer(f)
         # Canonical 8-column schema for Phase 3/4/6 consumption — header sourced
         # from the single canonical_io definition so it can't drift from the
         # other bank skills. Row values below are written positionally in the
@@ -971,7 +971,7 @@ def run(
         consolidation_warnings = consolidated.warnings
 
         with open(output_path, "w", newline="", encoding="utf-8") as f:
-            writer = csv.DictWriter(f, fieldnames=list(CANONICAL_FIELDS))
+            writer = safe_cells.DictWriter(f, fieldnames=list(CANONICAL_FIELDS))
             writer.writeheader()
             writer.writerows(consolidated.rows)
 
@@ -1025,7 +1025,7 @@ def run(
 def _read_canonical_csv(path: str | Path) -> list[dict]:
     """Read a canonical 8-column CSV back into a list of row dicts."""
     with open(path, "r", encoding="utf-8") as f:
-        return [dict(r) for r in csv.DictReader(f)]
+        return [dict(r) for r in safe_cells.DictReader(f)]
 
 
 class ICICISkill:

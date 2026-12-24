@@ -17,6 +17,7 @@ GnuCash-family skills):
 from __future__ import annotations
 
 from openpyxl import Workbook
+from agents import safe_cells
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
@@ -124,4 +125,4 @@ def write_report_workbook(scan, out_path: str) -> None:
     wb.remove(wb.active)
     _write_missing_sheet(wb, scan)
     _write_checked_sheet(wb, scan)
-    wb.save(out_path)
+    safe_cells.save_text_workbook(wb, out_path)

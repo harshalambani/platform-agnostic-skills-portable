@@ -61,6 +61,8 @@ from pathlib import Path
 import gradio as gr
 import yaml
 
+from agents import safe_cells
+
 from .. import _config as _config_mod
 from .. import _filedialog
 from .. import _safe_paths
@@ -219,7 +221,7 @@ def _load_review_rows(review_csv_path: str) -> list[dict]:
     if not p.is_file():
         return []
     with open(p, "r", newline="", encoding="utf-8", errors="replace") as f:
-        rows = list(csv.DictReader(f))
+        rows = list(safe_cells.DictReader(f))
     out = []
     for r in rows:
         row = {k: (r.get(k) or "") for k in REVIEW_COLUMNS}

@@ -26,6 +26,7 @@ try:
 except Exception:  # noqa: BLE001 - never stop a script from starting
     pass
 from agents import _paths  # noqa: E402
+from agents import safe_cells  # noqa: E402
 _paths.ensure_scripts("skill_gnucash_intercompany")
 
 from excel_report import (  # noqa: E402
@@ -176,5 +177,5 @@ def write_matrix_workbook(m: dict, out_path: str) -> str:
     wb.active.title = "Matrix"
     _pairs_sheet(wb.create_sheet("Pairs"), m)
     _all_exceptions_sheet(wb.create_sheet("All Exceptions"), m)
-    wb.save(out_path)
+    safe_cells.save_text_workbook(wb, out_path)
     return out_path

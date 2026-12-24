@@ -52,6 +52,7 @@ STUB_FILES = frozenset({
     "src/agents/skill_bob/scripts/extract_bob_statement.py",
     "src/agents/skill_cc_sort/scripts/extract_sort_cc_pdfs.py",
     "src/agents/skill_cc_transactions/scripts/create_cc_transaction_list.py",
+    "src/agents/skill_hsbc/scripts/build_xlsx.py",
     "src/agents/skill_hsbc/scripts/ocr_to_tsv.py",
     "src/agents/skill_hsbc/scripts/parse_tsv.py",
     "src/agents/skill_kotak/scripts/extract_kotak_statement.py",

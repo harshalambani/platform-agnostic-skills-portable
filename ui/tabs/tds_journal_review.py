@@ -35,7 +35,6 @@ for why a stale hand-filtered copy was the original bug.
 """
 from __future__ import annotations
 
-import csv
 import json
 from html import escape as html_escape
 from pathlib import Path
@@ -55,6 +54,7 @@ from ui._review_engine import (
     payload_box_css,
 )
 from ui.tabs._generic import _MAX_UPLOAD_SIZE_BYTES
+from agents import safe_cells
 from agents.skill_26as_journal.scripts.part_labels import PART_II_LABEL
 
 APP_ID = "tdsjr"
@@ -175,7 +175,7 @@ def _row_presentation(row: dict) -> None:
 
 def _load_review_rows(review_path: str) -> list[dict]:
     with open(review_path, "r", encoding="utf-8", errors="replace") as f:
-        rows = list(csv.DictReader(f))
+        rows = list(safe_cells.DictReader(f))
     for row in rows:
         _row_presentation(row)
         # TDS-15: a row left out on a previous Save starts struck through.
@@ -533,12 +533,12 @@ _REVIEW_HEADERS = ["Sr", "Deductor", "Section", "Category", "Credit Account",
 
 def _read_csv_rows(path: Path) -> list[dict]:
     with open(path, "r", encoding="utf-8", errors="replace") as f:
-        return list(csv.DictReader(f))
+        return list(safe_cells.DictReader(f))
 
 
 def _write_csv_rows(path: Path, headers: list[str], rows: list[dict]) -> None:
     with open(path, "w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=headers, extrasaction="ignore")
+        w = safe_cells.DictWriter(f, fieldnames=headers, extrasaction="ignore")
         w.writeheader()
         w.writerows(rows)
 

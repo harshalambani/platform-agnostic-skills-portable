@@ -53,6 +53,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date
 
+from agents import safe_cells
 import configs
 import interest_234
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
@@ -694,7 +695,9 @@ def render_hierarchy(ws, start_row: int, root: HNode, source_sheet: str,
         nonlocal row
         label = INDENT * level + node.name
         if node.is_leaf:
-            ws.cell(row=row, column=label_col, value=label).font = _font()
+            leaf_label = ws.cell(row=row, column=label_col)
+            safe_cells.put(leaf_label, label)  # an account name from the book stays text
+            leaf_label.font = _font()
             c = ws.cell(row=row, column=money_col, value=f"='{source_sheet}'!{node.source}")
             c.number_format = INR_FORMAT
             c.font = _font()
@@ -702,7 +705,8 @@ def render_hierarchy(ws, start_row: int, root: HNode, source_sheet: str,
             row += 1
             return here
 
-        head = ws.cell(row=row, column=label_col, value=label)
+        head = ws.cell(row=row, column=label_col)
+        safe_cells.put(head, label)  # an account name from the book stays text
         head.font = _font(bold=True)
         row += 1
 

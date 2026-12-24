@@ -8,7 +8,6 @@ choices. The deterministic builder always writes a valid, balanced CSV
 (unmatched deductors go to Suspense), and every call verifies its own output.
 """
 import ast
-import csv
 import json
 import os
 import re
@@ -25,6 +24,7 @@ SCRIPT = Path(__file__).parent / "scripts" / "build_tds_journals.py"
 # authoritative summary agent.py returns -- see final_summary's docstring.
 # scripts/ is not a package (mirrors that module's own sys.path-insert
 # comment for tds_learnings.py), so import it the same way.
+from agents import safe_cells  # noqa: E402
 from agents import _paths  # noqa: E402
 _paths.ensure_scripts("skill_26as_journal")
 import build_tds_journals as _BTJ  # noqa: E402
@@ -76,7 +76,7 @@ def _verify(csv_path: str) -> str:
     groups: dict = {}
     order: list = []
     with p.open(newline="", encoding="utf-8") as f:
-        for row in csv.DictReader(f):
+        for row in safe_cells.DictReader(f):
             acct = (row.get("Account") or "").strip()
             amt = float(row["Amount"]) if (row.get("Amount") or "").strip() else 0.0
             key = (row.get("Transaction ID") or "").strip() or (
@@ -170,7 +170,7 @@ def _gate_ambiguous_overrides(overrides: dict, output_path: str):
         # TDS-05: Sr restarts per Part, so rows are keyed series + Sr
         # ("TDSJ2", "15GJ2"), never by Sr alone.
         rows_by_sr = {}
-        for r in csv.DictReader(f):
+        for r in safe_cells.DictReader(f):
             series = _BTJ.series_for_category((r.get("Category") or "").strip())
             rows_by_sr[series + (r.get("Sr") or "").strip()] = r
 
@@ -356,7 +356,7 @@ def final_summary(output_path: str, gnucash_path: str = "",
 
     if review.is_file():
         with review.open(newline="", encoding="utf-8") as f:
-            rows = list(csv.DictReader(f))
+            rows = list(safe_cells.DictReader(f))
         if rows:
             def conf(r):
                 return (r.get("Confidence") or "").strip()
@@ -403,7 +403,7 @@ def final_summary(output_path: str, gnucash_path: str = "",
             lines.append(f"- Accounts to create in GnuCash: NOT CHECKED, {exc}")
     if existing is not None and out.is_file():
         with out.open(newline="", encoding="utf-8") as f:
-            used = {(r.get("Account") or "").strip() for r in csv.DictReader(f)}
+            used = {(r.get("Account") or "").strip() for r in safe_cells.DictReader(f)}
         missing = sorted(a for a in used if a and a not in existing)
         lines.append("- Accounts to create in GnuCash before import: "
                      + (", ".join(missing) if missing else "none"))

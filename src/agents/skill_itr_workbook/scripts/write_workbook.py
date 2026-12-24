@@ -26,6 +26,7 @@ from __future__ import annotations
 from datetime import date
 from pathlib import Path
 
+from agents import safe_cells
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill
 
@@ -102,18 +103,26 @@ class _SheetWriter:
         self.row = 1
 
     def cell(self, col: int, value=None, *, bold: bool = False, number_format: str | None = None):
-        c = self.ws.cell(row=self.row, column=col, value=value)
+        c = self.ws.cell(row=self.row, column=col)
+        safe_cells.put(c, value)  # text from outside stays text; Formula stays a formula
         if bold:
             _bold(c)
         if number_format:
             c.number_format = number_format
         return c
 
+    def formula(self, col: int, text: str, **kwargs):
+        """A cell the app itself means as a formula."""
+        return self.cell(col, safe_cells.Formula(text), **kwargs)
+
     def label_value(self, label: str, value=None, *, number_format: str | None = INR_FORMAT):
         self.cell(1, label)
         c = self.cell(2, value, number_format=number_format)
         self.row += 1
         return c
+
+    def label_formula(self, label: str, text: str, *, number_format: str | None = INR_FORMAT):
+        return self.label_value(label, safe_cells.Formula(text), number_format=number_format)
 
     def header(self, text: str):
         self.cell(1, text, bold=True)
@@ -292,7 +301,7 @@ def write_entity_sheet(wb: Workbook, entity, year_key: str, rules: rules_engine.
         sw.label_value("Form16 115BAC(1A) opt-out election", form16_election, number_format=None)
     sw.label_value(
         "Suggested ITR form",
-        "=IF('BusinessPL'!B2<>0,\"ITR-3\",\"ITR-2\")", number_format=None,
+        safe_cells.Formula("=IF('BusinessPL'!B2<>0,\"ITR-3\",\"ITR-2\")"), number_format=None,
     )
     return layout
 
@@ -335,7 +344,7 @@ def write_business_sheet(wb: Workbook, business: sch.BusinessSchedule) -> dict:
     layout["remuneration"] = sw.label_value("Partner/proprietor remuneration", business.remuneration)
     layout["expenses"] = sw.label_value("Business expenses (net)", business.expenses_total)
     sw.cell(1, "Net business income")
-    sw.cell(2, f"=B{sw.row - 2}+B{sw.row - 1}", number_format=INR_FORMAT)
+    sw.formula(2, f"=B{sw.row - 2}+B{sw.row - 1}", number_format=INR_FORMAT)
     layout["net"] = f"B{sw.row}"
     sw.row += 1
     return layout
@@ -471,7 +480,7 @@ def write_capital_gains_sheet(wb: Workbook, cg: sch.CapitalGainsSchedule, rules_
     layout["st_taxable_gross"] = sw.label_value("STCG taxable (total)", cg.st_taxable_gross)
 
     sw.cell(1, "112A/111A tax on special-rate CG (regime-independent)")
-    special_tax_cell = sw.cell(
+    special_tax_cell = sw.formula(
         2,
         f"={layout['lt_before_split'].coordinate}*'Rules'!{rules_layout['ltcg_rate_before'].coordinate}"
         f"+{layout['lt_after_split'].coordinate}*'Rules'!{rules_layout['ltcg_rate_after'].coordinate}"
@@ -1110,12 +1119,12 @@ def write_computation_leaf_cells(
     ws = wb.create_sheet("Computation")
     sw = _SheetWriter(ws)
     sw.header("Computation")
-    salary_cell = sw.label_value("Salary income", f"='Salary'!{salary_layout['income_chargeable'].coordinate}")
-    hp_cell = sw.label_value("Income from house property", f"='HouseProperty'!{hp_layout['income'].coordinate}")
-    biz_cell = sw.label_value("Business/profession income", f"='BusinessPL'!{business_layout['net']}")
-    os_cell = sw.label_value("Other sources income", f"='OtherSources'!{os_layout['taxable_total']}")
-    cg_lt_cell = sw.label_value("Capital gains -- LT (special rate)", f"='CapitalGains'!{cg_layout['lt_taxable_gross'].coordinate}-'CapitalGains'!{cg_layout['lt_exemption'].coordinate}")
-    cg_st_cell = sw.label_value("Capital gains -- ST (special rate)", f"='CapitalGains'!{cg_layout['st_taxable_gross'].coordinate}")
+    salary_cell = sw.label_formula("Salary income", f"='Salary'!{salary_layout['income_chargeable'].coordinate}")
+    hp_cell = sw.label_formula("Income from house property", f"='HouseProperty'!{hp_layout['income'].coordinate}")
+    biz_cell = sw.label_formula("Business/profession income", f"='BusinessPL'!{business_layout['net']}")
+    os_cell = sw.label_formula("Other sources income", f"='OtherSources'!{os_layout['taxable_total']}")
+    cg_lt_cell = sw.label_formula("Capital gains -- LT (special rate)", f"='CapitalGains'!{cg_layout['lt_taxable_gross'].coordinate}-'CapitalGains'!{cg_layout['lt_exemption'].coordinate}")
+    cg_st_cell = sw.label_formula("Capital gains -- ST (special rate)", f"='CapitalGains'!{cg_layout['st_taxable_gross'].coordinate}")
     sw.blank()
     leaf = {
         "salary_cell": salary_cell, "hp_cell": hp_cell, "biz_cell": biz_cell,
@@ -1179,38 +1188,38 @@ def write_computation_tail(
     def _regime_block(prefix: str, slab_refs: dict, rebate_max_ti: str, rebate_max_amt: str,
                        rebate_marginal: str, surcharge_refs: dict) -> str:
         sw.header(f"{prefix} regime")
-        tax_normal_cell = sw.cell(2, f"={presentation._slab_tax_formula(normal_for_slab_cell, slab_refs)}", number_format=INR_FORMAT)
+        tax_normal_cell = sw.formula(2, f"={presentation._slab_tax_formula(normal_for_slab_cell, slab_refs)}", number_format=INR_FORMAT)
         sw.cell(1, "Tax on normal-rate income")
         tax_normal_ref = tax_normal_cell.coordinate
         sw.row += 1
 
         sw.cell(1, "112A/111A tax on special-rate CG")
-        cg_tax_cell = sw.cell(2, f"='CapitalGains'!{cg_layout['special_tax_cell']}", number_format=INR_FORMAT)
+        cg_tax_cell = sw.formula(2, f"='CapitalGains'!{cg_layout['special_tax_cell']}", number_format=INR_FORMAT)
         cg_tax_ref = cg_tax_cell.coordinate
         sw.row += 1
 
         sw.cell(1, "87A rebate")
-        rebate_cell = sw.cell(2, f"={_rebate_formula(normal_for_slab_cell, tax_normal_ref, rebate_max_ti, rebate_max_amt, rebate_marginal)}", number_format=INR_FORMAT)
+        rebate_cell = sw.formula(2, f"={_rebate_formula(normal_for_slab_cell, tax_normal_ref, rebate_max_ti, rebate_max_amt, rebate_marginal)}", number_format=INR_FORMAT)
         rebate_ref = rebate_cell.coordinate
         sw.row += 1
 
         sw.cell(1, "Tax after rebate + special-rate tax")
-        after_rebate_cell = sw.cell(2, f"=MAX(0,{tax_normal_ref}-{rebate_ref})+{cg_tax_ref}", number_format=INR_FORMAT)
+        after_rebate_cell = sw.formula(2, f"=MAX(0,{tax_normal_ref}-{rebate_ref})+{cg_tax_ref}", number_format=INR_FORMAT)
         after_rebate_ref = after_rebate_cell.coordinate
         sw.row += 1
 
         sw.cell(1, "Surcharge")
-        surcharge_cell = sw.cell(2, f"={presentation._surcharge_formula(f'({normal_for_slab_cell}+{cg_lt_cell.coordinate}+{cg_st_cell.coordinate})', after_rebate_ref, surcharge_refs)}", number_format=INR_FORMAT)
+        surcharge_cell = sw.formula(2, f"={presentation._surcharge_formula(f'({normal_for_slab_cell}+{cg_lt_cell.coordinate}+{cg_st_cell.coordinate})', after_rebate_ref, surcharge_refs)}", number_format=INR_FORMAT)
         surcharge_ref = surcharge_cell.coordinate
         sw.row += 1
 
         sw.cell(1, "Cess")
-        cess_cell = sw.cell(2, f"=({after_rebate_ref}+{surcharge_ref})*'Rules'!{rules_layout['cess_rate'].coordinate}", number_format=INR_FORMAT)
+        cess_cell = sw.formula(2, f"=({after_rebate_ref}+{surcharge_ref})*'Rules'!{rules_layout['cess_rate'].coordinate}", number_format=INR_FORMAT)
         cess_ref = cess_cell.coordinate
         sw.row += 1
 
         sw.cell(1, "Tax liability")
-        liability_cell = sw.cell(2, f"={after_rebate_ref}+{surcharge_ref}+{cess_ref}", number_format=INR_FORMAT)
+        liability_cell = sw.formula(2, f"={after_rebate_ref}+{surcharge_ref}+{cess_ref}", number_format=INR_FORMAT)
         sw.row += 1
         return {
             "liability": liability_cell.coordinate,
@@ -1234,7 +1243,7 @@ def write_computation_tail(
     sw.blank()
 
     sw.cell(1, "Selected regime (from Entity sheet)")
-    sw.cell(2, f"={regime_cell}", number_format=None)
+    sw.formula(2, f"={regime_cell}", number_format=None)
     sw.row += 1
 
     uncl = model.unclassified
@@ -1250,27 +1259,27 @@ def write_computation_tail(
         # ITR-06: relief comes off the liability HERE, so the refund below,
         # and everything that reads it, sees the reduced figure.
         sw.cell(1, "Tax liability before foreign tax relief (selected regime)")
-        pre_relief_cell = sw.cell(2, f"=IF({regime_cell}=\"old\",{old_liability},{new_liability})", number_format=INR_FORMAT).coordinate
+        pre_relief_cell = sw.formula(2, f"=IF({regime_cell}=\"old\",{old_liability},{new_liability})", number_format=INR_FORMAT).coordinate
         sw.row += 1
         sw.cell(1, "Less - foreign tax relief (s.90/91) -- Form 67 must be filed")
-        relief_cell_c = sw.cell(2, f"='ForeignTax'!{_ft.relief_cell}", number_format=INR_FORMAT).coordinate
+        relief_cell_c = sw.formula(2, f"='ForeignTax'!{_ft.relief_cell}", number_format=INR_FORMAT).coordinate
         sw.row += 1
         sw.cell(1, liability_label)
-        selected_liability_cell = sw.cell(2, f"=MAX(0,{pre_relief_cell}-{relief_cell_c})", number_format=INR_FORMAT).coordinate
+        selected_liability_cell = sw.formula(2, f"=MAX(0,{pre_relief_cell}-{relief_cell_c})", number_format=INR_FORMAT).coordinate
         sw.row += 1
     else:
         sw.cell(1, liability_label)
-        selected_liability_cell = sw.cell(2, f"=IF({regime_cell}=\"old\",{old_liability},{new_liability})", number_format=INR_FORMAT).coordinate
+        selected_liability_cell = sw.formula(2, f"=IF({regime_cell}=\"old\",{old_liability},{new_liability})", number_format=INR_FORMAT).coordinate
         sw.row += 1
 
-    taxes_paid_cell = sw.label_value("Taxes paid", f"='TaxesPaid'!{tp_layout['total']}")
+    taxes_paid_cell = sw.label_formula("Taxes paid", f"='TaxesPaid'!{tp_layout['total']}")
 
     sw.cell(1, refund_label)
     # Sign-safe s.288B rounding (see presentation.mround_safe): Excel's
     # MROUND(x,m) raises #NUM! whenever x and m have opposite signs, which is
     # exactly the tax-payable (x < 0, m > 0) case -- bug fix, 2026-07-22.
     round_tax_ref = f"'Rules'!{rules_layout['round_tax_nearest'].coordinate}"
-    refund_cell = sw.cell(
+    refund_cell = sw.formula(
         2, f"={presentation.mround_safe(f'{taxes_paid_cell.coordinate}-{selected_liability_cell}', round_tax_ref)}",
         number_format=INR_FORMAT,
     )

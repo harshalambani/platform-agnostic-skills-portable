@@ -15,10 +15,11 @@ skill's build script.
 """
 from __future__ import annotations
 
-import csv
 import html
 from pathlib import Path
 from typing import Literal
+
+from agents import safe_cells
 
 ReasonKind = Literal["account_mapping", "data_value", "judgment", "unknown"]
 
@@ -106,7 +107,7 @@ def read_review_rows(csv_path: Path) -> list[dict[str, str]]:
     csv.DictReader; callers should treat missing fields as empty strings.
     """
     with open(csv_path, newline="", encoding="utf-8") as f:
-        reader = csv.DictReader(f)
+        reader = safe_cells.DictReader(f)
         return [dict(row) for row in reader]
 
 

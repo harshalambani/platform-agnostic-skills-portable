@@ -89,6 +89,7 @@ try:
         _sys.path.insert(0, str(_dbt_root))
 except Exception:  # noqa: BLE001 - never stop a script from starting
     pass
+from agents import safe_cells  # noqa: E402
 from agents._native_resolve import resolve_qpdf  # noqa: E402
 from agents.secret_redact import redact_text  # noqa: E402
 
@@ -571,7 +572,7 @@ def write_xlsx(simplified_rows: list[dict], references: list[dict], output_path:
     for col_idx, width in enumerate(rwidths, start=1):
         ws2.column_dimensions[ws2.cell(1, col_idx).column_letter].width = width
 
-    wb.save(output_path)
+    safe_cells.save_text_workbook(wb, output_path)
 
 
 def main() -> int:

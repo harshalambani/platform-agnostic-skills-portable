@@ -27,9 +27,9 @@ place, so there is nothing to filter at this layer.
 """
 from __future__ import annotations
 
-import csv
 from pathlib import Path
 
+from agents import safe_cells
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
@@ -235,7 +235,7 @@ def write_report_workbook(
     _write_period_summary_sheet(wb, summary_equity, summary_nonequity)
     _write_reconciliation_sheet(wb, reconciliation)
     _write_exceptions_sheet(wb, reconciliation)
-    wb.save(out_path)
+    safe_cells.save_text_workbook(wb, out_path)
 
     stem = Path(out_path).with_suffix("")
     _write_matched_lots_csv(matched_lots, f"{stem}_matched_lots.csv")
@@ -243,7 +243,7 @@ def write_report_workbook(
 
 def _write_matched_lots_csv(rows: list, out_path: str) -> None:
     with open(out_path, "w", newline="", encoding="utf-8") as f:
-        w = csv.writer(f)
+        w = safe_cells.writer(f)
         w.writerow(_MATCHED_LOT_HEADERS)
         for m in rows:
             w.writerow(_matched_lot_values(m))

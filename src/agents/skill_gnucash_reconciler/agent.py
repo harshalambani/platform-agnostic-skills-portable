@@ -6,7 +6,6 @@ Flags: duplicates and missing transactions. Balance gaps are not checked in this
 """
 
 import json
-import csv
 import re
 from pathlib import Path
 from typing import Dict, List, Tuple, Optional, Any
@@ -24,6 +23,7 @@ try:
         _sys.path.insert(0, str(_dbt_root))
 except Exception:  # noqa: BLE001 - never stop a script from starting
     pass
+from agents import safe_cells  # noqa: E402
 from agents.gnc_book import GncBookUnreadable, read_xml_root  # noqa: E402,F401
 
 logger = logging.getLogger(__name__)
@@ -94,7 +94,7 @@ def parse_gnucash_for_reconcile(file_path: str, account_filter: Optional[str] = 
                     if date_elem is not None:
                         date_posted = date_elem.text
                 elif child.tag.endswith('}description'):
-                    txn_desc = child.text or ''
+                    txn_desc = safe_cells.plain_cell(child.text) or ''
                 elif child.tag.endswith('}num'):
                     # Transaction number — cheque no. or transfer reference
                     txn_num = child.text or ''
@@ -182,7 +182,7 @@ def parse_csv(file_path: str) -> List[Dict[str, Any]]:
     """Parse normalized CSV from Phase 1."""
     rows = []
     with open(file_path, 'r', encoding='utf-8') as f:
-        reader = csv.DictReader(f)
+        reader = safe_cells.DictReader(f)
         for i, row in enumerate(reader, start=2):  # Start at 2 (skip header)
             rows.append({
                 'row_num': i,
@@ -780,7 +780,7 @@ def detect_contra_entries(
 def write_report(output_path: str, report: List[Dict]) -> None:
     """Write reconciliation report to CSV."""
     with open(output_path, 'w', newline='', encoding='utf-8') as f:
-        writer = csv.writer(f)
+        writer = safe_cells.writer(f)
         writer.writerow(['Row', 'Date', 'Description', 'Amount', 'Status', 'Details'])
         for row in report:
             writer.writerow([

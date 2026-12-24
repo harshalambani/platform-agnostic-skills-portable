@@ -56,10 +56,11 @@ write_journal_csv() is the only function that touches the filesystem.
 from __future__ import annotations
 
 import calendar
-import csv
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from agents import safe_cells
 
 from .engine import (
     RECONCILIATION_TOLERANCE,
@@ -712,6 +713,6 @@ def write_journal_csv(journals: list, output_path: str) -> None:
     out_path = Path(output_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with out_path.open("w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=JOURNAL_HEADERS)
+        w = safe_cells.DictWriter(f, fieldnames=JOURNAL_HEADERS)
         w.writeheader()
         w.writerows(rows)

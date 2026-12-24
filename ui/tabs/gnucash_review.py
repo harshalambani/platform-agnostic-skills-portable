@@ -20,7 +20,6 @@ the engine's design rule — no bespoke JS for this screen anymore.
 """
 from __future__ import annotations
 
-import csv
 from datetime import datetime
 from html import escape as html_escape
 import json
@@ -33,6 +32,7 @@ import gradio as gr
 from ui import _config as _config_mod
 from ui import _filedialog
 from ui import _safe_paths
+from agents import safe_cells
 from ui.tabs import _entity_book
 from ui._review_engine import (
     Column,
@@ -479,7 +479,7 @@ def _load_review_data(csv_path: str, gnucash_path: str) -> str:
         return f"<p>GnuCash file not found: {gc_p.name}</p>"
 
     with open(csv_p, "r", encoding="utf-8", errors="replace") as f:
-        rows = list(csv.DictReader(f))
+        rows = list(safe_cells.DictReader(f))
 
     booked = _load_booked_sidecar(csv_p)
     if not rows and not booked:
@@ -584,7 +584,7 @@ def _check_after_import(csv_path: str, gnucash_path: str):
         mapped = []
         try:
             with open(csv_p, "r", encoding="utf-8", errors="replace", newline="") as f:
-                mapped = list(csv.DictReader(f))
+                mapped = list(safe_cells.DictReader(f))
         except OSError:
             pass
         out_p = csv_p.with_name(csv_p.stem + "_missing_rows.csv")
@@ -593,7 +593,7 @@ def _check_after_import(csv_path: str, gnucash_path: str):
         base_p = bg.bank_base_name(out_p)
         mrows = []
         with open(out_p, "r", encoding="utf-8", newline="") as f:
-            mrows = list(csv.DictReader(f))
+            mrows = list(safe_cells.DictReader(f))
         bg.write_bank_base_csv(mrows, base_p, root=csv_p.parent)
         lines.append("")
         lines.append(f"**{n} row(s) are absent from this bank's account:**")
@@ -825,9 +825,9 @@ def _save_changes(changes_json: str) -> tuple[str, "gr.update"]:
         # Every row is now excluded: keep the header, import nothing.
         try:
             with open(csv_path, "r", encoding="utf-8", errors="replace", newline="") as rf:
-                hdr = csv.DictReader(rf).fieldnames or []
+                hdr = safe_cells.DictReader(rf).fieldnames or []
             with open(csv_path, "w", newline="", encoding="utf-8") as wf:
-                csv.DictWriter(wf, fieldnames=list(hdr)).writeheader()
+                safe_cells.DictWriter(wf, fieldnames=list(hdr)).writeheader()
         except Exception as e:
             logging.getLogger(__name__).warning("could not blank %s: %s", csv_path, e)
     if all_rows and csv_path:
@@ -847,7 +847,7 @@ def _save_changes(changes_json: str) -> tuple[str, "gr.update"]:
             except Exception:
                 try:
                     with open(csv_p, "r", encoding="utf-8", errors="replace") as rf:
-                        original_headers = csv.DictReader(rf).fieldnames or []
+                        original_headers = safe_cells.DictReader(rf).fieldnames or []
                     headers = list(original_headers)
                     # Add any new keys from payload that aren't in original
                     payload_keys = set(all_rows[0].keys())
@@ -856,7 +856,7 @@ def _save_changes(changes_json: str) -> tuple[str, "gr.update"]:
                 except Exception:
                     headers = list(all_rows[0].keys())
             with open(csv_p, "w", newline="", encoding="utf-8") as f:
-                writer = csv.DictWriter(f, fieldnames=headers, extrasaction="ignore")
+                writer = safe_cells.DictWriter(f, fieldnames=headers, extrasaction="ignore")
                 writer.writeheader()
                 writer.writerows(all_rows)
             export_msg = f"CSV re-exported: {csv_p.name} ({len(all_rows)} rows)"
