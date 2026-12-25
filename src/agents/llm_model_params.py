@@ -74,6 +74,56 @@ def langchain_timeout_seconds(base_url: str, model: str = "") -> int:
     return LANGCHAIN_TIMEOUT_HOSTED_SECONDS
 
 
+# ---------------------------------------------------------------------------
+# SEC-32: where does the text go? One rule, and the sentences built from it.
+# ---------------------------------------------------------------------------
+
+OLLAMA_CLOUD = "Ollama's cloud"
+
+
+def ai_destination(base_url: str, model: str = "") -> str:
+    """Who receives the text of an AI call, in plain words, or "" when it stays
+    on this computer or a private network.
+
+    The host name when the address is not this computer or a private network;
+    otherwise "Ollama's cloud" for a model whose name ends in :cloud or -cloud
+    (it is reached through the local Ollama, which forwards it); otherwise "".
+    The host comes from the parsed address, so a port, user name or password
+    in it never shows. Nothing is looked up and nothing goes over the network.
+    """
+    try:
+        from agents import endpoint_policy
+    except ImportError:  # run from inside src/agents
+        import endpoint_policy  # type: ignore[no-redef]
+    host = endpoint_policy._parts(base_url)[1]
+    if host and not endpoint_policy.is_local_or_lan_host(host):
+        return host
+    if host and is_cloud_model(model):
+        return OLLAMA_CLOUD
+    return ""
+
+
+def run_screen_notice(base_url: str, model: str = "") -> str:
+    """The sentence shown under the Model box and in the run's status line."""
+    dest = ai_destination(base_url, model)
+    if not dest:
+        return ""
+    return ("This model runs on the internet, not on this PC. "
+            f"The text this skill sends to the AI goes to {dest}.")
+
+
+def settings_notice(base_url: str, default_model: str = "") -> str:
+    """The sentence shown in Settings under the Active endpoint row."""
+    dest = ai_destination(base_url, "")
+    if dest:
+        return ("This service is on the internet. "
+                f"Skills that use it send their text to {dest}.")
+    if ai_destination(base_url, default_model):
+        return ("The default model of this service runs on the internet. "
+                f"Skills that use it send their text to {OLLAMA_CLOUD}.")
+    return ""
+
+
 def timeout_message(seconds) -> str:
     return (f"The model did not answer within {int(seconds)} s (the time limit for this "
             f"endpoint). Check that the model is running, or use a smaller model.")

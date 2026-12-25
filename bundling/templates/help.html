@@ -28,13 +28,14 @@
   <h2>What it does</h2>
   <p>PA Skills converts bank statements (ICICI, HDFC, HSBC, Bank of Baroda and
      more) and tax documents into clean, canonical CSVs, and helps map them into
-     GnuCash. Everything runs locally on your machine.</p>
+     GnuCash. The app itself runs on your machine.</p>
 
   <h2>Language models (optional)</h2>
   <p>Deterministic skills (statement parsing, canonical conversion) need no LLM.
      Skills that use a model read their endpoint from <code>config.yaml</code>
      (default: a local Ollama server). No data leaves your machine unless you
-     configure a remote endpoint yourself.</p>
+     choose a model that runs elsewhere: a remote endpoint, or an Ollama cloud
+     model (its name ends in <code>:cloud</code> or <code>-cloud</code>).</p>
 
   <h2>Data &amp; settings</h2>
   <p>Your settings and outputs live under the app's <code>Data</code> folder, so

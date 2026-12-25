@@ -67,16 +67,16 @@
   <header>
     <h1>Privacy Policy</h1>
     <p class="app">PA Skills Portable &mdash; a local, portable desktop application</p>
-    <p class="updated">Last updated: 10 July 2026</p>
+    <p class="updated">Last updated: 25 December 2026</p>
   </header>
 
   <div class="tldr">
     <strong>Short version:</strong> The App runs entirely on your own computer. The
     developer operates no server, no account system, and no analytics. The App does
     not collect, transmit, sell, or share your personal information. The only time
-    your data leaves your machine is if <em>you</em> choose to connect the App to an
-    external AI (LLM) endpoint &mdash; and even then it goes directly from your
-    computer to that provider, never to the developer.
+    your data leaves your machine is if <em>you</em> choose an AI model that runs
+    elsewhere &mdash; an external AI (LLM) endpoint, or an Ollama cloud model &mdash;
+    and even then it goes from your computer to that provider, never to the developer.
   </div>
 
   <h2>1. Who this policy is from</h2>
@@ -127,9 +127,14 @@
     App</strong> &mdash; you choose and connect one yourself:
   </p>
   <ul>
-    <li>If you use a <strong>local</strong> model (for example
-      <a href="https://ollama.com" rel="noopener">Ollama</a> running on your own
-      computer), your data never leaves your machine.</li>
+    <li>If the model runs <strong>on your own computer</strong> (for example with
+      <a href="https://ollama.com" rel="noopener">Ollama</a>), your data does not
+      leave your machine. If it runs on another computer on your own network, your
+      data goes only to that computer.</li>
+    <li>Ollama also offers <strong>cloud models</strong> (their names end in
+      <code>:cloud</code> or <code>-cloud</code>). They run on Ollama's servers: the
+      text is sent there through the Ollama program on your computer, so it leaves
+      your machine, and Ollama's own privacy policy and terms apply.</li>
     <li>If you configure an <strong>external</strong> OpenAI-compatible or other
       third-party AI endpoint, then for those skills the relevant content (the text or
       data being processed, plus your instruction) is sent <strong>directly from your
