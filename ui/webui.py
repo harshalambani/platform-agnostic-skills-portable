@@ -119,6 +119,14 @@ try:
 except Exception:  # noqa: BLE001 - a missed head start is never fatal
     _startup_fast = None
 
+# PERF-10: before gradio, so both cover its import (packaged app only).
+if _startup_fast is not None:
+    try:
+        _startup_fast.share_module_archive()
+        _startup_fast.skip_stub_files()
+    except Exception:  # noqa: BLE001 - a missed head start is never fatal
+        pass
+
 import gradio as gr
 
 if _startup_fast is not None:
@@ -903,6 +911,10 @@ def build_app(launch: bool = False, lazy: bool | None = None) -> gr.Blocks:
         # own the native-window GUI message pump. In browser/headless mode we keep
         # the historical blocking launch. inbrowser only fires in browser mode
         # (never headless, never window — the webview opens the URL itself).
+        # PERF-10: without a window launch() does not return, so the shared
+        # program file is closed from a thread once the server answers.
+        if not window_mode:
+            _release_when_serving(f"http://127.0.0.1:{port}")
         app.launch(
             server_name="127.0.0.1",
             server_port=port,
@@ -923,6 +935,7 @@ def build_app(launch: bool = False, lazy: bool | None = None) -> gr.Blocks:
                 # to the app once the server answers. The window's `closing`
                 # handler (ui/_firstwindow.py) owns the exit.
                 _firstwindow.attach_app(_PREOPENED_WINDOW, url, _wait_for_server)
+                _release_archive()  # PERF-10: the app is shown
             else:
                 _run_native_window(url)  # blocks until the window closes, then exits
     return app
@@ -1021,6 +1034,24 @@ def _launch_extra(window_mode: bool) -> dict:
     return {}
 
 
+def _release_archive() -> None:
+    """PERF-10: the start is over, so give the program file back."""
+    if _startup_fast is not None:
+        _startup_fast.release_module_archive()
+
+
+def _release_when_serving(url: str) -> None:
+    """PERF-10: _release_archive() once *url* answers, without waiting here."""
+    if _startup_fast is None or not _startup_fast.module_archive_shared():
+        return
+
+    def wait() -> None:
+        _wait_for_server(url)
+        _release_archive()
+
+    threading.Thread(target=wait, name="pa-archive-release", daemon=True).start()
+
+
 def _wait_for_server(url: str, timeout: float = 30.0) -> bool:
     """Poll *url* until it responds (or *timeout* s elapse). Returns readiness.
 
@@ -1090,6 +1121,7 @@ def _run_native_window(url: str) -> None:
 
     _enable_native_downloads()
     _wait_for_server(url)
+    _release_archive()  # PERF-10: the start is over
     try:
         window = webview.create_window(APP_TITLE, url, width=1200, height=820)
         # `closing` is a locking event, so this runs synchronously on the GUI
