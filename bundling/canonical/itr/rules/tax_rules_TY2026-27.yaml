@@ -17,6 +17,11 @@
 # =============================================================================
 meta:
   fy: "2026-27"
+  # The first day of this financial year as "MM-01". A year without a file follows the last
+  # year that has one. To move a year, put a file with its fy and year_starts into
+  # Data\itr\rules (when the app ships a file for that year, start from a full copy of it,
+  # because the file in Data replaces it completely).
+  year_starts: "04-01"
   version: "0.1-draft"
   status: "pending-review-owner"
   role: "current-tax-year"

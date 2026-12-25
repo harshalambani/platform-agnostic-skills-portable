@@ -46,7 +46,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Optional
 
-from agents import _paths
+from agents import _paths, fin_year
 from agents.gnc_book import GncBookUnreadable, read_xml_root
 from agents.gnucash_accounts import GncAccount, load_accounts, postable_accounts
 from agents.skill_gnucash_coverage import excel_writer as XL
@@ -154,17 +154,17 @@ def _month_range(start_month: str, end_month: str) -> list[str]:
 
 
 def _fy_bounds(fy_key: Optional[str]) -> Optional[tuple]:
-    """"2025-26" -> (date(2025,4,1), date(2026,3,31)); None if unparseable."""
+    """"2025-26" -> (date(2025,4,1), date(2026,3,31)); None if unparseable.
+    The dates come from the shared year rule (agents/fin_year.py)."""
     if not fy_key:
         return None
     m = _FY_RE.match(fy_key)
     if not m:
         return None
     start_year = int(m.group(1))
-    end_year = start_year + 1
-    if end_year % 100 != int(m.group(2)):
+    if (start_year + 1) % 100 != int(m.group(2)):
         return None
-    return date(start_year, 4, 1), date(end_year, 3, 31)
+    return fin_year.bounds(start_year)
 
 
 def _adjacent_fy_key(fy_key: str, direction: str) -> Optional[str]:
@@ -483,8 +483,8 @@ def _process_account(
 
     counts = Counter(_month_key(d) for d in in_fy)
     last_month = _month_key(last_str)
-    fy_start_month = f"{fy_start.year:04d}-04"
-    fy_end_month = f"{fy_end.year:04d}-03"
+    fy_start_month = f"{fy_start.year:04d}-{fy_start.month:02d}"
+    fy_end_month = f"{fy_end.year:04d}-{fy_end.month:02d}"
 
     gap_months, trailing_months, suppressed = [], [], 0
     for m in months:
@@ -524,7 +524,7 @@ def _fy_key_of_latest_transaction(acc_dates: dict, today: date) -> Optional[str]
     past = [d for d in all_d if d <= today.isoformat()]
     latest = max(past) if past else max(all_d)
     y, m = int(latest[:4]), int(latest[5:7])
-    start_year = y if m >= 4 else y - 1
+    start_year = fin_year.start_year_of(date(y, m, 1))
     return f"{start_year:04d}-{str(start_year + 1)[-2:]}"
 
 
@@ -642,7 +642,10 @@ def run(
         return "ERROR: select at least one .gnucash book."
 
     entities_path_obj = Path(entities_path) if entities_path else None
-    scan = scan_books(paths, entities_path_obj, _truthy(include_other))
+    try:
+        scan = scan_books(paths, entities_path_obj, _truthy(include_other))
+    except fin_year.YearRuleError as exc:
+        return f"ERROR: {exc}"
     XL.write_report_workbook(scan, output_path)
     reply = scan.reply_text(output_path)
     _save_last_check(scan)

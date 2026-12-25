@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from fractions import Fraction
 from pathlib import Path
 
+from agents import fin_year
 from agents.gnc_book import read_xml_root
 from agents.gnucash_accounts import load_accounts
 
@@ -47,9 +48,10 @@ def _read_book(path: Path):
 
 
 def check_closed(book_path: str | Path, closing_end_year: int) -> CheckResult:
-    """Run both checks on `book_path` for the FY ending 31 March
-    `closing_end_year`."""
-    cutoff = f"{closing_end_year:04d}-03-31"
+    """Run both checks on `book_path` for the FY that ends in
+    `closing_end_year` (the second year of its name; its last day comes from
+    the shared year rule, 31 March unless a tax rules file moves it)."""
+    cutoff = fin_year.year_end(closing_end_year - 1).isoformat()
     try:
         root = _read_book(Path(book_path))
     except Exception as exc:  # unreadable / not a GnuCash XML book

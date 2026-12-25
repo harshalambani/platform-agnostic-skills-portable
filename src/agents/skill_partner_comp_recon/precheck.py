@@ -16,6 +16,8 @@ import re
 import tempfile
 from pathlib import Path
 
+from agents import fin_year
+
 _MONTH_NAMES = ("Jan", "Feb", "Mar", "Apr", "May", "Jun",
                 "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 _MONTH_NAME_TO_NUM = {
@@ -33,8 +35,7 @@ def fy_months(fy: str | None) -> list[str]:
         start = int(str(fy).split("-")[0])
     except (ValueError, IndexError, TypeError):
         return []
-    return [f"{start + (1 if m < 4 else 0):04d}-{m:02d}" for m in
-            (4, 5, 6, 7, 8, 9, 10, 11, 12, 1, 2, 3)]
+    return fin_year.months(start)
 
 
 def _label(month: str) -> str:
@@ -79,7 +80,7 @@ def check_payout_set(advice_records: list[dict], fy: str | None,
                 names = ", ".join(_source(r) for r in seen[month])
                 notes.append(
                     f"{PREFIX}{_label(month)} is outside FY {fy} "
-                    f"(Apr {in_year[0][:4]} - Mar {in_year[-1][:4]}): {names}. "
+                    f"({_label(in_year[0])} - {_label(in_year[-1])}): {names}. "
                     "Nothing was removed; check that this is the right year's document.")
 
     for month in sorted(seen):

@@ -25,6 +25,8 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date, datetime
 
+from agents import fin_year
+
 NUM_PREFIX = "CCSB-"
 ALREADY_BOOKED_WINDOW_DAYS = 5
 EXPENSE_PREFIXES = ("Expense:", "Expenses:")
@@ -108,7 +110,7 @@ class Journal:
 
 
 def fy_start(d: date) -> date:
-    return date(d.year if d.month >= 4 else d.year - 1, 4, 1)
+    return fin_year.year_start(fin_year.start_year_of(d))
 
 
 def _day(d):

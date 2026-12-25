@@ -31,6 +31,7 @@ import shutil
 from datetime import datetime
 from pathlib import Path
 
+from agents import fin_year
 from agents.outputs import ReplyWithOutputs, extra_output
 from agents.skill_year_end_close import cleanup, closing_check, shortcuts
 
@@ -419,6 +420,11 @@ def step2(c: Ctx, state: dict) -> str:
     return head + "\n\n" + "\n".join(done + side_warn)
 
 
+def _close_day(c: Ctx) -> str:
+    """"31 March": the last day of the closing year, from the shared year rule."""
+    return fin_year.day_month_text(fin_year.year_end(c.end - 1))
+
+
 def step3(c: Ctx, state: dict) -> str:
     if not _passed(state, 2):
         raise Stop("Run step 2 first.")
@@ -426,7 +432,7 @@ def step3(c: Ctx, state: dict) -> str:
     _mark(state, 3, True)
     return ("Step 3 is yours. This skill changes nothing here.\n\n"
             f"1. Open the NEW year's book in GnuCash: {new_book}\n"
-            f"2. Run the 31 March close for {c.fy} in that book, then save and close GnuCash.\n"
+            f"2. Run the {_close_day(c)} close for {c.fy} in that book, then save and close GnuCash.\n"
             "3. Come back and run step 4.\n\n"
             "Do not close the old year's book.")
 
@@ -453,8 +459,8 @@ def step4(c: Ctx, state: dict) -> str:
     if res.ok:
         _mark(state, 4, True)
         return (f"Step 4 passed: the new book is closed for {c.fy}.\n\n"
-                f"- Income and Expense accounts are all zero at 31 March {c.end}.\n"
-                f"- Closing entries found dated 31 March {c.end}: {res.closing_entries}.\n\n"
+                f"- Income and Expense accounts are all zero at {_close_day(c)} {c.end}.\n"
+                f"- Closing entries found dated {_close_day(c)} {c.end}: {res.closing_entries}.\n\n"
                 f"{c.fy} is now marked done. You can now list what can be cleaned up (Part 2).")
     _mark(state, 4, False)
     lines = [f"FAIL: step 4 did not pass. {c.fy} is NOT marked done.", ""]
@@ -465,7 +471,7 @@ def step4(c: Ctx, state: dict) -> str:
         lines += ["", "Income accounts not at zero:"] + [f"- {p}" for p in res.income_nonzero]
     if res.expense_nonzero:
         lines += ["", "Expense accounts not at zero:"] + [f"- {p}" for p in res.expense_nonzero]
-    lines += ["", "Run the 31 March close in the new book, save, shut GnuCash, "
+    lines += ["", f"Run the {_close_day(c)} close in the new book, save, shut GnuCash, "
               "and press Check again."]
     return "\n".join(lines)
 
@@ -556,6 +562,8 @@ def run(
             save_state(state_dir, ctx.entity, ctx.fy, state)
     except Stop as stop:
         reply = f"Stopped. {stop}"
+    except fin_year.YearRuleError as exc:
+        reply = f"ERROR: {exc}"
     except OSError as exc:
         reply = f"Stopped. A file operation failed ({type(exc).__name__}). Nothing was removed. Check the folders and run the step again."
     try:

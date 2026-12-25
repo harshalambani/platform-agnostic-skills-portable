@@ -6,37 +6,42 @@ select plus `custom_start` / `custom_end` text boxes -- into a single
 the UI registers as `options_from: "report_periods"`, so the list moves on by
 itself every April instead of going stale.
 
-Indian financial year: 1 Apr to 31 Mar. Quarters: Q1 Apr-Jun, Q2 Jul-Sep,
-Q3 Oct-Dec, Q4 Jan-Mar.
+Indian financial year: 1 Apr to 31 Mar unless a tax rules file moves it (see
+agents/fin_year.py). Quarters: three months each from the year's first day, so
+Q1 Apr-Jun, Q2 Jul-Sep, Q3 Oct-Dec, Q4 Jan-Mar in a standard year.
 """
 from __future__ import annotations
 
-import calendar
 import re
 from datetime import date, datetime
 
+from agents import fin_year
+
 CUSTOM_OPTION = "Custom date range (use dates below)"
 
-_QUARTERS = {"Q1": (4, 6), "Q2": (7, 9), "Q3": (10, 12), "Q4": (1, 3)}
+
+
+def _quarter_labels(y: int) -> list[str]:
+    """Q1.. for a year. A bad rules file must not stop the lists: four then."""
+    try:
+        n = len(fin_year.quarters(y))
+    except fin_year.YearRuleError:
+        n = 4
+    return [f"Q{i}" for i in range(1, n + 1)]
 
 
 def default_financial_year(today: date | None = None) -> str:
     """The last COMPLETED FY, e.g. "2025-26" for any day from 1 Apr 2026."""
     today = today or date.today()
-    start = today.year - 1 if today >= date(today.year, 4, 1) else today.year - 2
-    return f"{start}-{(start + 1) % 100:02d}"
+    return _fy_name(fin_year.start_year_for_screens(today) - 1)
 
 
 def fy_bounds(fy: str) -> tuple[date, date]:
-    m = re.fullmatch(r"\s*(\d{4})-(\d{2})\s*", fy or "")
-    if not m or (int(m.group(1)) + 1) % 100 != int(m.group(2)):
-        raise ValueError(f"financial year {fy!r} is not in 'YYYY-YY' form (e.g. 2025-26)")
-    y = int(m.group(1))
-    return date(y, 4, 1), date(y + 1, 3, 31)
+    return fin_year.bounds(fin_year.parse_name(fy))
 
 
 def _fy_name(start_year: int) -> str:
-    return f"{start_year}-{(start_year + 1) % 100:02d}"
+    return fin_year.name(start_year)
 
 
 def period_options(today: date | None = None) -> list[str]:
@@ -47,7 +52,7 @@ def period_options(today: date | None = None) -> list[str]:
     out: list[str] = []
     for y in (last, last + 1, last - 1):
         out.append(f"FY {_fy_name(y)}")
-        out += [f"FY {_fy_name(y)} {q}" for q in _QUARTERS]
+        out += [f"FY {_fy_name(y)} {q}" for q in _quarter_labels(y)]
     out.append(CUSTOM_OPTION)
     return out
 
@@ -65,7 +70,7 @@ _YEARS_AFTER = 2
 def current_financial_year(today: date | None = None) -> str:
     """The Indian FY that contains ``today`` (1 Apr to 31 Mar), e.g. "2026-27" on 1 Apr 2026."""
     today = today or date.today()
-    return _fy_name(today.year if today >= date(today.year, 4, 1) else today.year - 1)
+    return _fy_name(fin_year.start_year_for_screens(today))
 
 
 def fy_years(today: date | None = None, prefix: str = "") -> list[str]:
@@ -119,7 +124,7 @@ def resolve_period(period: str | None, custom_start: str = "", custom_end: str =
         return a, b, f"{a.isoformat()} to {b.isoformat()}"
     if not p:
         p = f"FY {default_financial_year(today)}"
-    m = re.fullmatch(r"(?:FY\s*)?(\d{4}-\d\d)(?:\s+(Q[1-4]))?", p, flags=re.I)
+    m = re.fullmatch(r"(?:FY\s*)?(\d{4}-\d\d)(?:\s+(Q\d+))?", p, flags=re.I)
     if not m:
         raise ValueError(f"Period {p!r} not understood. Pick a financial year or quarter "
                          "from the list, or choose the custom date range.")
@@ -127,10 +132,15 @@ def resolve_period(period: str | None, custom_start: str = "", custom_end: str =
     if not m.group(2):
         return fs, fe, f"FY {m.group(1)}"
     q = m.group(2).upper()
-    a, b = _QUARTERS[q]
-    ya = fs.year if a >= 4 else fs.year + 1
-    yb = fs.year if b >= 4 else fs.year + 1
-    return date(ya, a, 1), date(yb, b, calendar.monthrange(yb, b)[1]), f"FY {m.group(1)} {q}"
+    qs = fin_year.quarters(fin_year.parse_name(m.group(1)))
+    n = int(q[1:])
+    if not 1 <= n <= len(qs):
+        if len(qs) == 4:
+            raise ValueError(f"Period {p!r} not understood. Pick a financial year or quarter "
+                             "from the list, or choose the custom date range.")
+        raise ValueError(f"FY {m.group(1)} has {len(qs)} quarters, so there is no {q}. "
+                         "Pick one from the list.")
+    return qs[n - 1][0], qs[n - 1][1], f"FY {m.group(1)} {q}"
 
 
 def period_slug(label: str) -> str:

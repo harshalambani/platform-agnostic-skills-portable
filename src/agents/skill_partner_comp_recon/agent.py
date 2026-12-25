@@ -62,7 +62,7 @@ from pathlib import Path
 
 import yaml
 
-from .. import gnucash_accounts
+from .. import fin_year, gnucash_accounts
 from ..gnc_book import GncBookUnreadable
 from ..entity_scope import check_26as_fy as check_fy_26as
 from ..entity_scope import check_26as_owner as check_owner_26as
@@ -647,15 +647,18 @@ def run(
     _run_from_documents().
     """
     if input_path:
-        return _run_from_structured_input(
-            input_path=input_path,
-            output_path=output_path,
-            config_path=config_path,
-            model_override=model_override,
-            journal_path=journal_path,
-            accrual_journal_path=accrual_journal_path,
-            entities_path=entities_path,
-        )
+        try:
+            return _run_from_structured_input(
+                input_path=input_path,
+                output_path=output_path,
+                config_path=config_path,
+                model_override=model_override,
+                journal_path=journal_path,
+                accrual_journal_path=accrual_journal_path,
+                entities_path=entities_path,
+            )
+        except fin_year.YearRuleError as exc:
+            return f"ERROR: {exc}"
     inputs_rows = None
     sorted_docs = None
     table = ""
@@ -712,6 +715,8 @@ def run(
         award_year_documents=award_year_documents,
         inputs_rows=inputs_rows,
     )
+    except fin_year.YearRuleError as exc:
+        reply = f"ERROR: {exc}"
     finally:
         if sorted_docs is not None:
             _intake.cleanup(sorted_docs)

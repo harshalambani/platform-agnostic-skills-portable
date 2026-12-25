@@ -240,11 +240,8 @@ BLOCKED_PREFIX = "blocked: "
 
 def _fy_start_year(date_text: str) -> Union[int, None]:
     """Indian FY (Apr-Mar) start year for a 'YYYY-MM-DD...' date string."""
-    try:
-        y, m = int(date_text[0:4]), int(date_text[5:7])
-    except (ValueError, IndexError):
-        return None
-    return y if m >= 4 else y - 1
+    from agents import fin_year  # noqa: PLC0415
+    return fin_year.start_year_of_text(date_text)
 
 
 def fy_start_year_of(iso_date: str) -> Union[int, None]:

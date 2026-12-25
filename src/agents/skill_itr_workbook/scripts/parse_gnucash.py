@@ -199,8 +199,8 @@ def _build_book(root: ET.Element) -> Book:
 def fy_window(year_key: str) -> tuple[date, date]:
     """Canonical income-year key (plan section 5.1, D19), e.g. '2024-25' ->
     (2024-04-01, 2025-03-31)."""
-    start_year = int(year_key[:4])
-    return date(start_year, 4, 1), date(start_year + 1, 3, 31)
+    from agents import fin_year  # noqa: PLC0415
+    return fin_year.bounds(int(year_key[:4]))
 
 
 def normalize_value(value: Fraction, account_type: str) -> float:

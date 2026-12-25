@@ -45,7 +45,7 @@ from agents.skill_ais_reconcile import excel_writer as XL
 # agents.* package path) that carries the entity/mapping/rules/26AS/gnucash
 # loaders this skill reuses rather than re-implementing -- same sys.path
 # pattern skill_itr_workbook/agent.py uses for its own scripts/ dir.
-from agents import _paths  # noqa: E402
+from agents import _paths, fin_year  # noqa: E402
 _paths.ensure_scripts("skill_itr_workbook")
 import configs  # noqa: E402
 import filed_return as filed_return_engine  # noqa: E402
@@ -177,6 +177,11 @@ def run(
             "can't infer the entity or the FY from it."
         )
     prefix, year_key = parts[0], parts[1]
+    if year_key[:4].isdigit():
+        try:
+            fin_year.bounds(int(year_key[:4]))     # a bad tax rules file stops the run here
+        except fin_year.YearRuleError as e:
+            return f"ERROR: {e}"
 
     entity = _resolve_entity_from_prefix(entities_path, prefix)
     if isinstance(entity, str):
