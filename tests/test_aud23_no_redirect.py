@@ -453,3 +453,17 @@ def test_a_stand_in_for_urlopen_is_still_called_by_the_client(monkeypatch):
     with pytest.raises(llm_client.LlmError):
         llm_client.get_json("http://127.0.0.1:9/x", timeout=1)
     assert seen == ["http://127.0.0.1:9/x"]
+
+
+def test_shared_test_setup_needs_no_app_packages():
+    """CI runs two small files where only pytest is installed; the shared test
+    setup must not need the app's packages there (yaml stands for them)."""
+    root = Path(__file__).resolve().parent.parent
+    code = ("import sys\n"
+            "sys.modules['yaml'] = None\n"
+            "import pytest\n"
+            "sys.exit(pytest.main(['-q', '-p', 'no:cacheprovider',\n"
+            "                      'tests/test_dbt06_lint_step.py']))\n")
+    result = subprocess.run([sys.executable, "-B", "-c", code], cwd=str(root),
+                            capture_output=True, text=True, timeout=600)
+    assert result.returncode == 0, result.stdout[-2000:]

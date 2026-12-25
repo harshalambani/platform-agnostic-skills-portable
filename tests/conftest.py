@@ -226,7 +226,12 @@ def _ai_client_calls_a_replaced_urlopen(monkeypatch):
     import sys
     import urllib.request as _ur
 
-    from agents import llm_client as _first  # noqa: F401  (make sure it is imported)
+    try:
+        from agents import llm_client as _first  # noqa: F401  (make sure it is imported)
+    except ImportError:
+        # CI's two small check environments hold pytest and little else; nothing
+        # can call the AI client there.
+        return
 
     real_urlopen = _ur.urlopen
     for name in ("agents.llm_client", "llm_client"):
