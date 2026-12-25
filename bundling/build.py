@@ -518,7 +518,7 @@ def verify_tesseract_bundle(dest: Path) -> list[str]:
     if not tsv.is_file() or tsv.stat().st_size == 0:
         problems.append(
             f"{tsv} is missing or empty -- OCR to TSV would silently write .txt "
-            "(run: python bundling\refresh_binaries.py --target tesseract)"
+            "(run: python bundling\\refresh_binaries.py --target tesseract)"
         )
     return problems
 
@@ -536,13 +536,44 @@ def step5_native_binaries(log: _Log) -> None:
     log.ok(f"tesseract bundled ({n} files; tessdata/configs/tsv present)")
 
 
+# The programs the app calls (src/agents/_native_resolve.py, ui/_native.py).
+POPPLER_PROGRAMS = ("bin/pdftotext.exe", "bin/pdftoppm.exe")
+QPDF_PROGRAMS = ("bin/qpdf.exe",)
+
+LFS_MARKER = b"version https://git-lfs"
+
+
+def verify_native_bundle(dest: Path, tool: str, programs: Sequence[str]) -> list[str]:
+    """Return the problems with a STAGED helper-program folder (empty = fine).
+
+    Without Poppler the app cannot read a PDF; without qpdf it cannot open one
+    that has a password. A missing or empty program file is a problem.
+    """
+    problems: list[str] = []
+    for rel in programs:
+        f = dest / rel
+        if not f.is_file() or f.stat().st_size == 0:
+            problems.append(
+                f"{f} is missing or empty "
+                f"(run: python bundling\\refresh_binaries.py --target {tool})"
+            )
+    return problems
+
+
+def _fail_on_problems(tool: str, problems: list[str], log: "_Log") -> None:
+    if problems:
+        for p in problems:
+            log.err(f"{tool} bundle check FAILED: {p}")
+        sys.exit(2)
+
+
 def step6_poppler(log: _Log) -> None:
     log.step(6, "Native binaries - Poppler")
     src = PROJECT_ROOT / "vendor" / "poppler"
     dest = STAGING / "App" / "PASkills" / "poppler"
     n = _copy_vendor_subtree(src, dest, "poppler", log)
-    if n:
-        log.ok(f"poppler bundled ({n} files)")
+    _fail_on_problems("poppler", verify_native_bundle(dest, "poppler", POPPLER_PROGRAMS), log)
+    log.ok(f"poppler bundled ({n} files)")
 
 
 def step6b_qpdf(log: _Log) -> None:
@@ -550,8 +581,42 @@ def step6b_qpdf(log: _Log) -> None:
     src = PROJECT_ROOT / "vendor" / "qpdf"
     dest = STAGING / "App" / "PASkills" / "qpdf"
     n = _copy_vendor_subtree(src, dest, "qpdf", log)
-    if n:
-        log.ok(f"qpdf bundled ({n} files)")
+    _fail_on_problems("qpdf", verify_native_bundle(dest, "qpdf", QPDF_PROGRAMS), log)
+    log.ok(f"qpdf bundled ({n} files)")
+
+
+def find_lfs_placeholders(folders: Sequence[Path]) -> list[Path]:
+    """Files in the staged folders that are only a Git LFS placeholder.
+
+    In a checkout where the LFS files were not fetched, each is a small text
+    file starting with "version https://git-lfs". Only the first bytes are read.
+    """
+    found: list[Path] = []
+    for folder in folders:
+        if not folder.is_dir():
+            continue
+        for f in sorted(p for p in folder.rglob("*") if p.is_file()):
+            try:
+                with open(f, "rb") as fh:
+                    head = fh.read(len(LFS_MARKER))
+            except OSError:
+                continue
+            if head == LFS_MARKER:
+                found.append(f)
+    return found
+
+
+def step6c_no_placeholders(log: _Log) -> None:
+    log.step("6c", "Native binaries - no Git LFS placeholders")
+    base = STAGING / "App" / "PASkills"
+    found = find_lfs_placeholders([base / "tesseract", base / "poppler", base / "qpdf"])
+    if found:
+        log.err(
+            f"helper program files are only Git LFS placeholders: {found[0]} "
+            f"({len(found)} file(s) in all). Run: git lfs pull"
+        )
+        sys.exit(2)
+    log.ok("no Git LFS placeholders in the staged helper programs")
 
 
 # ---------------------------------------------------------------------------
@@ -1264,6 +1329,7 @@ def main(argv: list[str] | None = None) -> int:
     step5_native_binaries(log)
     step6_poppler(log)
     step6b_qpdf(log)
+    step6c_no_placeholders(log)
     step8_render_inis(version, py, log)
     step9_copy_defaults(log)
 
