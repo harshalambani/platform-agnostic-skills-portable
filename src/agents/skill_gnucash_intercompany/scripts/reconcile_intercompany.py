@@ -48,7 +48,7 @@ try:
         _sys.path.insert(0, str(_dbt_root))
 except Exception:  # noqa: BLE001 - never stop a script from starting
     pass
-from agents import safe_cells  # noqa: E402
+from agents import fin_year, safe_cells  # noqa: E402
 from agents.gnc_book import GncBookUnreadable, read_xml_root  # noqa: E402,F401
 
 # --------------------------------------------------------------------------- #
@@ -404,7 +404,7 @@ def resolve_period(period: str, start: str, end: str,
     m = re.search(r"FY\s*(\d{4})[-/](\d{2,4})", period, re.I)
     if m:
         y1 = int(m.group(1))
-        return date(y1, 4, 1), date(y1 + 1, 3, 31), f"FY {y1}-{str(y1 + 1)[-2:]}"
+        return (*fin_year.bounds(y1), f"FY {y1}-{str(y1 + 1)[-2:]}")
     m = re.search(r"Calendar\s*Year\s*(\d{4})", period, re.I)
     if m:
         y = int(m.group(1))
@@ -412,7 +412,7 @@ def resolve_period(period: str, start: str, end: str,
     fy = book_a.fy_from_name or book_b.fy_from_name
     if fy:
         y1 = fy[0]
-        return date(y1, 4, 1), date(y1 + 1, 3, 31), f"FY {y1}-{str(y1 + 1)[-2:]} (auto)"
+        return (*fin_year.bounds(y1), f"FY {y1}-{str(y1 + 1)[-2:]} (auto)")
     raise ValueError("Could not determine the reconciliation period. "
                      "Pass --period 'FY 2025-26' or --start/--end.")
 

@@ -20,6 +20,8 @@ import re
 from dataclasses import dataclass, field
 from datetime import date, datetime
 
+from agents import fin_year
+
 # ---------------------------------------------------------------------------
 # Small shared plumbing.
 # ---------------------------------------------------------------------------
@@ -81,9 +83,7 @@ def _parse_date(value) -> date:
 def fy_of_date(d) -> str:
     """India's financial year (1 April - 31 March) label for a date, e.g.
     a date of 2025-07-31 -> "2025-26", a date of 2026-01-15 -> "2025-26"."""
-    d = _parse_date(d)
-    start_year = d.year if d.month >= 4 else d.year - 1
-    return f"{start_year}-{str(start_year + 1)[-2:]}"
+    return fin_year.name(fin_year.start_year_of(_parse_date(d)))
 
 
 def fy_start_year(fy: str) -> int:
@@ -266,7 +266,8 @@ def capital_months_from_admission(admission, fy: str, months_total):
     except (ValueError, TypeError):
         return None, (f"Date admitted as partner ({admission}) is not a valid "
                       "YYYY-MM-DD date -- correct it on the Entities screen.")
-    end = date(fy_start_year(fy) + 1, 4, 1)  # day after 31 March
+    last_day = fin_year.year_end(fy_start_year(fy))
+    end = date.fromordinal(last_day.toordinal() + 1)  # the day after the year's last day
     if adm >= end:
         return None, (f"Not applicable -- admitted as partner on {adm.isoformat()}, "
                       f"after the end of FY{fy}; no capital requirement for this year.")
@@ -277,7 +278,7 @@ def capital_months_from_admission(admission, fy: str, months_total):
     if months_total is not None:
         months = min(months, int(months_total))
     return months, (f"Counted from the date admitted as partner ({adm.isoformat()}) to "
-                    f"31 March FY{fy}: {months} whole month(s) completed.")
+                    f"{fin_year.day_month_text(last_day)} FY{fy}: {months} whole month(s) completed.")
 
 
 @dataclass
@@ -931,7 +932,7 @@ def profit_share_three_way(llp_record, monthly, ctc_structuring, drivers, fy,
 
 def fy_end_date(fy: str) -> date:
     """The last day of a "2025-26"-style FY label -- 2026-03-31."""
-    return date(fy_start_year(fy) + 1, 3, 31)
+    return fin_year.year_end(fy_start_year(fy))
 
 
 @dataclass

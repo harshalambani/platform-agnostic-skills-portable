@@ -12,6 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date
 
+from agents import fin_year
 from as26 import classify_section
 from parse_gnucash import Book, fy_window, normalize_value
 
@@ -29,7 +30,7 @@ def bucket_index(d: date, fy_start_year: int) -> int:
         date(fy_start_year, 9, 15),
         date(fy_start_year, 12, 15),
         date(fy_start_year + 1, 3, 15),
-        date(fy_start_year + 1, 3, 31),
+        fin_year.year_end(fy_start_year),
     ]
     for i, t in enumerate(thresholds):
         if d <= t:
@@ -43,7 +44,7 @@ def bucket_receipts(book: Book, account_guids: set[str], year_key: str) -> Quart
     31-03-dated entries as TDS gross-up candidates (never reattributed)."""
     start, end = fy_window(year_key)
     fy_start_year = start.year
-    fy_end_date = date(fy_start_year + 1, 3, 31)
+    fy_end_date = end
 
     buckets = [0.0] * 5
     flags: list[dict] = []
@@ -80,7 +81,7 @@ def bucket_as26_transactions(transactions: list, year_key: str, category: str, t
     flagged as TDS gross-up candidates, same convention as bucket_receipts."""
     start, end = fy_window(year_key)
     fy_start_year = start.year
-    fy_end_date = date(fy_start_year + 1, 3, 31)
+    fy_end_date = end
 
     buckets = [0.0] * 5
     flags: list[dict] = []

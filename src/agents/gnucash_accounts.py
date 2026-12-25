@@ -36,6 +36,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Union
 
+from agents import fin_year
 from agents.gnc_book import read_xml_root
 
 # GnuCash XML namespaces (URIs are stable across GnuCash versions).
@@ -240,11 +241,8 @@ BLOCKED_PREFIX = "blocked: "
 
 def _fy_start_year(date_text: str) -> Union[int, None]:
     """Indian FY (Apr-Mar) start year for a 'YYYY-MM-DD...' date string."""
-    try:
-        y, m = int(date_text[0:4]), int(date_text[5:7])
-    except (ValueError, IndexError):
-        return None
-    return y if m >= 4 else y - 1
+    from agents import fin_year  # noqa: PLC0415
+    return fin_year.start_year_of_text(date_text)
 
 
 def fy_start_year_of(iso_date: str) -> Union[int, None]:
@@ -311,11 +309,21 @@ class TargetGuard:
         self._years = fy_years or {}
         self._bal = balances or {}
         self._cache: dict[str, Union[str, None]] = {}
+        # Set when the activity could not be read (a bad tax rules file): the
+        # block on hidden and placeholder accounts still works, nothing is
+        # marked dormant, and this says why.
+        self.activity_problem = ""
 
     @classmethod
-    def from_book(cls, gnucash_path: Union[str, Path]) -> "TargetGuard":
-        accs = load_accounts(gnucash_path)
-        years, bal = read_account_activity(gnucash_path)
+    def from_book(cls, gnucash_path: Union[str, Path],
+                  accounts: Union[Iterable[GncAccount], None] = None) -> "TargetGuard":
+        accs = load_accounts(gnucash_path) if accounts is None else accounts
+        try:
+            years, bal = read_account_activity(gnucash_path)
+        except fin_year.YearRuleError as exc:
+            guard = cls(accs)
+            guard.activity_problem = str(exc)
+            return guard
         return cls(accs, years, bal)
 
     @property
@@ -365,7 +373,7 @@ class TargetGuard:
     def dormant_reason(self, path: str, fy_start_year: Union[int, None]):
         """Advisory: no splits in FY ``fy_start_year`` or the prior FY and a
         zero balance. None when active, unknown, or the FY is unknown."""
-        if fy_start_year is None:
+        if fy_start_year is None or self.activity_problem:
             return None
         acc = self._by_path.get(_strip_root((path or "").strip()))
         if acc is None:

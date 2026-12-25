@@ -39,6 +39,11 @@ def ensure_src() -> Path:
     return _on_path(src_dir())
 
 
+def ensure_project_root() -> Path:
+    """The folder that contains `src` (and `ui`) in a checkout."""
+    return _on_path(src_dir().parent)
+
+
 def ensure_agents_dir() -> Path:
     return _on_path(agents_dir())
 

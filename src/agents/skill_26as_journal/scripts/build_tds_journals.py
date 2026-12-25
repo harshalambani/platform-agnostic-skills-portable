@@ -39,7 +39,8 @@ transaction per deductor / collector, in four categories driven by the section:
      merge them into genuine Part I TDS.
 
 Amounts come from the per-party sub-totals (header totals) in Part I / Part VI.
-Each transaction is dated 31-March of the current calendar year.
+Each transaction is dated the last day of the statement's own financial year
+(31 March unless a tax rules file moves it).
 
 Account matching is DETERMINISTIC (token overlap + acronym + alias table +
 single-candidate rule). Anything that cannot be matched with confidence is
@@ -104,7 +105,7 @@ try:
 except Exception:  # noqa: BLE001 - never stop a script from starting
     pass
 from agents import safe_cells  # noqa: E402
-from agents import _paths  # noqa: E402
+from agents import _paths, fin_year  # noqa: E402
 _paths.ensure_scripts("skill_26as_journal")
 import tds_learnings  # noqa: E402
 # IMP-15 4b: the shared already-in-book rule. This script runs as its own
@@ -576,7 +577,7 @@ def _fy_bounds(fy: str) -> Optional[tuple]:
     y1 = int(m.group(1))
     if (y1 + 1) % 100 != int(m.group(2)):
         return None          # "2025-27": the second half must follow the first
-    return _dt.date(y1, 4, 1), _dt.date(y1 + 1, 3, 31)
+    return fin_year.bounds(y1)       # a bad tax rules file raises YearRuleError here
 
 
 def reconcile_s194t(xlsx_path: Path, gnucash_path: Path,
@@ -1442,8 +1443,8 @@ class StatementYearError(ValueError):
 
 
 def journal_date(fy: str) -> str:
-    """31 March that closes the financial year `fy`, ISO format
-    ("2025-26" -> "2026-03-31"). Never looks at today's date. A blank or
+    """The last day of the financial year `fy`, ISO format
+    ("2025-26" -> "2026-03-31" with the shipped rules). Never looks at today's date. A blank or
     invalid year raises StatementYearError."""
     bounds = _fy_bounds(fy)
     if bounds is None:
@@ -1459,7 +1460,8 @@ def fy_prefix(fy: str) -> str:
     bounds = _fy_bounds(fy)
     if bounds is None:
         raise StatementYearError(f"'{fy}' is not a valid financial year")
-    return f"{bounds[0].year % 100:02d}{bounds[1].year % 100:02d}"
+    y1 = int(fy.strip()[:4])         # from the year's NAME, not from its dates
+    return f"{y1 % 100:02d}{(y1 + 1) % 100:02d}"
 
 
 _YEAR_STOP_ENDING = ("so the entries cannot be dated. Nothing was built. "
@@ -2108,6 +2110,7 @@ def run(xlsx_path: Path, gnucash_path: Path, out_path: Path,
         tds_expense_account: str = "") -> dict:
     # The year check comes first: a workbook that cannot be dated stops here,
     # before the book is read and before anything is written.
+    fin_year.check()                 # a bad tax rules file stops the run first
     check_statement_year(xlsx_path)
     deductors, g_deductors, collectors, fy = parse_parts(xlsx_path)
     accounts = load_accounts(gnucash_path)
@@ -2355,7 +2358,7 @@ def main(argv: list[str]) -> int:
                     tcs_overrides=tcs_overrides, g_overrides=g_overrides,
                     partner_comp_configured=partner_comp_configured,
                     tds_expense_account=tds_expense_account)
-    except StatementYearError as e:
+    except (StatementYearError, fin_year.YearRuleError) as e:
         print(str(e), file=sys.stderr)
         return 2
     for m in stats.get("posted_mismatches") or []:

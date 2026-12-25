@@ -60,7 +60,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from agents import safe_cells
+from agents import fin_year, safe_cells
 
 from .engine import (
     RECONCILIATION_TOLERANCE,
@@ -584,7 +584,7 @@ def build_accrual_journal(report, accounts: dict, book_gap=None) -> tuple:
             f"'{expected_yy:02d}'), not '{yy_suffix:02d}'. Cannot date the 31 "
             "March year-end accrual entry against an inconsistent FY."
         )
-    date = f"{end_year:04d}-03-31"
+    date = fin_year.year_end(start_year).isoformat()
     fy_pfx = fy_prefix(fy)
     firm_name = getattr(report, "firm_name", "") or ""
     ctx = "year-end share-of-profit accrual (H35-02, per L5)"

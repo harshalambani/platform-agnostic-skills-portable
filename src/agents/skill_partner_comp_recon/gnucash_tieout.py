@@ -44,7 +44,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date as _date
 
-from .. import book_check
+from .. import book_check, fin_year
 
 from .engine import (
     CANNOT_RECONCILE,
@@ -859,10 +859,11 @@ def build_statement_book_check(
     status = {p.txn_id: p.status for p in (posted_check or [])}
     end = parse_gnucash.fy_window(year_key)[1]
     for key, stmt_key, label in _STATEMENT_BOOK_ROWS:
-        category = f"Statement vs book: {label} at 31 March"
+        category = f"Statement vs book: {label} at {fin_year.day_month_text(end)}"
+        book_src = f"GnuCash book at {fin_year.day_month_text(end, short=True)} (plus this skill's unposted journals)"
         stmt = llp.get(stmt_key) if llp else None
         path = accounts.get(key) if accounts else None
-        src = {"LLP Statement": stmt, "GnuCash book at 31 Mar (plus this skill's unposted journals)": None}
+        src = {"LLP Statement": stmt, book_src: None}
         why = None
         if stmt is None:
             why = "the LLP Statement of Account's " + label + " was not supplied or not parsed"
@@ -897,7 +898,7 @@ def build_statement_book_check(
         pend_raw = sum(s.debit - s.credit for j in pend for s in j.splits if s.account == stripped)
         pend_fig = parse_gnucash.normalize_value(pend_raw, acct_type) if pend_raw else 0.0
         expected = round(book_bal + pend_fig, 2)
-        src["GnuCash book at 31 Mar (plus this skill's unposted journals)"] = expected
+        src[book_src] = expected
         gap = round(stmt - expected, 2)
         raw_gap = round(stmt - book_bal, 2)
         # ONE book figure everywhere: the Sources column and every note quote
@@ -929,7 +930,7 @@ def build_statement_book_check(
                     if pend else "")
             out.append(ReconciliationResult(
                 category=category, sources=src, agree=False,
-                note=f"DIFFERS -- statement {stmt:,.2f} against book figure {parts} at 31 March: "
+                note=f"DIFFERS -- statement {stmt:,.2f} against book figure {parts} at {fin_year.day_month_text(end)}: "
                      f"unexplained difference {gap:,.2f}.{tail} Nothing is plugged or posted for this; "
                      "find the cause in the book or the statement."))
     return out

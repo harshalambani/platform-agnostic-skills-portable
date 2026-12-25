@@ -99,7 +99,7 @@ try:
         _sys.path.insert(0, str(_dbt_root))
 except Exception:  # noqa: BLE001 - never stop a script from starting
     pass
-from agents import _paths  # noqa: E402
+from agents import _paths, fin_year  # noqa: E402
 _paths.ensure_scripts("skill_itr_workbook")
 from parse_eguile import verify  # noqa: E402
 import book_tree  # noqa: E402
@@ -1043,6 +1043,12 @@ def run(
     parameter existed.
     """
     try:
+        fin_year.check()                  # a bad tax rules file stops every run first
+    except fin_year.YearRuleError as e:
+        summary = f"ERROR: {str(e).rstrip('.')}. Nothing was built."
+        _write_stub_workbook(output_path, summary)
+        return summary
+    try:
         entity = _resolve_entity(mapping_file, entities_path, entity_key)
     except EntityResolutionError as e:
         summary = f"ERROR: {e}"
@@ -1083,6 +1089,11 @@ def run(
     if why_not:
         summary = (f"ERROR: {why_not}. Pick the Year (tax year) on the screen, then run again. "
                    "Nothing was built.")
+        _write_stub_workbook(output_path, summary)
+        return summary
+    moved = fin_year.stop_text(int(ay[:4]))
+    if moved:
+        summary = moved + " Nothing was built."
         _write_stub_workbook(output_path, summary)
         return summary
     book_path, book_source = _pick_book(book_file, entity, ay, entities_path)

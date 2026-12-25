@@ -682,12 +682,13 @@ def _read_book(path: Path):
     try:
         from agents import gnucash_accounts as G  # noqa: PLC0415
         accs = G.load_accounts(path)
-        years, bal = G.read_account_activity(path)
-        out = (G.TargetGuard(accs, years, bal), G.postable_accounts(accs))
+        out = (G.TargetGuard.from_book(path, accs), G.postable_accounts(accs))
     except Exception:  # noqa: BLE001
         out = (None, [])
     if out[0] is None or not out[0].known:
         out = (None, [])
+    if out[0] is not None and out[0].activity_problem:
+        return out                       # not kept: read again once the file is repaired
     _BOOK_CACHE.clear()
     _BOOK_CACHE[sig] = out
     return out
@@ -703,6 +704,10 @@ def _book_context(books: dict):
     guard, accs = _read_book(path)
     if guard is None:
         return None, [], fy, (f"The FY {fy} book could not be read at `{path}`, so account paths are typed in (not checked).")
+    if guard.activity_problem:
+        return guard, accs, fy, (
+            f"Pick-lists come from the FY {fy} book. Hidden and placeholder accounts are not offered; "
+            f"dormant ones are not marked, because the year rule could not be read: {guard.activity_problem}")
     return guard, accs, fy, f"Pick-lists come from the FY {fy} book. Hidden, placeholder and dormant accounts are not offered."
 
 

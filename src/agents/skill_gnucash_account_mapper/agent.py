@@ -1074,6 +1074,8 @@ def _apply_target_guard(rows, guard, blocked_log=None, counts=None):
             row['MatchReason'] = ''
             reset += 1
             continue
+        if getattr(guard, "activity_problem", ""):
+            continue                     # no activity read: nothing is marked dormant
         fy = _row_fy_start_year(row.get('Date', ''))
         dorm = guard.dormant_reason(acct, fy)
         reason = row.get('MatchReason') or ''
@@ -3862,6 +3864,9 @@ def run(
     try:
         from agents.gnucash_accounts import TargetGuard  # noqa: PLC0415
         guard = TargetGuard.from_book(gnucash_file)
+        if guard.known and guard.activity_problem:
+            _emit_mapper_progress(
+                "the 'looks dormant' marks are off in this run: " + guard.activity_problem)
         if guard.known:
             before = len(all_account_paths)
             all_account_paths = {

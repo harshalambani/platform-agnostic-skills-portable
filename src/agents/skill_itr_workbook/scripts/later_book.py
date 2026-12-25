@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
+from agents import fin_year
 import book_tree
 import configs
 import mapping as mapping_engine
@@ -102,7 +103,7 @@ CLOSE_REASON = "looks like a year-end close, not a payment"
 def looks_like_close(t, book: pg.Book) -> bool:
     """An UNMARKED entry that looks like a year-end close: dated 31 March, an Income or Expense account
     against an Equity account (the Year-End Close skill's own shape)."""
-    if not (t.date_posted.month == 3 and t.date_posted.day == 31):
+    if t.date_posted != fin_year.year_end(fin_year.start_year_of(t.date_posted)):
         return False
     kinds = {book.accounts[sp.account_guid].type for sp in t.splits if sp.account_guid in book.accounts}
     return bool(kinds & {"INCOME", "EXPENSE"}) and "EQUITY" in kinds

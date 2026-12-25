@@ -53,21 +53,17 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
 
+from agents import fin_year
 from agents.skill_ais_reconcile.normalize import AisRow, NormalizedAis
 from agents.skill_ais_reconcile.ais_categories import credit_rows, tdstcs_l1_rows, uncounted_categories
 from agents.skill_ais_reconcile.reconcile import TDS_CREDIT_FIELD_CANDIDATES, TOLERANCE, _as_decimal
 from agents.skill_itr_workbook.scripts.as26 import classify_section
 
-# Financial-year quarters, 1-indexed by calendar month: Apr-Jun=1, Jul-Sep=2,
-# Oct-Dec=3, Jan-Mar=4. Used for both sides of the per-quarter tie-out so AIS
-# (whose own `quarter` field uses this same FY convention) and 26AS (whose
-# transactions only carry a calendar txn_date) line up on the same grain.
-_MONTH_TO_FY_QUARTER = {
-    4: 1, 5: 1, 6: 1,
-    7: 2, 8: 2, 9: 2,
-    10: 3, 11: 3, 12: 3,
-    1: 4, 2: 4, 3: 4,
-}
+# Financial-year quarters, 1-indexed from the year's first day (Apr-Jun=1,
+# Jul-Sep=2, Oct-Dec=3, Jan-Mar=4 in a standard year; fin_year.quarter_of).
+# Used for both sides of the per-quarter tie-out so AIS (whose own `quarter`
+# field uses this same FY convention) and 26AS (whose transactions only carry a
+# calendar txn_date) line up on the same grain.
 
 _QUARTER_DIGIT_RE = re.compile(r"[1-4]")
 
@@ -129,8 +125,8 @@ def _extract_fy_quarter(raw: Any) -> int | None:
     return int(m.group()) if m else None
 
 
-def _fy_quarter_from_month(month: int) -> int | None:
-    return _MONTH_TO_FY_QUARTER.get(month)
+def _fy_quarter_from_date(d) -> int | None:
+    return fin_year.quarter_of(d)
 
 
 def _classify_ais_category(title: str | None) -> str:
@@ -193,7 +189,7 @@ def _as26_quarterly_credit(transactions: list) -> dict[int, Decimal]:
     for txn in transactions:
         if txn.txn_date is None:
             continue
-        q = _fy_quarter_from_month(txn.txn_date.month)
+        q = _fy_quarter_from_date(txn.txn_date)
         if q is None:
             continue
         deposited = _as_decimal(txn.tds_deposited)

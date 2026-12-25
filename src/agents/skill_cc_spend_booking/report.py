@@ -16,7 +16,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date
 
-from agents import safe_cells
+from agents import fin_year, safe_cells
 from . import journal as J
 from .matcher import CLOSED_STATUSES, S_CSV_PRIOR, BookPayment
 
@@ -112,7 +112,8 @@ class RunReport:
 
 def _covers_a_financial_year(start, end) -> bool:
     for y in range(start.year - 1, end.year + 1):
-        if start <= date(y, 4, 1) and end >= date(y + 1, 3, 31):
+        first, last = fin_year.bounds(y)
+        if start <= first and end >= last:
             return True
     return False
 
