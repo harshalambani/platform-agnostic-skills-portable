@@ -276,5 +276,4 @@ These are on the board. Do not work around them, and do not fix them inside anot
 
 - **DBT-02.** The UI run handler and the tab tree are still large single blocks
   (ui/tabs/_generic.py, ui/webui.py).
-- **LEG-13.** Where a financial year starts (April) is written out in many places.
 - **UI-43.** Not every settings file has a screen to edit it (see B7).

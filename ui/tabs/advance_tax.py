@@ -46,7 +46,7 @@ from pathlib import Path
 
 import gradio as gr
 
-from agents import _paths
+from agents import _paths, fin_year
 from .. import _config as _config_mod
 from .. import _help
 from . import _year_pick
@@ -697,6 +697,9 @@ def _handle_compute(*values):
     input_data, errors = _form_to_input(*values)
     if errors:
         return "Error(s):\n" + "\n".join(f"- {e}" for e in errors), gr.update(interactive=False, value=None), ""
+    stop = _year_stop(input_data.fy)
+    if stop:
+        return stop, gr.update(interactive=False, value=None), ""
 
     adv = _adv_mod()
     _paths.ensure_scripts("skill_itr_workbook")
@@ -1071,10 +1074,30 @@ def _fmt_date(d: datetime.date) -> str:
     return f"{d.day} {d:%b %Y}"
 
 
+def _year_stop(*years: str) -> str:
+    """"" when every year can be worked on. Else why not, in one line: a tax rules file the year rule
+    cannot read, or a year that does not run from 1 April to 31 March (its instalment dates and
+    interest rules are not known). Showing, loading, saving and deleting saved entries never ask."""
+    try:
+        fin_year.check()
+        for fy in years:
+            text = fin_year.stop_text(int((fy or "")[:4]))
+            if text:
+                return text + " Nothing was written."
+    except fin_year.YearRuleError as e:
+        return f"{e} Nothing was written."
+    except ValueError:
+        return ""                       # not a year: the caller's own year check says so
+    return ""
+
+
 def _book_as_of(fy: str) -> tuple[datetime.date | None, str]:
-    """ITR-30: the date the current year's book is read up to: today, but never past 31 March of the
-    year. (None, a plain one-line reason) when that date falls before 1 April of the year, i.e. a
-    year that has not started."""
+    """ITR-30: the date the current year's book is read up to: today, but never past the last day of the
+    year. (None, a plain one-line reason) when that date falls before the first day of the year, i.e. a
+    year that has not started, or when the year is not one this screen can work on."""
+    stop = _year_stop(fy)
+    if stop:
+        return None, stop
     _paths.ensure_scripts("skill_itr_workbook")
     import parse_gnucash as pg  # noqa: PLC0415
     start, end = pg.fy_window(fy)
@@ -1414,6 +1437,9 @@ def _handle_fetch_last_year(return_file, entity_key, fy: str, regime: str):
     if err:
         return _ly_refusal(f"Financial year - {err}.")
     prior = _prior_fy(fy)
+    stop = _year_stop(fy, prior)
+    if stop:
+        return _ly_refusal(stop)
     mod = _ly_mod()
     adv = _adv_mod()
     try:

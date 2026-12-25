@@ -877,3 +877,295 @@ def test_h12_quarter_names_main_refuses_are_refused(data, text):
     with pytest.raises(ValueError):
         period_picker.resolve_period(text, "", "")
     assert period_picker.resolve_period("FY 2025-26 Q4", "", "")[2] == "FY 2025-26 Q4"
+
+
+# ============================================================== part 2 ===
+# The tax workbook and the Advance Tax screen stop for a year that is not
+# standard; the 26AS journal follows the rule; the rest of the workbook's
+# scripts only state a year's own first or last day.
+
+STOP_2028 = ("Stopped. FY 2028-29 does not run from 1 April to 31 March (moved by the rules file for 2028-29). "
+             "Its instalment dates and interest rules are not known.")
+STOP_2027 = STOP_2028.replace("2028-29 does", "2027-28 does")
+
+
+def test_p2_stop_text(example):
+    assert fin_year.stop_text(2028) == STOP_2028
+    assert fin_year.stop_text(2027) == STOP_2027
+    assert fin_year.stop_text(2029).startswith("Stopped. FY 2029-30 does not run")   # calendar 2029
+    assert fin_year.stop_text(2026) is None and fin_year.stop_text(2025) is None      # NEGATIVE: standard years
+
+
+def test_p2_stop_text_is_none_for_every_year_with_the_shipped_rules(data):
+    assert all(fin_year.stop_text(y) is None for y in range(2020, 2036))
+
+
+def _stub_lines(path):
+    from openpyxl import load_workbook
+    ws = load_workbook(path).active
+    return [c.value for c in ws["A"] if c.value is not None]
+
+
+@pytest.mark.parametrize("ay,stop", [("2027-28", STOP_2027), ("2028-29", STOP_2028)])
+def test_p2_the_tax_workbook_stops_for_a_moved_year(example, tmp_path, ay, stop):
+    from agents.skill_itr_workbook import agent as itr
+    out = tmp_path / "wb.xlsx"
+    reply = itr.run(str(out), entities_path=str(tmp_path / "none.yaml"), ay=ay)
+    assert reply == stop + " Nothing was built."
+    assert reply.startswith("Stopped. ")
+    lines = _stub_lines(out)
+    assert lines[1:] == [reply]                      # the stub holds only that message (after its title)
+
+
+def test_p2_the_tax_workbook_goes_on_for_a_standard_year_with_a_moved_year_after_it(example, tmp_path):
+    from agents.skill_itr_workbook import agent as itr
+    out = tmp_path / "wb.xlsx"
+    reply = itr.run(str(out), entities_path=str(tmp_path / "none.yaml"), ay="2026-27")
+    assert not reply.startswith("Stopped. ") and "does not run from" not in reply   # NEGATIVE
+    assert "Register the book" in reply                                            # it got to the book step
+
+
+def test_p2_the_tax_workbook_answers_a_bad_rules_file_with_error_and_a_stub(data, tmp_path):
+    from agents.skill_itr_workbook import agent as itr
+    data("tax_rules_TY2028-29.yaml", "2028-29", BAD)
+    out = tmp_path / "wb.xlsx"
+    reply = itr.run(str(out), entities_path=str(tmp_path / "none.yaml"), ay="2025-26")
+    assert reply.startswith("ERROR: ") and "tax_rules_TY2028-29.yaml" in reply and reply.endswith("Nothing was built.")
+    assert _stub_lines(out)[1:] == [reply]
+
+
+# ---------------------------------------------------- the Advance Tax screen ---
+
+def _tree_of(root):
+    return sorted(str(p.relative_to(root)) for p in Path(root).rglob("*") if p.is_file())
+
+
+def _screen(tmp_path):
+    from ui.tabs import advance_tax as at
+    return at
+
+
+def _form(at, fy):
+    f = list(at._blank_form())
+    f[0], f[1] = "SYN Entity", fy
+    return f
+
+
+@pytest.mark.parametrize("fy,stop", [("2027-28", STOP_2027), ("2028-29", STOP_2028)])
+def test_p2_the_advance_tax_handlers_stop_for_a_moved_year(example, tmp_path, fy, stop):
+    at = _screen(tmp_path)
+    before = _tree_of(tmp_path)
+    msg = stop + " Nothing was written."
+    reply = at._handle_compute(*_form(at, fy))
+    assert reply[0] == msg and reply[2] == ""
+    assert at._handle_find_oneoff("SYN Entity", fy, 3, 5)[1] == msg
+    assert at._handle_fill_from_book("SYN Entity", fy)[0] == msg
+    assert at._handle_prefill_from_book(fy, "new", "Individual", "SYN Entity")[-1] == msg
+    last = at._handle_fetch_last_year(None, "SYN Entity", fy, "new")
+    assert last[-1].startswith(f"Stopped. FY ") and last[-1].endswith("Nothing was written.")
+    assert _tree_of(tmp_path) == before                                    # no file appears
+    for item in reply[:1] + last[:-1]:
+        assert not isinstance(item, (int, float)) or item == 0
+
+
+def test_p2_the_advance_tax_handlers_do_not_stop_for_a_standard_year(example, tmp_path):
+    at = _screen(tmp_path)
+    msgs = [at._handle_compute(*_form(at, "2026-27"))[0],
+            str(at._handle_find_oneoff("SYN Entity", "2026-27", 3, 5)[1]),
+            at._handle_fill_from_book("SYN Entity", "2026-27")[0],
+            at._handle_prefill_from_book("2026-27", "new", "Individual", "SYN Entity")[-1],
+            at._handle_fetch_last_year(None, "SYN Entity", "2026-27", "new")[-1]]
+    assert all("does not run from" not in str(m) for m in msgs)            # NEGATIVE
+
+
+def test_p2_the_advance_tax_handlers_answer_a_bad_rules_file_with_the_message(data, tmp_path):
+    at = _screen(tmp_path)
+    data("tax_rules_TY2028-29.yaml", "2028-29", BAD)
+    for text in (at._handle_compute(*_form(at, "2025-26"))[0],
+                 at._handle_fill_from_book("SYN Entity", "2025-26")[0],
+                 at._handle_fetch_last_year(None, "SYN Entity", "2025-26", "new")[-1]):
+        assert "tax_rules_TY2028-29.yaml" in text and text.endswith("Nothing was written.")
+
+
+def test_p2_the_screen_still_opens_and_lists_years_with_a_bad_file(data, tmp_path):
+    at = _screen(tmp_path)
+    data("tax_rules_TY2028-29.yaml", "2028-29", BAD)
+    assert at._blank_form()[1] == ""
+    assert period_picker.default_financial_year(date(2026, 5, 1)) == "2025-26"
+
+
+# ------------------------------------------------ the rest of the workbook ---
+
+def test_p2_quarters_as_today_and_follow_the_example(data, example, tmp_path):
+    _paths.ensure_scripts("skill_itr_workbook")
+    import quarters
+    # as today (2026-27 is standard even with the example file for 2028-29)
+    assert [quarters.bucket_index(d, 2026) for d in (date(2026, 6, 15), date(2026, 6, 16), date(2026, 12, 15),
+                                                     date(2027, 3, 15), date(2027, 3, 16), date(2027, 3, 31))] == [0, 1, 2, 3, 4, 4]
+    thresholds_end = date(2027, 3, 31)
+    assert fin_year.year_end(2026) == thresholds_end
+
+
+def _book_with(txn_date, sign=1):
+    from fractions import Fraction
+    acct = SimpleNamespace(type="INCOME", name="Interest")
+    sp = SimpleNamespace(account_guid="a1", value=Fraction(-1000 * sign))
+    t = SimpleNamespace(guid="t1", description="syn", date_posted=txn_date, splits=[sp])
+    return SimpleNamespace(transactions=[t], accounts={"a1": acct})
+
+
+def test_p2_the_last_day_gross_up_flag_as_today(data):
+    _paths.ensure_scripts("skill_itr_workbook")
+    import quarters
+    r = quarters.bucket_receipts(_book_with(date(2026, 3, 31)), {"a1"}, "2025-26")
+    assert [f["date"] for f in r.gross_up_flags] == ["2026-03-31"] and r.buckets[4] == 1000.0
+    r = quarters.bucket_receipts(_book_with(date(2026, 3, 30)), {"a1"}, "2025-26")
+    assert r.gross_up_flags == []                                   # NEGATIVE: not the last day
+
+
+def test_p2_the_last_day_gross_up_flag_follows_the_example(example):
+    _paths.ensure_scripts("skill_itr_workbook")
+    import quarters
+    r = quarters.bucket_receipts(_book_with(date(2027, 12, 31)), {"a1"}, "2027-28")
+    assert [f["date"] for f in r.gross_up_flags] == ["2027-12-31"]
+    r = quarters.bucket_receipts(_book_with(date(2027, 3, 31)), {"a1"}, "2026-27")
+    assert [f["date"] for f in r.gross_up_flags] == ["2027-03-31"]  # a standard year, as today
+    r = quarters.bucket_receipts(_book_with(date(2027, 3, 31)), {"a1"}, "2027-28")
+    assert r.gross_up_flags == [] and r.total == 0.0                # NEGATIVE: before that year began
+
+
+def _as26_txn(d):
+    return SimpleNamespace(txn_date=d, section="194A", amount=500.0, deductor_name="SYN", tan="SYNT00000A")
+
+
+def test_p2_as26_buckets_flag_the_years_last_day(data, example):
+    _paths.ensure_scripts("skill_itr_workbook")
+    import quarters
+    secs = {"interest": ["194A"]}
+    r = quarters.bucket_as26_transactions([_as26_txn(date(2026, 3, 31))], "2025-26", "interest", secs)
+    assert [f["date"] for f in r.gross_up_flags] == ["2026-03-31"]
+    r = quarters.bucket_as26_transactions([_as26_txn(date(2027, 12, 31))], "2027-28", "interest", secs)
+    assert [f["date"] for f in r.gross_up_flags] == ["2027-12-31"]
+    r = quarters.bucket_as26_transactions([_as26_txn(date(2027, 12, 30))], "2027-28", "interest", secs)
+    assert r.gross_up_flags == []
+
+
+def _close(d):
+    sp = [SimpleNamespace(account_guid="i"), SimpleNamespace(account_guid="e")]
+    book = SimpleNamespace(accounts={"i": SimpleNamespace(type="INCOME"), "e": SimpleNamespace(type="EQUITY")})
+    return SimpleNamespace(date_posted=d, splits=sp), book
+
+
+def test_p2_later_book_close_check_as_today(data):
+    _paths.ensure_scripts("skill_itr_workbook")
+    import later_book
+    assert later_book.looks_like_close(*_close(date(2026, 3, 31)))
+    assert later_book.looks_like_close(*_close(date(2027, 3, 31)))
+    assert not later_book.looks_like_close(*_close(date(2026, 3, 30)))      # NEGATIVE
+    assert not later_book.looks_like_close(*_close(date(2027, 12, 31)))     # NEGATIVE: not a year end here
+
+
+def test_p2_later_book_close_check_follows_the_example(example):
+    _paths.ensure_scripts("skill_itr_workbook")
+    import later_book
+    assert later_book.looks_like_close(*_close(date(2027, 12, 31)))        # the close of 2027-28
+    assert later_book.looks_like_close(*_close(date(2027, 3, 31)))         # 2026-27, as today
+    assert not later_book.looks_like_close(*_close(date(2027, 12, 30)))
+    assert not later_book.looks_like_close(*_close(date(2028, 3, 31)))     # inside the calendar year 2028-29
+
+
+class _Reached(Exception):
+    pass
+
+
+def _fy_end_given_to_the_rules_sheet(monkeypatch, tmp_path, year_key):
+    _paths.ensure_scripts("skill_itr_workbook")
+    import write_workbook as ww
+    seen = []
+
+    def stop(wb, rules, user_rules, status, dob, fy_end, **kw):
+        seen.append(fy_end)
+        raise _Reached
+
+    monkeypatch.setattr(ww, "write_rules_sheet", stop)
+    entity = SimpleNamespace(status="Individual", dob="", residency="Resident")
+    with pytest.raises(_Reached):
+        ww.write_workbook(str(tmp_path / "w.xlsx"), None, None, None, [], entity, "new", year_key, None,
+                          [], [], [], [], "", "", {})
+    return seen[0]
+
+
+def test_p2_write_workbook_gives_the_years_last_day(data, monkeypatch, tmp_path):
+    assert _fy_end_given_to_the_rules_sheet(monkeypatch, tmp_path, "2025-26") == date(2026, 3, 31)
+    assert _fy_end_given_to_the_rules_sheet(monkeypatch, tmp_path, "2024-25") == date(2025, 3, 31)
+
+
+def test_p2_write_workbook_follows_the_example(example, monkeypatch, tmp_path):
+    assert _fy_end_given_to_the_rules_sheet(monkeypatch, tmp_path, "2026-27") == date(2027, 3, 31)
+    assert _fy_end_given_to_the_rules_sheet(monkeypatch, tmp_path, "2027-28") == date(2027, 12, 31)
+
+
+# --------------------------------------------------------- the 26AS journal ---
+
+def _journal_child(tmp_path, fy, env_extra=None, cwd=None, drop=("PA_SKILLS_CONFIG",)):
+    import os
+    from tests.test_tds19_journal_year import SCRIPT, Z1, write_statement
+    from tests.test_tds18_already_posted import _book as syn_book
+    work = tmp_path / f"j_{fy}_{abs(hash(str(cwd)))}"
+    work.mkdir()
+    x = write_statement(work / "x.xlsx", {"Part I": [Z1]}, {"Part I": fy})
+    book = syn_book(work / "b.gnucash")
+    out = work / "out.csv"
+    env = {k: v for k, v in os.environ.items() if k not in drop}
+    env.update(env_extra or {})
+    r = subprocess.run([sys.executable, "-B", str(SCRIPT), str(x), str(book), str(out)],
+                       capture_output=True, text=True, cwd=str(cwd or work), env=env, timeout=300)
+    return r, out
+
+
+def _journal_dates_and_prefixes(out):
+    import csv
+    rows = list(csv.DictReader(out.open(encoding="utf-8")))
+    return {r["Date"] for r in rows}, {r["Transaction ID"].split("-")[0] for r in rows}
+
+
+@pytest.mark.parametrize("fy,date_text,prefix", [("2028-29", "2028-12-31", "2829"),
+                                                  ("2027-28", "2027-12-31", "2728"),
+                                                  ("2025-26", "2026-03-31", "2526")])
+def test_p2_the_26as_journal_child_with_the_settings_variable(example, data, tmp_path, fy, date_text, prefix):
+    r, out = _journal_child(tmp_path, fy, env_extra={"PA_SKILLS_CONFIG": str(data.cfg)})
+    assert r.returncode == 0, r.stderr
+    assert _journal_dates_and_prefixes(out) == ({date_text}, {prefix})
+
+
+@pytest.mark.parametrize("fy,date_text,prefix", [("2028-29", "2028-12-31", "2829"),
+                                                  ("2027-28", "2027-12-31", "2728"),
+                                                  ("2025-26", "2026-03-31", "2526")])
+def test_p2_the_26as_journal_child_started_inside_the_data_folder(example, data, tmp_path, fy, date_text, prefix):
+    r, out = _journal_child(tmp_path, fy, cwd=data.cfg.parent.parent)    # the launcher starts the app in Data
+    assert r.returncode == 0, r.stderr
+    assert _journal_dates_and_prefixes(out) == ({date_text}, {prefix})
+
+
+def test_p2_the_26as_journal_child_in_an_empty_folder_uses_the_shipped_rules(example, tmp_path):
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    r, out = _journal_child(tmp_path, "2028-29", cwd=empty)
+    assert r.returncode == 0, r.stderr
+    assert _journal_dates_and_prefixes(out) == ({"2029-03-31"}, {"2829"})     # 31 March, as shipped
+
+
+def test_p2_the_26as_journal_child_with_a_bad_rules_file_prints_only_the_message(data, tmp_path):
+    data("tax_rules_TY2028-29.yaml", "2028-29", BAD)
+    r, out = _journal_child(tmp_path, "2025-26", env_extra={"PA_SKILLS_CONFIG": str(data.cfg)})
+    assert r.returncode == 2
+    assert "tax_rules_TY2028-29.yaml" in r.stderr and "Traceback" not in r.stderr
+    assert not out.exists() and [p.name for p in out.parent.iterdir() if p.suffix == ".csv"] == []
+
+
+def test_p2_the_26as_journal_prefix_comes_from_the_years_name(example):
+    from tests.test_tds_journal_fixes import m
+    assert m.fy_prefix("2028-29") == "2829" and m.fy_prefix("2027-28") == "2728"
+    assert m.fy_prefix("2025-26") == "2526"
+    assert m.journal_date("2028-29") == "2028-12-31"
+    assert m._fy_bounds("2025-27") is None and m._fy_bounds("junk") is None      # NEGATIVE: still no year

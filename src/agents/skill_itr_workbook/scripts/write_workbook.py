@@ -26,7 +26,7 @@ from __future__ import annotations
 from datetime import date
 from pathlib import Path
 
-from agents import safe_cells
+from agents import fin_year, safe_cells
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill
 
@@ -1596,7 +1596,7 @@ def write_workbook(
     unmapped: list, mapping_version: str, run_timestamp: str, input_hashes: dict,
     resolved: dict | None = None, mapping_entries: dict | None = None,
 ) -> None:
-    fy_end = date(int(year_key[:4]) + 1, 3, 31) if year_key else date.today()
+    fy_end = fin_year.year_end(int(year_key[:4])) if year_key else date.today()
 
     wb = Workbook()
     wb.remove(wb.active)

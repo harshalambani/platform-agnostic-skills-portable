@@ -299,3 +299,15 @@ def moved_by(y: int) -> str | None:
         return f"the rules file for {name(k)}"
     k2, _m = _governing(y + 1)
     return f"the rules file for {name(k2)}" if k2 is not None else None
+
+
+def stop_text(y: int) -> str | None:
+    """None for a standard year, else the words a run that cannot work for a
+    moved year begins with. The first word is "Stopped." on purpose: the result
+    box shows "stopped" for a reply that starts with it. The caller adds what
+    was not done ("Nothing was built." / "Nothing was written.")."""
+    by = moved_by(y)
+    if by is None:
+        return None
+    return (f"Stopped. FY {name(y)} does not run from 1 April to 31 March (moved by {by}). "
+            "Its instalment dates and interest rules are not known.")
