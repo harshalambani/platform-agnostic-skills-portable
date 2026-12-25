@@ -480,6 +480,51 @@ def _headers(ep: Endpoint, json_body: bool) -> dict:
     return headers
 
 
+class _NoFollow(_req.HTTPRedirectHandler):
+    """AUD-23: the app never follows an AI service on to another address. The
+    answer is raised as an error and _send() words it."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_OPENER = None
+_OPENER_LOCK = threading.Lock()
+
+
+def _opener():
+    """The client's own opener, made at the first use (as urlopen does). Proxy
+    settings and certificates are as for urlopen; nothing global is installed."""
+    global _OPENER
+    if _OPENER is None:
+        with _OPENER_LOCK:
+            if _OPENER is None:
+                _OPENER = _req.build_opener(_NoFollow())
+    return _OPENER
+
+
+def _open(request: "_req.Request", timeout: float):
+    return _opener().open(request, timeout=timeout)
+
+
+_MOVED_CODES = (301, 302, 303, 307, 308)
+
+
+def _moved_error(ep: Endpoint, request: "_req.Request", e: "_uerror.HTTPError") -> LlmError:
+    """An answer that sends the app to another address, as an LlmError. The
+    body is not read; the answer is closed."""
+    try:
+        location = e.headers.get("Location") if e.headers else None
+    except Exception:  # noqa: BLE001
+        location = None
+    try:
+        e.close()
+    except Exception:  # noqa: BLE001
+        pass
+    moved = endpoint_policy.AddressMoved(endpoint_policy.moved_message(request.full_url, location))
+    return _fail(ep, moved, original=moved)
+
+
 def _send(ep: Endpoint, request: "_req.Request", timeout: float, parse: bool = True,
           total: Optional[float] = None) -> dict:
     """Send one request and return the parsed JSON body. 429 -> RateLimited
@@ -489,7 +534,7 @@ def _send(ep: Endpoint, request: "_req.Request", timeout: float, parse: bool = T
     cannot run past it (``timeout`` only limits each wait)."""
     try:
         deadline = None if total is None else time.monotonic() + total
-        with _req.urlopen(request, timeout=timeout) as resp:
+        with _open(request, timeout) as resp:
             if deadline is None:
                 raw = resp.read().decode("utf-8", errors="replace")
             else:
@@ -512,6 +557,8 @@ def _send(ep: Endpoint, request: "_req.Request", timeout: float, parse: bool = T
             raise _fail(ep, TypeError("the reply was not a JSON object"))
         return out
     except _uerror.HTTPError as e:
+        if e.code in _MOVED_CODES:
+            raise _moved_error(ep, request, e) from None
         try:
             raw = e.read().decode("utf-8", errors="replace")
         except Exception:  # noqa: BLE001

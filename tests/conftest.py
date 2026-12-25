@@ -216,3 +216,28 @@ def pytest_sessionfinish(session, exitstatus):
     if extra:
         print(f"\nLEG-12: tests left files in {_TEMPLATE_SETTINGS}: {sorted(extra)}")
         session.exitstatus = 1
+
+
+# AUD-23: the AI client sends through an opener of its own that follows no
+# redirect. A test that has replaced urllib.request.urlopen (about 60 do, to
+# block or fake the network) still gets its replacement called.
+@pytest.fixture(autouse=True)
+def _ai_client_calls_a_replaced_urlopen(monkeypatch):
+    import sys
+    import urllib.request as _ur
+
+    from agents import llm_client as _first  # noqa: F401  (make sure it is imported)
+
+    real_urlopen = _ur.urlopen
+    for name in ("agents.llm_client", "llm_client"):
+        mod = sys.modules.get(name)
+        if mod is None or not hasattr(mod, "_open"):
+            continue
+        own = mod._open
+
+        def _open(request, timeout, _own=own):
+            if _ur.urlopen is not real_urlopen:
+                return _ur.urlopen(request, timeout=timeout)
+            return _own(request, timeout)
+
+        monkeypatch.setattr(mod, "_open", _open)

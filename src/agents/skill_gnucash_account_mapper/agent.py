@@ -2128,7 +2128,11 @@ def _note_llm_error(exc, base_url: str, model: str, timeout, api_key=None) -> No
     host = urlparse(str(base_url or "")).netloc or str(base_url or "the AI service")
     fatal = False
     credits = False
-    if isinstance(exc, _HTTPError):
+    if any(c.__name__ == "AddressMoved" for c in type(exc).__mro__):
+        # AUD-23: the address leads on elsewhere; more calls cannot help
+        reason = str(exc)
+        fatal = True
+    elif isinstance(exc, _HTTPError):
         code = exc.code
         pmsg = _provider_message(exc, api_key)
         low = pmsg.lower()

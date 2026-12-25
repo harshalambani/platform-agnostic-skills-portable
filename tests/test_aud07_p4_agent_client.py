@@ -458,7 +458,7 @@ ALLOWED_WIRE = {
 
 
 def test_only_the_client_and_the_known_non_ai_sites_touch_the_wire_or_the_vendor_classes():          # NEGATIVE
-    pat = re.compile(r"urlopen|ChatOpenAI|ChatOllama")
+    pat = re.compile(r"urlopen|build_opener|OpenerDirector|ChatOpenAI|ChatOllama")
     hits = set()
     for base in ("src", "ui"):
         for p in (ROOT / base).rglob("*.py"):

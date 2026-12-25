@@ -491,6 +491,8 @@ def _check_uncached(endpoint: dict[str, Any]) -> HealthResult:
         listed = client.list_models(client.Endpoint(provider, base, "", key), timeout=2.0)
     except (client.LlmError, client.RateLimited) as e:
         orig = e.original or e
+        if isinstance(orig, _policy().EndpointPolicyError):
+            return HealthResult(False, "unreachable", str(orig))     # AUD-03 / AUD-23: nothing was followed
         if isinstance(orig, error.HTTPError):
             return HealthResult(False, "unreachable", _no_key(f"HTTP {orig.code}: {orig.reason}", key))
         if isinstance(orig, error.URLError):

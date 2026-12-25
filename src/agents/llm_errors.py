@@ -12,7 +12,7 @@ Public surface:
     LlmFailure.reason                   -> one plain sentence (safe to show/log)
     LlmFailure.kind                     -> auth | model_not_found | timeout |
                                            rate_limit | out_of_credits | connection |
-                                           no_endpoint | stopped | other
+                                           no_endpoint | stopped | moved | other
     is_out_of_credits(status, text)     -> True when the provider says the
                                            account has no credit / quota left
 """
@@ -157,6 +157,15 @@ def _provider_message(exc: BaseException, secrets: tuple) -> str:
 
 def classify(exc: BaseException, model: str | None = None, secrets: tuple = ()) -> LlmFailure:
     """Classify one failed call. Never raises; never includes a credential."""
+    # AUD-23: the service's address leads on to another one. The text is the reason
+    # as it is (no HTTP code, no "provider said"). An LlmError that already
+    # carries this failure keeps it when it is classified a second time.
+    carried = getattr(exc, "failure", None)
+    if isinstance(carried, LlmFailure) and carried.kind == "moved":
+        return carried
+    if any(c.__name__ == "AddressMoved" for c in type(exc).__mro__):
+        return LlmFailure(kind="moved", status=None, provider_message="",
+                          reason=redact(" ".join(str(exc).split()), secrets)[:_MAX_MESSAGE])
     status = _status_of(exc)
     provider = _provider_message(exc, secrets)
     tname = type(exc).__name__

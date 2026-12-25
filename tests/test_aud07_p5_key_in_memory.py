@@ -188,4 +188,5 @@ def test_the_tool_support_probe_goes_through_the_client(monkeypatch):      # NEG
 
 
 def test_health_module_has_no_wire_of_its_own():                           # NEGATIVE
-    assert "urlopen" not in (ROOT / "ui" / "_health.py").read_text(encoding="utf-8")
+    text = (ROOT / "ui" / "_health.py").read_text(encoding="utf-8")
+    assert "urlopen" not in text and "build_opener" not in text and "OpenerDirector" not in text
