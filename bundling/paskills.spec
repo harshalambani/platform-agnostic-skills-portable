@@ -214,7 +214,11 @@ a = Analysis(
     hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},
-    runtime_hooks=[str(PROJECT_ROOT / "bundling" / "rthook_agents.py")],
+    runtime_hooks=[
+        str(PROJECT_ROOT / "bundling" / "rthook_agents.py"),
+        # PERF-08: after rthook_agents, the library files are checked side by side.
+        str(PROJECT_ROOT / "bundling" / "rthook_libraries.py"),
+    ],
     excludes=EXCLUDES,
     win_no_prefer_redirects=False,
     win_private_assemblies=False,
