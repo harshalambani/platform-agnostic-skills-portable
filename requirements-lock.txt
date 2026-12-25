@@ -615,9 +615,9 @@ fsspec==2026.9.0 \
     # via
     #   gradio-client
     #   huggingface-hub
-gradio==6.33.0 \
-    --hash=sha256:134f4a25013b61561073601007dfebcf8c2a9c9ada1c5051d496c81cae591208 \
-    --hash=sha256:1ac90d724574f314b6dbab90eb18dcd49eea3257e45c04b25b8e321d3c3887e8
+gradio==6.34.0 \
+    --hash=sha256:719c6b86ea8368e1dd915d28cea7fee6d476a29bd11b976123eeb5dda681877e \
+    --hash=sha256:b775d7336bbd24a30deb3c17769a5fd6607771c2cc6e35df2ada153b36028f1f
     # via -r requirements.txt
 gradio-client==2.7.2 \
     --hash=sha256:12c9d2d940df28eb8dce58eef61f5e808265ad87bbbca53704d1330aa701e5e2 \
