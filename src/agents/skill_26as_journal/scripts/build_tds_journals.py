@@ -120,6 +120,8 @@ from part_labels import PART_II_LABEL  # noqa: E402
 ACC_TDS_INTEREST = "Expense:TDS on Interest"
 ACC_TDS_DIVIDEND = "Expense:TDS on Dividend"
 ACC_TDS_PARTNERSHIP = "Expense:TDS on Partnership Payments"  # may not exist; emitted as-is
+# Start of the Basis of a row left out on purpose. The summary counts by it.
+PARTNER_COMP_BASIS = "Booked by the Partner Comp journal - not in this CSV"
 ACC_INTEREST_ON_FD = "Income:Interest Income:Interest on FD"  # fixed generic (Category A debit b)
 ACC_SUSPENSE = "Liabilities:Suspense"
 
@@ -1239,7 +1241,7 @@ def build_journals(deductors: list[Deductor], accounts: list[Account],
                 j.excluded_from_journal = True
                 j.needs_review = False
                 j.credit_basis = (
-                    "Booked by the Partner Comp journal - not in this CSV"
+                    PARTNER_COMP_BASIS
                     + (f" (matcher basis: {basis})" if basis else "")
                 )
             else:
@@ -2180,6 +2182,9 @@ def run(xlsx_path: Path, gnucash_path: Path, out_path: Path,
         "fy": fy, "journal_date": journal_date(fy),
         # A statement with no entry in Part I, II or VI: nothing to journal.
         "no_entries": not (deductors or g_deductors or collectors),
+        # Entries were read, and every one was left out on purpose.
+        "only_left_out": bool(journals) and all(j.excluded_from_journal
+                                                for j in journals),
     }), encoding="utf-8")
 
     review_path = out_path.with_name(out_path.stem + "-review.csv")
