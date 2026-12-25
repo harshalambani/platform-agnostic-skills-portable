@@ -140,6 +140,14 @@ def unmarked_closing_shaped(book: pg.Book, closing: frozenset, day: date) -> int
     return n
 
 
+def closing_on_other_days(book: pg.Book, closing: frozenset, year_key: str) -> tuple[int, list[date]]:
+    """(how many entries with GnuCash's closing mark are dated inside the year but not on its last day,
+    their dates). ``without_closing`` keeps such entries, so the caller has to say so."""
+    start, end = pg.fy_window(year_key)
+    days = [t.date_posted for t in book.transactions if t.guid in closing and start <= t.date_posted < end]
+    return len(days), sorted(set(days))
+
+
 _IMBALANCE_NAME = re.compile(r"^(Imbalance|Orphan)(-.*)?$", re.IGNORECASE)
 
 

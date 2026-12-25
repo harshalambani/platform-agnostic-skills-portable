@@ -366,6 +366,26 @@ def _form16_summary(tree, data, parse_error: str | None, resolved: dict | None) 
 LATE_LAST_ENTRY_DAYS = 31   # a last entry this many days or more before year end draws a coverage WARNING
 
 
+_MAX_DATES_NAMED = 5
+
+
+def _closing_on_another_day_line(n: int, days: list, year_key: str) -> str:
+    """AUD-25: the red flag for closing entries dated inside the year but not on its last day."""
+    start, end = pg.fy_window(year_key)
+    named = ", ".join(_fmt_date(d) for d in days[:_MAX_DATES_NAMED])
+    if len(days) > _MAX_DATES_NAMED:
+        named += f" and {len(days) - _MAX_DATES_NAMED} more"
+    one = n == 1
+    last = _fmt_date(end)
+    return (
+        f"{RED_FLAG_PREFIX} {n} year-end closing entr{'y is' if one else 'ies are'} dated {named} and not "
+        f"{last}. {'It was' if one else 'They were'} KEPT, because only the closing entry of {last} is left "
+        "out, so income, expense and tax paid may read too low or zero. In GnuCash, set the entry's date to "
+        f"{last}, or undo the close; an entry that closes the year before belongs on "
+        f"{_fmt_date(start - datetime.timedelta(days=1))}. Then build again."
+    )
+
+
 def _verify_summary(
     book_path: str,
     year_key: str,
@@ -399,6 +419,7 @@ def _verify_summary(
     # capital. Leave exactly those marked entries out so the year reads as it stood before the close.
     book, n_closing = book_tree.without_closing(book, closing, end)
     n_unmarked = book_tree.unmarked_closing_shaped(book, closing, end)
+    n_other, other_days = book_tree.closing_on_other_days(book, closing, year_key)
     n_year, latest = book_tree.year_coverage(book, year_key)
     if n_year == 0:
         return (f"ERROR: the book {Path(book_path).name} has no entries dated in FY {year_key} "
@@ -412,6 +433,9 @@ def _verify_summary(
     for path, amount in book_tree.imbalance_accounts(tree):
         failures.append(f"{path} holds {amount:.2f}; GnuCash puts postings with no proper account there, "
                         "expected 0.00")
+    if n_other:
+        # AUD-25: also listed on the Reconciliation sheet; run() puts it at the top of the result.
+        failures.append(_closing_on_another_day_line(n_other, other_days, year_key))
     node_count = sum(1 for _ in tree.all_nodes())
     lines = [
         f"Book: {Path(book_path).name} ({book_source}), read up to {_fmt_date(end)} for FY {year_key}.",
@@ -1120,6 +1144,9 @@ def run(
         _write_stub_workbook(output_path, summary)
         return summary
 
+    # AUD-25: the red flags among the failures lead the result, whatever the build says.
+    top_flags = [f for f in failures if f.startswith(RED_FLAG_PREFIX)]
+
     extra_lines = _build_and_write_workbook(
         tree, book, result, form16_data, year_key, failures, book_cross_check, output_path,
         mapping_file, entity, rules_dir, scrips_path, as26_workbook, regime_override, mapping_entries,
@@ -1127,13 +1154,15 @@ def run(
     )
     if extra_lines:
         # ITR-15: RED FLAG lines go to the TOP of the result (like the HELD line).
-        flags = [ln for ln in extra_lines if ln.startswith(RED_FLAG_PREFIX)]
+        flags = top_flags + [ln for ln in extra_lines if ln.startswith(RED_FLAG_PREFIX)]
         extra_lines = [ln for ln in extra_lines if not ln.startswith(RED_FLAG_PREFIX)]
         summary = summary + "\n\n" + "\n".join(extra_lines)
         if flags:
             summary = "\n".join(flags) + "\n\n" + summary
     else:
         _write_stub_workbook(output_path, summary)
+        if top_flags:
+            summary = "\n".join(top_flags) + "\n\n" + summary
 
     return summary
 
