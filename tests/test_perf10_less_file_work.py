@@ -9,6 +9,7 @@ from __future__ import annotations
 import builtins
 import hashlib
 import importlib
+import importlib.machinery
 import json
 import os
 import subprocess
@@ -238,6 +239,18 @@ class Textbox(metaclass=Meta):
 '''
 
 
+class _MadeUpFirst:
+    """Finds "gradio" in the made-up folder before anywhere else."""
+
+    def __init__(self, folder):
+        self.folder = str(folder)
+
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname != "gradio":
+            return None
+        return importlib.machinery.PathFinder.find_spec(fullname, [self.folder])
+
+
 def _made_up_gradio(tmp_path, monkeypatch, *, version="6.33.0", meta=COMPONENT_META):
     package = tmp_path / "gradio"
     package.mkdir()
@@ -250,7 +263,7 @@ def _made_up_gradio(tmp_path, monkeypatch, *, version="6.33.0", meta=COMPONENT_M
                                               encoding="utf-8")
     saved = {n: sys.modules.pop(n) for n in list(sys.modules)
              if n == "gradio" or n.startswith("gradio.")}
-    monkeypatch.setattr(sys, "path", [str(tmp_path), *sys.path])
+    monkeypatch.setattr(sys, "meta_path", [_MadeUpFirst(tmp_path), *sys.meta_path])
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(sys, "dont_write_bytecode", True)
     importlib.invalidate_caches()
