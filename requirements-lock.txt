@@ -1934,9 +1934,9 @@ truststore==0.10.5 \
     # via
     #   httpcore2
     #   httpx2
-typer==0.29.4 \
-    --hash=sha256:263ada9e3ccb6a12d5d40daaf0d1e7410d8fc34d1db6866fe75b3aecccb5e2de \
-    --hash=sha256:e28fb5e6b0c64359149bd670a79d3b3bd201136613ea94c85ef84c6c86e17ce6
+typer==0.29.5 \
+    --hash=sha256:10a9806f2b03a5579ab2ebce39c5daba9c268b61b1a3e485db040ea0e1342e68 \
+    --hash=sha256:4faa8363dddaf3637e17aa3c172ae6d8e036da07cf8956d405e9acaff78d737b
     # via
     #   gradio
     #   hf-gradio
