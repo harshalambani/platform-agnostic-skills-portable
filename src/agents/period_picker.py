@@ -20,7 +20,6 @@ from agents import fin_year
 CUSTOM_OPTION = "Custom date range (use dates below)"
 
 
-
 def _quarter_labels(y: int) -> list[str]:
     """Q1.. for a year. A bad rules file must not stop the lists: four then."""
     try:
@@ -124,7 +123,7 @@ def resolve_period(period: str | None, custom_start: str = "", custom_end: str =
         return a, b, f"{a.isoformat()} to {b.isoformat()}"
     if not p:
         p = f"FY {default_financial_year(today)}"
-    m = re.fullmatch(r"(?:FY\s*)?(\d{4}-\d\d)(?:\s+(Q\d+))?", p, flags=re.I)
+    m = re.fullmatch(r"(?:FY\s*)?(\d{4}-\d\d)(?:\s+(Q[1-9]))?", p, flags=re.I)
     if not m:
         raise ValueError(f"Period {p!r} not understood. Pick a financial year or quarter "
                          "from the list, or choose the custom date range.")

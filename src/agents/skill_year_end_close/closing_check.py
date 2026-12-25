@@ -51,7 +51,9 @@ def check_closed(book_path: str | Path, closing_end_year: int) -> CheckResult:
     """Run both checks on `book_path` for the FY that ends in
     `closing_end_year` (the second year of its name; its last day comes from
     the shared year rule, 31 March unless a tax rules file moves it)."""
-    cutoff = fin_year.year_end(closing_end_year - 1).isoformat()
+    last_day = fin_year.year_end(closing_end_year - 1)
+    cutoff = last_day.isoformat()
+    last_text = fin_year.day_month_text(last_day)
     try:
         root = _read_book(Path(book_path))
     except Exception as exc:  # unreadable / not a GnuCash XML book
@@ -102,9 +104,9 @@ def check_closed(book_path: str | Path, closing_end_year: int) -> CheckResult:
                      if v != 0 and accounts[a].type == "EXPENSE")
     failed = []
     if income:
-        failed.append("(a) Income accounts are not zero at 31 March")
+        failed.append(f"(a) Income accounts are not zero at {last_text}")
     if expense:
-        failed.append("(a) Expense accounts are not zero at 31 March")
+        failed.append(f"(a) Expense accounts are not zero at {last_text}")
     if closing_entries == 0:
-        failed.append("(b) no closing entries dated 31 March")
+        failed.append(f"(b) no closing entries dated {last_text}")
     return CheckResult(not failed, failed, income, expense, closing_entries)

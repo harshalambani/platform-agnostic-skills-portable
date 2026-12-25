@@ -331,6 +331,10 @@ def sort_documents(value, financial_year: str, password: str | None,
     user picked by hand ({"payout": True, ...}); those roles are left to the
     pickers and every drop-zone file that would have gone there is skipped."""
     manual = manual or {}
+    # The year's months come first: a bad tax rules file stops here, before
+    # any temp folder is made.
+    fy = _norm_fy(financial_year)
+    months = set(_precheck.fy_months(fy)) if fy else set()
     result = Sorted(workdir=tempfile.mkdtemp(prefix="pask-intake-"))
     work = Path(result.workdir)
     try:
@@ -340,7 +344,6 @@ def sort_documents(value, financial_year: str, password: str | None,
         return result
     for disp, why in skipped:
         result.rows.append(Row(disp, ROLE_LABEL["unknown"], "-", "skipped", why))
-    fy = _norm_fy(financial_year)
     if not fy:
         result.stop = ("choose the Financial year on the form first: the drop zone needs it to "
                        "tell this year's documents from earlier and later years")
@@ -362,7 +365,6 @@ def sort_documents(value, financial_year: str, password: str | None,
     def by_hand(i, role_name):
         skip(i, f"you picked the {role_name} by hand, and a manual pick always wins")
 
-    months = set(_precheck.fy_months(fy))
     try:
         # --- monthly payout documents
         for i in by_role.get("payout", []):

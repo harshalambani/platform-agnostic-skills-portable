@@ -177,11 +177,10 @@ def run(
             "can't infer the entity or the FY from it."
         )
     prefix, year_key = parts[0], parts[1]
-    if year_key[:4].isdigit():
-        try:
-            fin_year.bounds(int(year_key[:4]))     # a bad tax rules file stops the run here
-        except fin_year.YearRuleError as e:
-            return f"ERROR: {e}"
+    try:
+        fin_year.check()                           # a bad tax rules file stops the run here
+    except fin_year.YearRuleError as e:
+        return f"ERROR: {e}"
 
     entity = _resolve_entity_from_prefix(entities_path, prefix)
     if isinstance(entity, str):

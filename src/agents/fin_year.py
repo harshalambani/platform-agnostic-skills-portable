@@ -26,6 +26,7 @@ import sys
 import time
 from datetime import date, datetime
 from pathlib import Path
+from typing import NamedTuple
 
 _DEFAULT_START_MONTH = 4          # the one place 1 April is written
 _RECHECK_SECONDS = 1.0
@@ -60,27 +61,26 @@ def _config_module():
     return _config
 
 
-def _user_rules_dir() -> Path:
-    return _config_module().data_root_dir() / "itr" / "rules"
-
-
 # ------------------------------------------------------------------ table ---
 
-class _State:
-    key = None            # the config path the table was built for
-    checked = -1e9        # monotonic time of the last look at the files
-    signature = None
-    table: dict = {}      # year -> start month, only for files that say year_starts
-    error: YearRuleError | None = None
+class _State(NamedTuple):
+    config: object           # ui._config, and the two things of it the table depends on
+    path: object
+    root: object
+    looked: float            # monotonic time of the last look at the files
+    signature: tuple
+    table: dict              # year -> start month, only for files that say year_starts
+    error: str | None
+
+
+# Always replaced as a whole: a second thread sees the old table or the new one, never a half-made one.
+_state: _State | None = None
 
 
 def reset() -> None:
     """Forget the table (tests, and a changed data folder)."""
-    _State.key = None
-    _State.checked = -1e9
-    _State.signature = None
-    _State.table = {}
-    _State.error = None
+    global _state
+    _state = None
 
 
 def _fy_year(text) -> int | None:
@@ -132,38 +132,43 @@ def _build(files: list[Path]) -> dict:
     return table
 
 
-def _table() -> dict:
-    config = _config_module()
-    # A different data folder (the config path, or a stand-in for data_root_dir
-    # in a test) means a new look at once.
-    key = (str(config.PORTABLE_CONFIG_PATH), id(config.data_root_dir))
-    now = time.monotonic()
-    if key == _State.key and now - _State.checked < _RECHECK_SECONDS:
-        if _State.error is not None:
-            raise _State.error
-        return _State.table
-    dirs = [_user_rules_dir(), shipped_rules_dir()]
-    files = _files(dirs)
-    sig = []
-    for p in files:
-        try:
-            st = p.stat()
-            sig.append((str(p), st.st_mtime_ns, st.st_size))
-        except OSError:
-            sig.append((str(p), -1, -1))
-    sig = tuple(sig)
-    _State.checked = now
-    if key == _State.key and sig == _State.signature:
-        if _State.error is not None:
-            raise _State.error
-        return _State.table
-    _State.key, _State.signature = key, sig
+def _stamp(p: Path) -> tuple:
     try:
-        _State.table, _State.error = _build(files), None
+        st = p.stat()
+        return str(p), st.st_mtime_ns, st.st_size
+    except OSError:
+        return str(p), -1, -1
+
+
+def _look(old: _State | None, now: float) -> _State:
+    config = _config_module()
+    path, root = config.PORTABLE_CONFIG_PATH, config.data_root_dir
+    files = _files([root() / "itr" / "rules", shipped_rules_dir()])
+    signature = tuple(_stamp(p) for p in files)
+    if old is not None and old.error is None and signature == old.signature:
+        return old._replace(config=config, path=path, root=root, looked=now)
+    try:
+        table, error = _build(files), None
     except YearRuleError as exc:
-        _State.table, _State.error = {}, exc
-        raise
-    return _State.table
+        table, error = {}, str(exc)      # the files are read again at the next look
+    return _State(config, path, root, now, signature, table, error)
+
+
+def _table() -> dict:
+    global _state
+    s, now = _state, time.monotonic()
+    # A different data folder (or a stand-in in a test) means a new look at once.
+    if (s is None or now - s.looked >= _RECHECK_SECONDS
+            or s.config.PORTABLE_CONFIG_PATH is not s.path or s.config.data_root_dir is not s.root):
+        s = _state = _look(s, now)
+    if s.error is not None:
+        raise YearRuleError(s.error)
+    return s.table
+
+
+def check() -> None:
+    """For the first lines of a run: raises YearRuleError when a tax rules file is bad."""
+    _table()
 
 
 def _governing(y: int):
@@ -201,9 +206,10 @@ def start_year_of_text(text) -> int | None:
     """Year of a "YYYY-MM..." text (year and month are enough), None if unreadable."""
     try:
         y, m = int(str(text)[0:4]), int(str(text)[5:7])
-        return start_year_of(date(y, m, 1))
+        first = date(y, m, 1)
     except (ValueError, TypeError):
         return None
+    return start_year_of(first)          # a bad rules file raises here, on purpose
 
 
 _MONTH_NAMES = ("January", "February", "March", "April", "May", "June", "July",
@@ -281,7 +287,7 @@ def quarter_of(d) -> int:
 # ------------------------------------------------------- standard or not ---
 
 def is_standard(y: int) -> bool:
-    return year_start(y) == date(y, 4, 1) and year_end(y) == date(y + 1, 3, 31)
+    return _governing(y)[1] == _DEFAULT_START_MONTH and _governing(y + 1)[1] == _DEFAULT_START_MONTH
 
 
 def moved_by(y: int) -> str | None:
@@ -289,7 +295,7 @@ def moved_by(y: int) -> str | None:
     if is_standard(y):
         return None
     k, month = _governing(y)
-    if k is not None and month != 4:
+    if k is not None and month != _DEFAULT_START_MONTH:
         return f"the rules file for {name(k)}"
     k2, _m = _governing(y + 1)
     return f"the rules file for {name(k2)}" if k2 is not None else None

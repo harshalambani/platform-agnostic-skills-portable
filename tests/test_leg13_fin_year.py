@@ -599,3 +599,281 @@ def test_partner_run_answers_a_bad_rules_file_with_error(data, tmp_path, monkeyp
     data("tax_rules_TY2028-29.yaml", "2028-29", '"01-01"')
     monkeypatch.setattr(A, "_run_from_documents", lambda **k: "done")
     assert A.run(entity="E", output_path=str(tmp_path / "p.xlsx")) == "done"
+
+
+# ============================================================ corrections ===
+# (speed, two threads, a file that cannot be read for a moment, the block on
+# hidden and placeholder accounts, the year-end texts, partner and card runs)
+
+BAD = '"1 April"'
+
+
+def test_h1_a_thousand_calls_between_two_looks_read_the_files_once(data, monkeypatch):
+    monkeypatch.setattr(fin_year, "_RECHECK_SECONDS", 3600.0)
+    calls = {"config": 0, "files": 0}
+    real_c, real_f = fin_year._config_module, fin_year._files
+    monkeypatch.setattr(fin_year, "_config_module", lambda: calls.__setitem__("config", calls["config"] + 1) or real_c())
+    monkeypatch.setattr(fin_year, "_files", lambda dirs: calls.__setitem__("files", calls["files"] + 1) or real_f(dirs))
+    for i in range(1000):
+        fin_year.start_year_of(date(2025, 1, 1) + timedelta(days=i % 300))
+        fin_year.year_start(2025)
+    assert calls["config"] <= 1 and calls["files"] <= 1
+
+
+def test_h2_a_second_thread_asking_during_the_build_gets_the_right_date(data):
+    import threading
+    data("tax_rules_TY2028-29.yaml", "2028-29", '"01-01"')
+    entered, release = threading.Event(), threading.Event()
+    real = fin_year._build
+    first = []
+
+    def slow(files):
+        if not first:
+            first.append(1)
+            entered.set()
+            assert release.wait(10)
+        return real(files)
+
+    fin_year._build = slow
+    got = []
+    t = threading.Thread(target=lambda: got.append(fin_year.year_start(2028)))
+    try:
+        t.start()
+        assert entered.wait(10)
+        assert fin_year.year_start(2028) == date(2028, 1, 1)          # not 1 April
+        release.set()
+        t.join(10)
+    finally:
+        fin_year._build = real
+        release.set()
+    assert got == [date(2028, 1, 1)]
+
+
+def test_h3_a_file_that_cannot_be_read_for_one_look_is_read_again_at_the_next(data, monkeypatch):
+    data("tax_rules_TY2028-29.yaml", "2028-29", '"01-01"')
+    import agents.yaml_cache as yc
+    real = yc.load_yaml_file
+    seen = []
+
+    def once_locked(p):
+        seen.append(1)
+        if len(seen) == 1:
+            raise PermissionError("locked for a moment")
+        return real(p)
+
+    monkeypatch.setattr(yc, "load_yaml_file", once_locked)
+    with pytest.raises(YearRuleError):
+        fin_year.year_start(2028)
+    assert fin_year.year_start(2028) == date(2028, 1, 1)             # same time and size, read again
+
+
+def test_h4_every_error_is_a_new_object_and_the_traceback_does_not_grow(data):
+    import traceback
+    data("tax_rules_TY2028-29.yaml", "2028-29", BAD)
+    errs = []
+    for _ in range(5):
+        with pytest.raises(YearRuleError) as e:
+            fin_year.year_start(2028)
+        errs.append(e.value)
+    assert len({id(x) for x in errs}) == 5
+    assert len({len(traceback.extract_tb(x.__traceback__)) for x in errs}) == 1
+    assert len({str(x) for x in errs}) == 1
+
+
+def test_h5_start_year_of_text_shows_a_bad_file_but_still_answers_none_for_junk(data):
+    data("tax_rules_TY2028-29.yaml", "2028-29", BAD)
+    with pytest.raises(YearRuleError):
+        fin_year.start_year_of_text("2025-06-01")
+    assert fin_year.start_year_of_text("junk") is None                # NEGATIVE: not a rules problem
+    with pytest.raises(YearRuleError):
+        gnucash_accounts.fy_start_year_of("2025-06-01")
+
+
+def test_a6_is_standard_and_moved_by_use_the_one_default_month(data):
+    assert fin_year._DEFAULT_START_MONTH == 4
+    assert fin_year.is_standard(2025) and fin_year.moved_by(2025) is None
+    data("tax_rules_TY2028-29.yaml", "2028-29", '"01-01"')
+    assert not fin_year.is_standard(2027) and not fin_year.is_standard(2028)
+    assert fin_year.moved_by(2027) == "the rules file for 2028-29"
+    assert fin_year.is_standard(2026) and fin_year.moved_by(2026) is None
+
+
+def test_check_raises_on_a_bad_file_and_is_silent_on_a_good_one(data):
+    fin_year.check()
+    data("tax_rules_TY2028-29.yaml", "2028-29", BAD)
+    with pytest.raises(YearRuleError):
+        fin_year.check()
+
+
+# ---------------------------------------------------- the guard (section B) ---
+
+def _guard_book(tmp_path):
+    import gnc_book_fixture as fx
+    return fx.write_book(tmp_path / "g13.gnucash", fx.standard_accounts([
+        fx.account_xml("lic", "LIC Policy", "EXPENSE", "exp")]), [
+        fx.txn_xml("LIC OLD", "2021-04-10", [(fx.HDFC1, -1000), ("lic", 1000)]),
+        fx.txn_xml("LIC REFUND", "2021-05-10", [(fx.HDFC1, 1000), ("lic", -1000)]),
+        fx.txn_xml("DINNER", "2025-06-10", [(fx.HDFC1, -500), ("dining", 500)])])
+
+
+def test_h6_the_guard_with_a_bad_file_still_blocks_and_marks_nothing_dormant(data, tmp_path):
+    book = _guard_book(tmp_path)
+    good = gnucash_accounts.TargetGuard.from_book(book)
+    assert good.activity_problem == ""
+    assert good.dormant_reason("Expenses:LIC Policy", 2025)           # as before
+    data("tax_rules_TY2028-29.yaml", "2028-29", BAD)
+    g = gnucash_accounts.TargetGuard.from_book(book)                  # does not raise
+    assert "tax_rules_TY2028-29.yaml" in g.activity_problem
+    assert g.blocked_target_reason("Expenses:Household")              # placeholder
+    assert g.blocked_target_reason("Expenses:Old:Dining")             # under a hidden parent
+    assert g.blocked_target_reason("Expenses:Food:Dining") is None    # NEGATIVE: an active one is open
+    assert g.dormant_reason("Expenses:LIC Policy", 2025) is None      # nothing is dormant
+    # the accounts the caller already holds are used as they are
+    accs = gnucash_accounts.load_accounts(book)
+    g2 = gnucash_accounts.TargetGuard.from_book(book, accs)
+    assert g2.activity_problem and g2.known
+
+
+def test_h6_the_mappers_final_guard_with_a_bad_file(data, tmp_path):
+    from agents.skill_gnucash_account_mapper import agent as m
+    book = _guard_book(tmp_path)
+
+    def rows():
+        return [{"Date": "2025-06-01", "Description": "LIC", "Account": "Expenses:LIC Policy",
+                 "Confidence": "high", "MatchReason": "r"},
+                {"Date": "2025-06-01", "Description": "X", "Account": "Expenses:Household",
+                 "Confidence": "high", "MatchReason": "r"}]
+
+    r = rows()
+    m._apply_target_guard(r, gnucash_accounts.TargetGuard.from_book(book))
+    assert m._DORMANT_MARKER in r[0]["MatchReason"] and r[1]["Account"] == ""        # as before
+    data("tax_rules_TY2028-29.yaml", "2028-29", BAD)
+    guard = gnucash_accounts.TargetGuard.from_book(book)
+    r = rows()
+    assert m._apply_target_guard(r, guard) == 1                       # does not raise
+    assert r[1]["Account"] == "" and r[1]["Confidence"] == "none"     # the block still works
+    assert r[0]["Account"] == "Expenses:LIC Policy"
+    assert m._DORMANT_MARKER not in r[0]["MatchReason"]               # NEGATIVE: nothing marked
+
+
+def test_h6_the_mapper_says_once_that_the_dormant_marks_are_off(data, tmp_path, monkeypatch):
+    import gnc_book_fixture as fx
+    from agents.skill_gnucash_account_mapper import agent as m
+    book = _guard_book(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    said = []
+    monkeypatch.setattr(m, "_emit_mapper_progress", lambda msg: said.append(msg))
+    csv_in = fx.canonical_csv(tmp_path / "in.csv", [("2025-06-01", "LIC PREMIUM", 0, 1000)])
+    m.run(book, csv_in, str(tmp_path / "out.csv"), bank_name="HDFC", gnucash_bank_account=fx.P_HDFC1)
+    assert not [s for s in said if "looks dormant" in s]               # good files: no line
+    said.clear()
+    data("tax_rules_TY2028-29.yaml", "2028-29", BAD)
+    m.run(book, csv_in, str(tmp_path / "out2.csv"), bank_name="HDFC", gnucash_bank_account=fx.P_HDFC1)
+    lines = [s for s in said if "looks dormant" in s]
+    assert len(lines) == 1 and "tax_rules_TY2028-29.yaml" in lines[0]
+
+
+def test_h7_the_entities_screen_with_a_bad_file(data, tmp_path):
+    from ui.tabs import itr_entities as ui_mod
+    book = _guard_book(tmp_path)
+    ui_mod._BOOK_CACHE.clear()
+    books = {"2025-26": book}
+    choices, note = ui_mod._account_choices(books)
+    assert "Expenses:LIC Policy" not in choices                        # dormant, as before
+    ui_mod._BOOK_CACHE.clear()                                         # a book read before the file went bad
+    data("tax_rules_TY2028-29.yaml", "2028-29", BAD)
+    choices, note = ui_mod._account_choices(books)
+    assert "Expenses:Food:Dining" in choices and "Expenses:LIC Policy" in choices
+    assert "Expenses:Household" not in choices and "Expenses:Old:Dining" not in choices   # NEGATIVE
+    assert "tax_rules_TY2028-29.yaml" in note and "not marked" in note
+    assert not ui_mod._BOOK_CACHE                                      # a read with a problem is not kept
+    data("tax_rules_TY2028-29.yaml", "2028-29", '"01-01"')            # repaired, no restart
+    choices, note = ui_mod._account_choices(books)
+    assert "Expenses:LIC Policy" not in choices and "Expenses:Food:Dining" in choices
+    assert "tax_rules" not in note
+
+
+# ----------------------------------------------------- year-end close texts ---
+
+def _step4(tmp_path, monkeypatch, book_text, end, fy):
+    import test_ye01_year_end_skill as Y
+    from agents.skill_year_end_close import agent as A
+    book = tmp_path / f"s4_{end}.gnucash"
+    book.write_bytes(book_text)
+    monkeypatch.setattr(A, "_guard_locks", lambda *a: None)
+    monkeypatch.setattr(A, "_new_book", lambda c: book)
+    c = SimpleNamespace(end=end, fy=fy, gnc_dir="", next_gnc_dir="")
+    return A.step4(c, {"steps": {"2": {"passed": True}}}), Y
+
+
+def test_h8_step_4_names_the_closing_day_with_its_year(data, tmp_path, monkeypatch):
+    import test_ye01_year_end_skill as Y
+    ok = Y.make_book()
+    reply, _ = _step4(tmp_path, monkeypatch, ok, 2026, "2025-26")
+    assert "all zero at 31 March 2026." in reply and "dated 31 March 2026:" in reply
+    data("tax_rules_TY2028-29.yaml", "2028-29", '"01-01"')
+    moved = _closed_book(tmp_path, "2027-12-31", "2027-06-01").read_bytes()
+    reply, _ = _step4(tmp_path, monkeypatch, moved, 2028, "2027-28")
+    assert "all zero at 31 December 2027." in reply and "dated 31 December 2027:" in reply
+    assert "2028" not in reply.replace("2027-28", "")                  # NEGATIVE: not the end year
+    reply, _ = _step4(tmp_path, monkeypatch, Y.OPEN_BOOK, 2028, "2027-28")
+    assert "Run the 31 December close" in reply and "31 March" not in reply
+
+
+def test_h9_the_closing_check_failure_texts_follow_the_year(data, tmp_path):
+    import test_ye01_year_end_skill as Y
+    from agents.skill_year_end_close import closing_check
+    book = tmp_path / "open.gnucash"
+    book.write_bytes(Y.OPEN_BOOK)
+    res = closing_check.check_closed(book, 2026)
+    assert res.failed == ["(a) Income accounts are not zero at 31 March",
+                          "(a) Expense accounts are not zero at 31 March",
+                          "(b) no closing entries dated 31 March"]
+    data("tax_rules_TY2028-29.yaml", "2028-29", '"01-01"')
+    res = closing_check.check_closed(book, 2028)
+    assert res.failed == ["(a) Income accounts are not zero at 31 December",
+                          "(a) Expense accounts are not zero at 31 December",
+                          "(b) no closing entries dated 31 December"]
+
+
+# ------------------------------------------------- partner, cards, picker ---
+
+def _intake_folders():
+    import tempfile
+    return sorted(p.name for p in Path(tempfile.gettempdir()).glob("pask-intake-*"))
+
+
+def test_h10_partner_run_and_check_my_files_with_a_bad_file_leave_no_folder(data, tmp_path):
+    from agents.skill_partner_comp_recon import agent as A
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    data("tax_rules_TY2028-29.yaml", "2028-29", BAD)
+    before = _intake_folders()
+    reply = A.run(entity="E", firm_documents=str(docs), financial_year="2025-26",
+                  output_path=str(tmp_path / "p.xlsx"))
+    assert str(reply).startswith("ERROR: ") and "tax_rules_TY2028-29.yaml" in str(reply)
+    checked = A.check_documents({"firm_documents": str(docs), "fy": "2025-26"})
+    assert checked.startswith("ERROR: ") and "tax_rules_TY2028-29.yaml" in checked
+    assert _intake_folders() == before
+    assert not (tmp_path / "p.xlsx").exists()
+    # NEGATIVE: with a good file the same check is not turned into a rules error
+    data("tax_rules_TY2028-29.yaml", "2028-29", '"01-01"')
+    assert "tax_rules_TY2028-29.yaml" not in A.check_documents({"firm_documents": str(docs), "fy": "2025-26"})
+    assert _intake_folders() == before
+
+
+def test_h11_card_spends_with_a_custom_range_and_a_bad_file_stop_with_error(data, tmp_path):
+    from agents.skill_cc_spend_booking import agent as A
+    data("tax_rules_TY2028-29.yaml", "2028-29", BAD)
+    reply = A.run(str(tmp_path), "E", str(tmp_path / "b.gnucash"), str(tmp_path / "o.xlsx"),
+                  period=period_picker.CUSTOM_OPTION, custom_start="2025-04-01", custom_end="2025-06-30")
+    text = str(getattr(reply, "text", reply))
+    assert text.startswith("ERROR: ") and "tax_rules_TY2028-29.yaml" in text
+    assert not (tmp_path / "o.xlsx").exists()
+
+
+@pytest.mark.parametrize("text", ["FY 2025-26 Q04", "FY 2025-26 Q004", "FY 2025-26 Q0", "FY 2025-26 Q5", "FY 2025-26 Q10"])
+def test_h12_quarter_names_main_refuses_are_refused(data, text):
+    with pytest.raises(ValueError):
+        period_picker.resolve_period(text, "", "")
+    assert period_picker.resolve_period("FY 2025-26 Q4", "", "")[2] == "FY 2025-26 Q4"

@@ -425,6 +425,12 @@ def _close_day(c: Ctx) -> str:
     return fin_year.day_month_text(fin_year.year_end(c.end - 1))
 
 
+def _close_date(c: Ctx) -> str:
+    """"31 March 2026": the closing day with its year, both from the shared year rule."""
+    last = fin_year.year_end(c.end - 1)
+    return f"{fin_year.day_month_text(last)} {last.year}"
+
+
 def step3(c: Ctx, state: dict) -> str:
     if not _passed(state, 2):
         raise Stop("Run step 2 first.")
@@ -459,8 +465,8 @@ def step4(c: Ctx, state: dict) -> str:
     if res.ok:
         _mark(state, 4, True)
         return (f"Step 4 passed: the new book is closed for {c.fy}.\n\n"
-                f"- Income and Expense accounts are all zero at {_close_day(c)} {c.end}.\n"
-                f"- Closing entries found dated {_close_day(c)} {c.end}: {res.closing_entries}.\n\n"
+                f"- Income and Expense accounts are all zero at {_close_date(c)}.\n"
+                f"- Closing entries found dated {_close_date(c)}: {res.closing_entries}.\n\n"
                 f"{c.fy} is now marked done. You can now list what can be cleaned up (Part 2).")
     _mark(state, 4, False)
     lines = [f"FAIL: step 4 did not pass. {c.fy} is NOT marked done.", ""]

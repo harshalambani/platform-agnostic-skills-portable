@@ -18,7 +18,7 @@ import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from agents import safe_cells
+from agents import fin_year, safe_cells
 
 from . import journal as J
 from . import matcher as M
@@ -332,6 +332,7 @@ def run(pdf_dir: str, entity_key: str, gnucash_path: str, output_path: str, peri
 
     # ---- inputs -----------------------------------------------------------
     try:
+        fin_year.check()                  # a bad tax rules file stops the run here
         start, end, label = resolve_period(period, custom_start, custom_end)
     except ValueError as e:
         return _error(f"ERROR: {e}")

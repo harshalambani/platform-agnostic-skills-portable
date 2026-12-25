@@ -646,6 +646,10 @@ def run(
     consulted when journal_path AND gnucash_path are both supplied -- see
     _run_from_documents().
     """
+    try:
+        fin_year.check()
+    except fin_year.YearRuleError as exc:
+        return f"ERROR: {exc}"
     if input_path:
         try:
             return _run_from_structured_input(
@@ -757,6 +761,8 @@ def check_documents(inputs: dict) -> str:
         if sorted_docs.stop:
             return text + f"\nERROR: {sorted_docs.stop}"
         return text
+    except fin_year.YearRuleError as e:
+        return f"ERROR: {e}"
     except Exception as e:  # noqa: BLE001 -- a check never shows a traceback
         return f"ERROR: the files could not be checked ({type(e).__name__}: {e})"
     finally:
