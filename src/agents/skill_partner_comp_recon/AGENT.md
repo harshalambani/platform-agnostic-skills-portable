@@ -586,7 +586,7 @@ defect, never a design question, regardless of scope.
 **The fix.** The bank import always runs first; this skill runs last and
 *matches* against what is already posted, instead of booking a second bank
 leg. `gnucash_tieout.match_payouts_to_bank()` (new, Section D of that
-module) reads the book read-only (via the same `parse_gnucash.parse_book()`
+module) reads the book read-only (via the same `parse_gnucash` readers
 Sections B/C already use -- this skill never opens a write handle on
 `gnucash_path`, in Stage 1b or here) and, for each monthly payout, looks for
 a deposit already posted to `accounts["bank"]`:

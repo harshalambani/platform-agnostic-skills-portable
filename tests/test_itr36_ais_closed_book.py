@@ -13,6 +13,7 @@ import agents.skill_ais_reconcile.agent as AG
 from agents.skill_ais_reconcile import feedback as F
 from agents.skill_ais_reconcile import reconcile_books as RB
 from agents.skill_partner_comp_recon.gnucash_tieout import build_balance_tieout
+from ui.tabs._generic import _done_heading
 from tests.skill_itr_workbook import fixture_gen as G
 from tests.test_ais_reconcile import (ENTITY_KEY, _write_encrypted_ais,
                                       _write_entities_yaml)
@@ -126,13 +127,13 @@ def test_close_by_hand_suggestions():
     elements = SimpleNamespace(elements=[SimpleNamespace(
         section_key="tdsTcs", category=category, flag_derivation=True)])
 
-    def suggestions(closed_on):
+    def suggestions(caution):
         books = RB.AisBooksReport(ais_income_not_in_books=[category],
-                                  closed_by_hand_on=closed_on)
+                                  close_caution=caution)
         return F._books_suggestions(elements, books)
 
     today = suggestions("")
-    by_hand = suggestions("31 Mar 2025")
+    by_hand = suggestions(CAUTION)
     assert [s.confidence for s in today] == ["medium", "low"]
     assert len(by_hand) == 1
     assert by_hand[0].confidence == "low"
@@ -184,8 +185,70 @@ def test_a_true_gap_is_still_flagged_in_a_closed_book(tmp_path):
     assert any("verify whether a posting is missing" in str(c) for c in rows[0])
     assert _feedback_rows(wb) == _feedback_rows(open_wb)
 
+OTHER_DAY = "The book holds a year-end closing entry dated 30 Mar 2025"
+RED = "RED FLAG: "
 
-def _tieout(tmp_path, closing_mark, name):
+
+def _extra_close(xml, tag, day, marked=True):
+    extra = G._gnc_txn(G._guid(tag), day, "Closing entry", [
+        G._gnc_split(G._guid(tag + "-d"), 10.0, 10.0, G._guid("c-fees")),
+        G._gnc_split(G._guid(tag + "-c"), -10.0, -10.0, G._guid("c-capital")),
+    ], closing_mark=marked)
+    return xml.replace("</gnc:book>", extra + "</gnc:book>")
+
+
+def test_marked_close_of_another_day_is_kept_and_red_flagged(tmp_path):
+    text, wb = _run(tmp_path, _book("marked", final_close_on="2025-03-30"))
+    line = text.splitlines()[1]
+    assert line.startswith(RED + "1 year-end closing entry is dated 30 Mar 2025 and not 31 Mar 2025.")
+    assert "It was KEPT" in line
+    assert LEFT_OUT not in text and KEPT not in text
+    rows = [row for row in _feedback_rows(wb) if "interest" in row]
+    assert len(rows) == 1
+    assert "low" in rows[0]
+    assert any(str(c).startswith(OTHER_DAY + ", so this income may be") for c in rows[0])
+    assert _done_heading(text) != "### Done"
+
+
+def test_only_five_closing_dates_are_named(tmp_path):
+    xml = _book("none")
+    for d in range(1, 7):
+        xml = _extra_close(xml, f"c-x{d}", f"2025-03-{d:02d}")
+    text, _ = _run(tmp_path, xml)
+    line = text.splitlines()[1]
+    assert "6 year-end closing entries are dated 1 Mar 2025, " in line
+    assert "5 Mar 2025 and 1 more and not 31 Mar 2025. They were KEPT" in line
+    assert "6 Mar 2025" not in line
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"final_close": "marked"},
+    {"final_close": "none"},
+    {"final_close": "none", "earlier_close": "marked"},
+])
+def test_no_red_flag_without_a_close_of_another_day(tmp_path, kwargs):
+    text, wb = _run(tmp_path, G.build_closing_book(**kwargs))
+    assert RED not in text + _all_text(wb)
+    assert "closing entry dated" not in _all_text(wb)
+
+
+def test_both_kinds_give_both_lines_and_the_other_day_opening(tmp_path):
+    xml = _extra_close(_book("marked", final_close_on="2025-03-30"), "c-hand", "2025-03-31",
+                       marked=False)
+    text, wb = _run(tmp_path, xml, income_tag="OS_DIVIDEND")
+    lines = text.splitlines()
+    assert lines[1].startswith(RED)
+    assert lines[2].startswith(KEPT)
+    assert OTHER_DAY in _all_text(wb)
+    assert CAUTION not in _all_text(wb)
+
+
+def test_partner_check_close_of_another_day_keeps_todays_note(tmp_path):
+    result = _tieout(tmp_path, True, "other-day", day="2026-03-30")
+    assert "closed-book" in str(result)
+
+
+def _tieout(tmp_path, closing_mark, name, day="2026-03-31"):
     accounts, guids = _gc_tree()
     accounts.append(_capital_account(guids))
     txns = [_gc_txn_xml(_gc_guid("t"), "2025-04-30", "monthly payout",
@@ -193,7 +256,7 @@ def _tieout(tmp_path, closing_mark, name):
     if closing_mark is not None:
         capital = _gc_guid("Capital")
         closing = _gc_txn_xml(
-            _gc_guid("close"), "2026-03-31", "Closing Entries", [
+            _gc_guid("close"), day, "Closing Entries", [
                 _gc_split_xml(_gc_guid("c1"), 200000.0, guids["Remuneration"]),
                 _gc_split_xml(_gc_guid("c2"), 300000.0, guids["Share of Profit"]),
                 _gc_split_xml(_gc_guid("c3"), -20000.0, guids["TDS"]),

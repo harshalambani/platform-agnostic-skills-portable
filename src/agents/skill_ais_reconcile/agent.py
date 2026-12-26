@@ -269,6 +269,7 @@ def run(
     books_report = None
     fy_warning = None
     close_warning = None
+    other_day_warning = None
     if gnucash_path:
         try:
             book, closing = pg.parse_book_and_closing(gnucash_path)
@@ -280,7 +281,23 @@ def run(
             end = pg.fy_window(year_key)[1]
             book, n_closing = book_tree.without_closing(book, closing, end)
             n_unmarked = book_tree.unmarked_closing_shaped(book, closing, end)
+            # AUD-25: a marked entry dated another day of the year stays in the book; say so.
+            n_other, other_days = book_tree.closing_on_other_days(book, closing, year_key)
             day = f"{end.day} {end:%b %Y}"
+            close_caution = f"The book looks closed by hand on {day}" if n_unmarked else ""
+            if n_other:
+                named = ", ".join(f"{d.day} {d:%b %Y}" for d in other_days[:5])
+                if len(other_days) > 5:
+                    named += f" and {len(other_days) - 5} more"
+                one = n_other == 1
+                close_caution = (f"The book holds {'a year-end closing entry' if one else 'year-end closing entries'} "
+                                 f"dated {named}")
+                other_day_warning = (
+                    f"RED FLAG: {n_other} year-end closing entr{'y is' if one else 'ies are'} dated {named} "
+                    f"and not {day}. {'It was' if one else 'They were'} KEPT, so income and tax paid may read "
+                    f"too low or zero. In GnuCash, set the entry's date to {day}, or undo the close. Do not "
+                    'book income again because of a "missing in books" line until this is cleared.'
+                )
             if n_closing:
                 summary_lines.append(
                     f"Closing entries: {n_closing} year-end closing entr{'y' if n_closing == 1 else 'ies'} "
@@ -315,8 +332,7 @@ def run(
                     summary_lines.append(f"Books: mapping file invalid ({e}) -- tie-out skipped.")
                 else:
                     books_report = RB.reconcile_ais_vs_books(report, book, mapping, year_key, normalized)
-                    if n_unmarked:
-                        books_report.closed_by_hand_on = day
+                    books_report.close_caution = close_caution
                     tds_flag = "DIFFERS" if books_report.flag_tds_mismatch else "matches"
                     summary_lines.append(
                         f"Books: {len(books_report.flagged_categories)} categor(y/ies) flagged, "
@@ -342,6 +358,8 @@ def run(
 
     if close_warning:
         summary_lines.insert(1, close_warning)
+    if other_day_warning:
+        summary_lines.insert(1, other_day_warning)
     if fy_warning:
         summary_lines.insert(1, fy_warning)
 

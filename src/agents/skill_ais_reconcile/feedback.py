@@ -109,11 +109,11 @@ def _books_suggestions(report: AisRecoReport, books: AisBooksReport | None) -> l
         if el.section_key == "tdsTcs" and el.flag_derivation
     }
 
-    closed_on = books.closed_by_hand_on
+    opening = books.close_caution
     caution = (
-        f"The book looks closed by hand on {closed_on}, so this income may be in the books after "
+        f"{opening}, so this income may be in the books after "
         "all. Do not book it again because of this line; check the closing entry first. "
-    ) if closed_on else ""
+    ) if opening else ""
 
     for category in books.ais_income_not_in_books:
         out.append(FeedbackSuggestion(
@@ -125,10 +125,10 @@ def _books_suggestions(report: AisRecoReport, books: AisBooksReport | None) -> l
                 "verify whether a posting is missing or the AIS entry belongs to "
                 "another PAN/year."
             ),
-            confidence="low" if closed_on else "medium",
+            confidence="low" if opening else "medium",
         ))
-        # "Absent from the books" is not known for a book closed by hand.
-        if category in derivation_flagged_categories and not closed_on:
+        # "Absent from the books" is not known while a close is still in the book.
+        if category in derivation_flagged_categories and not opening:
             out.append(FeedbackSuggestion(
                 section_key="tdsTcs", category=category, info_src_id=None,
                 delta_context=f"{category} income unbooked AND independently flagged for derivation",
