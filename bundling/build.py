@@ -388,7 +388,26 @@ def step4_run_pyinstaller(py: Path, log: _Log) -> Path:
         _rmtree(dest)
     shutil.copytree(src_dir, dest)
     log.ok(f"frozen build copied to {_display_path(dest)}")
+    write_library_list(dest, log)
     return dest
+
+
+def write_library_list(app_dir: Path, log: _Log) -> Path:
+    """PERF-08: list every .dll and .pyd below _internal, largest first, for
+    bundling/rthook_libraries.py. The list is made here because walking the
+    folder at the start costs time. An empty list fails the build."""
+    internal = app_dir / "_internal"
+    found = [p for p in internal.rglob("*")
+             if p.suffix.lower() in (".dll", ".pyd") and p.is_file()]
+    if not found:
+        log.err(f"no library files found below {_display_path(internal)}")
+        sys.exit(2)
+    found.sort(key=lambda p: (-p.stat().st_size, p.relative_to(internal).as_posix()))
+    out = internal / "library_list.txt"
+    out.write_text("".join(p.relative_to(internal).as_posix() + "\n" for p in found),
+                   encoding="utf-8", newline="\n")
+    log.ok(f"library list written ({len(found)} files)")
+    return out
 
 
 def packaged_import_check_cmd(app_dir: Path) -> list[Path]:
