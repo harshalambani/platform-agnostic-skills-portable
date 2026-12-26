@@ -1352,7 +1352,7 @@ def test_compute_and_save_with_other_picked_write_nothing_and_touch_no_paid_list
 
 
 def test_a_year_typed_under_other_is_not_refused_by_the_new_check():
-    input_data, errors = ui_mod._form_to_input(*_blank_values(fy="2030-31"))
+    input_data, errors = ui_mod._form_to_input(*_blank_values(fy="2030-31", as_of="2030-04-01"))
     assert errors == [] and input_data.fy == "2030-31"
 
 
