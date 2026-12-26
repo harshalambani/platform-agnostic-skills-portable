@@ -408,7 +408,7 @@ _FORM_FIELDS = (
 
 def _blank_form() -> tuple:
     return (
-        "", "", "new", "Individual", "", "", datetime.date.today().isoformat(),
+        "", "", "new", "Individual", "", "", _today().isoformat(),
         *([0.0] * (3 * len(_HEAD_NAMES))),
         0.0, 0.0, "",
         "run_rate", 0.0, *([0.0] * len(_LY_HEADS)), *([0.0] * len(_LY_HEADS)),
@@ -479,11 +479,17 @@ def _form_to_input(*values) -> tuple:
         if other_err:
             errors.append(f"Financial year - {other_err}.")
 
+    # AUD-24: an empty box counts as today and is then checked like a typed date.
+    as_of_text = (d["as_of"] or "").strip()
     try:
-        as_of = datetime.date.fromisoformat((d["as_of"] or "").strip())
+        as_of = datetime.date.fromisoformat(as_of_text) if as_of_text else _today()
     except ValueError:
         errors.append(f"'As of' date {d['as_of']!r} is not a valid YYYY-MM-DD date.")
-        as_of = datetime.date.today()
+        as_of = None
+    if fy and not _year_pick.check_chosen(fy):
+        window_error = _as_of_error(fy, as_of)
+        if window_error:
+            errors.append(window_error)
 
     cg_items, cg_errors = _parse_cg_lines(d["capital_gains_text"])
     errors.extend(f"Capital gains: {e}" for e in cg_errors)
@@ -528,6 +534,37 @@ def _form_to_input(*values) -> tuple:
     return input_data, []
 
 
+def _as_of_error(fy: str, as_of: datetime.date | None) -> str:
+    """AUD-24: "" when ``as_of`` can be used for ``fy``, else one line why not. A date after the last day
+    of a year that is over is fine; one before the year, or past a year that still runs, would project
+    the year wrongly without saying so. When the year itself is stopped, the answer is that message."""
+    stop = _year_stop(fy)
+    if stop:
+        return stop
+    _paths.ensure_scripts("skill_itr_workbook")
+    import parse_gnucash as pg  # noqa: PLC0415
+    try:
+        start, end = pg.fy_window(fy)
+    except ValueError:
+        return ""                       # not a year: the rest of the checks say so
+    if as_of is None:
+        return ""
+    if as_of < start:
+        return (f"'As of' date {_fmt_date(as_of)} is before FY {fy} starts ({_fmt_date(start)}). "
+                "Enter a date inside the year.")
+    if as_of > end and _today() <= end:
+        return (f"'As of' date {_fmt_date(as_of)} is after FY {fy} ends ({_fmt_date(end)}), and that year "
+                "is not over yet. Enter a date inside the year.")
+    return ""
+
+
+def _errors_text(errors: list[str]) -> str:
+    """The reply for a form that cannot be used. A stopped year alone is answered in its own words."""
+    if len(errors) == 1 and errors[0].endswith("Nothing was written."):
+        return errors[0]
+    return "Error(s):\n" + "\n".join(f"- {e}" for e in errors)
+
+
 # ---------------------------------------------------------------------------
 # Handlers.
 # ---------------------------------------------------------------------------
@@ -565,6 +602,35 @@ def _handle_load(name: str):
     return (*form, msg)
 
 
+def _handle_load_for_box(name: str, own_date):
+    """AUD-24: _handle_load, plus the date the app itself now has in the "As of" box. A new (blank)
+    estimate sets today; a saved estimate's date is its own, so nothing is remembered for it."""
+    result = _handle_load(name)
+    box = result[_FORM_FIELDS.index("as_of")]
+    if str(result[-1]).startswith("Loaded estimate"):
+        own_date = None
+    elif isinstance(box, str):
+        own_date = box
+    return (*result, own_date)
+
+
+def _handle_prefill_for_box(fy, regime, status, entity_name, foreign_report, own_date):
+    """AUD-24: _handle_prefill_from_book; a date it wrote into the box stays."""
+    result = _handle_prefill_from_book(fy, regime, status, entity_name, foreign_report)
+    if isinstance(result[_FORM_FIELDS.index("as_of")], str):
+        own_date = None
+    return (*result, own_date)
+
+
+def _handle_as_of_refresh(box: str, own_date):
+    """AUD-24: when the tab is opened and the box still holds exactly the date the app put there, both
+    move to today. A date the user typed, or one that came with an estimate or a book, stays."""
+    if own_date is None or box != own_date:
+        return gr.update(), own_date
+    today = _today().isoformat()
+    return today, today
+
+
 def _year_for_load(stored):
     """The year box's value for a loaded estimate: (update_or_value, note).
 
@@ -593,7 +659,7 @@ def _handle_save(name: str, *values):
         return f"Error: {e}"
     input_data, errors = _form_to_input(*values)
     if errors:
-        return "Error(s):\n" + "\n".join(f"- {e}" for e in errors)
+        return _errors_text(errors)
     adv = _adv_mod()
     try:
         path = adv.save_estimate(name, input_data, data_root=str(_config_mod.data_root_dir()))
@@ -696,10 +762,7 @@ def _handle_compute(*values):
         values = values[:-2]
     input_data, errors = _form_to_input(*values)
     if errors:
-        return "Error(s):\n" + "\n".join(f"- {e}" for e in errors), gr.update(interactive=False, value=None), ""
-    stop = _year_stop(input_data.fy)
-    if stop:
-        return stop, gr.update(interactive=False, value=None), ""
+        return _errors_text(errors), gr.update(interactive=False, value=None), ""
 
     adv = _adv_mod()
     _paths.ensure_scripts("skill_itr_workbook")
@@ -1215,6 +1278,7 @@ def _read_book_before_close(book_path, year_key: str) -> tuple:
     book, closing = pg.parse_book_and_closing(book_path)
     book, n_left_out = book_tree.without_closing(book, closing, end)
     n_kept = book_tree.unmarked_closing_shaped(book, closing, end)
+    n_other, other_days = book_tree.closing_on_other_days(book, closing, year_key)
 
     warning = left_out = ""
     if n_kept:
@@ -1226,6 +1290,19 @@ def _read_book_before_close(book_path, year_key: str) -> tuple:
             f"{'it was' if one else 'they were'} kept. If this is a close, the figures below read too low "
             "or zero: use last year's filed return instead."
         )
+    if n_other:
+        # AUD-25: a marked entry dated another day of the year stays in the book.
+        named = ", ".join(_fmt_date(d) for d in other_days[:5])
+        if len(other_days) > 5:
+            named += f" and {len(other_days) - 5} more"
+        one = n_other == 1
+        other = (
+            f"WARNING: {n_other} year-end closing entr{'y is' if one else 'ies are'} dated {named} and not "
+            f"{_fmt_date(end)}, so {'it was' if one else 'they were'} kept. The figures below read too low "
+            f"or zero: use last year's filed return instead, or set the entry's date to {_fmt_date(end)} in "
+            "GnuCash."
+        )
+        warning = f"{other}\n\n{warning}" if warning else other
     if n_left_out:
         one = n_left_out == 1
         left_out = (
@@ -1612,7 +1689,8 @@ def render(container_tab=None) -> None:
         with gr.Column():
             dob = gr.Textbox(label="Date of birth (YYYY-MM-DD, optional)", interactive=True)
             residency = gr.Textbox(label="Residency (optional)", interactive=True)
-            as_of = gr.Textbox(label="As of (YYYY-MM-DD)", value=datetime.date.today().isoformat(), interactive=True)
+            as_of_start = _today().isoformat()
+            as_of = gr.Textbox(label="As of (YYYY-MM-DD)", value=as_of_start, interactive=True)
 
     gr.Markdown(
         "### How the full year is worked out\n"
@@ -1762,6 +1840,8 @@ def render(container_tab=None) -> None:
     # The pair the paid box was last filled for (server-side, like out_path_state).
     # Save manual payments refuses unless it matches the typed entity and year.
     paid_loaded_state = gr.State(None)
+    # AUD-24: the date the app itself put into the "As of" box (None when the date is someone else's).
+    as_of_own_state = gr.State(as_of_start)
 
     form_components = [
         entity_name, fy, regime, status, dob, residency, as_of,
@@ -1799,11 +1879,14 @@ def render(container_tab=None) -> None:
     if container_tab is not None:
         container_tab.select(fn=lambda: gr.update(choices=_estimate_choices()), inputs=[], outputs=[estimate_dd])
         container_tab.select(fn=_handle_entity_refresh, inputs=[entity_name], outputs=[entity_name, entity_note_md])
+        container_tab.select(fn=_handle_as_of_refresh, inputs=[as_of, as_of_own_state],
+                             outputs=[as_of, as_of_own_state])
     entity_refresh_btn.click(fn=_handle_entity_refresh, inputs=[entity_name], outputs=[entity_name, entity_note_md])
 
     refresh_btn.click(fn=lambda: gr.update(choices=_estimate_choices()), inputs=[], outputs=[estimate_dd])
     load_btn.click(
-        fn=_handle_load, inputs=[estimate_dd], outputs=[*form_components, status_md],
+        fn=_handle_load_for_box, inputs=[estimate_dd, as_of_own_state],
+        outputs=[*form_components, status_md, as_of_own_state],
     ).then(
         fn=_handle_show_paid_if_loaded, inputs=[entity_name, fy],
         outputs=[paid_view_md, advance_tax_paid_text, paid_loaded_state],
@@ -1830,9 +1913,9 @@ def render(container_tab=None) -> None:
     )
 
     prefill_btn.click(
-        fn=_handle_prefill_from_book,
-        inputs=[fy, regime, status, entity_name, foreign_report_file],
-        outputs=[*form_components, status_md],
+        fn=_handle_prefill_for_box,
+        inputs=[fy, regime, status, entity_name, foreign_report_file, as_of_own_state],
+        outputs=[*form_components, status_md, as_of_own_state],
     )
 
     find_oneoff_btn.click(

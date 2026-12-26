@@ -505,6 +505,12 @@ def build_estimate(input_data: EstimateInput, rules: rules_engine.RulesConfig) -
     """Build both regimes side by side, per the brief -- the estimate output
     always shows old and new regardless of `input_data.regime` (which is
     only a display default)."""
+    fy_start = fy_window(input_data.fy)[0]
+    if input_data.as_of < fy_start:
+        # AUD-24: the days gone would count as 1 and the year would be projected from it.
+        raise ValueError(
+            f"'As of' date {input_data.as_of.day} {input_data.as_of:%b %Y} is before FY {input_data.fy} "
+            f"starts ({fy_start.day} {fy_start:%b %Y}). Enter a date inside the year.")
     old = _estimate_regime(input_data, "old", rules)
     new = _estimate_regime(input_data, "new", rules)
     undated = input_data.undated_capital_gains()
