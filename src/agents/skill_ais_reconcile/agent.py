@@ -47,6 +47,7 @@ from agents.skill_ais_reconcile import excel_writer as XL
 # pattern skill_itr_workbook/agent.py uses for its own scripts/ dir.
 from agents import _paths, fin_year  # noqa: E402
 _paths.ensure_scripts("skill_itr_workbook")
+import book_tree  # noqa: E402
 import configs  # noqa: E402
 import filed_return as filed_return_engine  # noqa: E402
 import parse_gnucash as pg  # noqa: E402
@@ -267,12 +268,33 @@ def run(
 
     books_report = None
     fy_warning = None
+    close_warning = None
     if gnucash_path:
         try:
-            book = pg.parse_book(gnucash_path)
+            book, closing = pg.parse_book_and_closing(gnucash_path)
         except Exception as e:  # noqa: BLE001 -- gnucash XML parse errors vary by cause
             summary_lines.append(f"Books: GnuCash book unreadable ({e}) -- tie-out skipped.")
         else:
+            # ITR-36: GnuCash's own close moves income and expense into capital. Leave exactly the
+            # marked entries of this year's last day out; an unmarked one is kept and warned about.
+            end = pg.fy_window(year_key)[1]
+            book, n_closing = book_tree.without_closing(book, closing, end)
+            n_unmarked = book_tree.unmarked_closing_shaped(book, closing, end)
+            day = f"{end.day} {end:%b %Y}"
+            if n_closing:
+                summary_lines.append(
+                    f"Closing entries: {n_closing} year-end closing entr{'y' if n_closing == 1 else 'ies'} "
+                    f"dated {day} (GnuCash Close Book) left out, so income and expense read as they "
+                    "stood before the close."
+                )
+            if n_unmarked:
+                close_warning = (
+                    f"WARNING: {n_unmarked} entr{'y' if n_unmarked == 1 else 'ies'} dated {day} look like "
+                    "a manual year-end close (an income or expense account against capital) but carry no "
+                    "GnuCash closing mark, so they were KEPT. If this is a manual close, income and tax "
+                    'paid may read low. Do not book income again because of a "missing in books" line '
+                    "until this is cleared."
+                )
             if not pg.fy_transactions(book, year_key):
                 fy_warning = (
                     f"WARNING: the GnuCash book has no transactions in FY {year_key} "
@@ -293,6 +315,8 @@ def run(
                     summary_lines.append(f"Books: mapping file invalid ({e}) -- tie-out skipped.")
                 else:
                     books_report = RB.reconcile_ais_vs_books(report, book, mapping, year_key, normalized)
+                    if n_unmarked:
+                        books_report.closed_by_hand_on = day
                     tds_flag = "DIFFERS" if books_report.flag_tds_mismatch else "matches"
                     summary_lines.append(
                         f"Books: {len(books_report.flagged_categories)} categor(y/ies) flagged, "
@@ -316,6 +340,8 @@ def run(
         report_return=return_report,
     )
 
+    if close_warning:
+        summary_lines.insert(1, close_warning)
     if fy_warning:
         summary_lines.insert(1, fy_warning)
 

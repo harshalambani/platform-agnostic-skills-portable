@@ -16,7 +16,9 @@ entity's PAN + DOB/DOI on file), then run up to four checks and write one Excel 
 3. **AIS vs GnuCash books** (optional, needs a matching-FY `.gnucash` book + entity mapping).
    The **primary** reconciliation -- the books are the taxpayer's own record of truth. Ties out
    AIS-reported interest/dividend/salary income and TDS credit against what's actually posted,
-   via nearest-ancestor account-tag resolution. **v1 scope note:** the AIS side only considers
+   via nearest-ancestor account-tag resolution. GnuCash's own Close Book entries of the year's last
+   day are left out, so a closed book reads as it stood before the close; a close typed by hand is
+   kept and warned about. **v1 scope note:** the AIS side only considers
    `tdsTcs`-reported income, deliberately, to avoid double-counting against other AIS sections
    that might describe the same underlying transaction from a different angle.
 4. **Advisory feedback suggestions.** Every flagged delta from checks 1-3 is distilled into a

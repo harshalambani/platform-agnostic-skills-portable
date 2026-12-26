@@ -2015,7 +2015,7 @@ def test_run_with_matching_fy_book_runs_books_phase_no_warning(tmp_path, monkeyp
 
     book = _synthetic_book(in_fy=True)
     mapping = _mapping({"i1": "OS_INTEREST_BANK"})
-    monkeypatch.setattr(AG.pg, "parse_book", lambda path: book)
+    monkeypatch.setattr(AG.pg, "parse_book_and_closing", lambda path: (book, set()))
     monkeypatch.setattr(AG.configs, "load_mapping", lambda path: mapping)
 
     summary = AG.run(str(ais_path), str(out), entity_key=ENTITY_KEY, gnucash_path=str(gnucash_path),
@@ -2037,7 +2037,7 @@ def test_run_fy_mismatch_warning_fires(tmp_path, monkeypatch):
 
     book = _synthetic_book(in_fy=False)
     mapping = _mapping({"i1": "OS_INTEREST_BANK"})
-    monkeypatch.setattr(AG.pg, "parse_book", lambda path: book)
+    monkeypatch.setattr(AG.pg, "parse_book_and_closing", lambda path: (book, set()))
     monkeypatch.setattr(AG.configs, "load_mapping", lambda path: mapping)
 
     summary = AG.run(str(ais_path), str(out), entity_key=ENTITY_KEY, gnucash_path=str(gnucash_path),
