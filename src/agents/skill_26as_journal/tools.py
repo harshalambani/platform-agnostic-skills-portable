@@ -278,6 +278,11 @@ def no_entries(output_path: str) -> bool:
     return bool(posted_info(output_path).get("no_entries"))
 
 
+def only_left_out(output_path: str) -> bool:
+    """True when the statement's only entries are ones left out on purpose."""
+    return bool(posted_info(output_path).get("only_left_out"))
+
+
 def _reco_line(xlsx_path: str, gnucash_path: str, tds_expense_account: str) -> str:
     """The read-only s.194T reconciliation line, or "" when there is none."""
     if not (xlsx_path and tds_expense_account):
@@ -342,6 +347,15 @@ def final_summary(output_path: str, gnucash_path: str = "",
         if reco_line:
             lines.append(reco_line)
         return "\n".join(lines)
+    if posted.get("only_left_out"):
+        lines.append(
+            "**Nothing to journal**: the only entries in this statement "
+            f"(FY {posted.get('fy') or '?'}) are partner payments (s.194T), which "
+            "the Partner Comp journal books. No CSV was written.")
+        reco_line = _reco_line(xlsx_path, gnucash_path, tds_expense_account)
+        if reco_line:
+            lines.append(reco_line)
+        return "\n".join(lines)
     # TDS-15: RED FLAGs go at the very TOP, before any count.
     pf_issues, pf_error = preflight_issues(output_path, gnucash_path)
     for rf in _BTJ.format_preflight(pf_issues):
@@ -365,6 +379,16 @@ def final_summary(output_path: str, gnucash_path: str = "",
             ambiguous = [r for r in rows if conf(r) == "Ambiguous"]
             suspense = [r for r in rows if conf(r) == "Suspense"
                         or "Suspense" in (r.get("Credit Account") or "")]
+            # Rows left out on purpose are not in the file: counted by
+            # themselves, never as matched or on Suspense.
+            left_out = [r for r in rows if (r.get("Basis") or "").startswith(
+                _BTJ.PARTNER_COMP_BASIS)]
+            if left_out:
+                rows = [r for r in rows if r not in left_out]
+                parser = [r for r in parser if r not in left_out]
+                llm = [r for r in llm if r not in left_out]
+                ambiguous = [r for r in ambiguous if r not in left_out]
+                suspense = [r for r in suspense if r not in left_out]
             n = len(rows)
             lines.append(
                 f"- Matched: {len(parser) + len(llm)} of {n} "
@@ -386,6 +410,12 @@ def final_summary(output_path: str, gnucash_path: str = "",
                 susp_line += " — " + ", ".join(
                     (r.get("Deductor") or "?").strip() for r in suspense)
             lines.append(susp_line)
+            if left_out:
+                one = len(left_out) == 1
+                lines.append(
+                    f"- Left out on purpose: {len(left_out)} partner payment"
+                    f"{'' if one else 's'} (s.194T). The Partner Comp journal "
+                    f"books {'it' if one else 'them'}.")
             # TDS-04: a leg refused because its account is a placeholder/hidden
             # one. Loud, because the import would otherwise look complete.
             blocked_rows = [r for r in rows if "BLOCKED ACCOUNT" in (r.get("Basis") or "")]
