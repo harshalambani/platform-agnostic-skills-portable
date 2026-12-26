@@ -1844,11 +1844,16 @@ def _make_run_handler(skill: SkillInfo):
         else:
             # UI-62: the skill says it had nothing to write. Checked before the file, so an
             # empty file left at that path is neither offered nor deleted.
-            if getattr(agent_reply, "nothing_to_deliver", False):
+            # A reply that itself reads as failed is not believed: the error below stands.
+            if (getattr(agent_reply, "nothing_to_deliver", False)
+                    and (_reply_outcome(agent_reply) or ("",))[0] != "failed"):
                 state["nothing_to_deliver"] = True
+                n = _attention_count(agent_reply)
+                heading = (f"{_ATTENTION_HEAD} - {n} item(s) below need a decision" if n
+                           else "### Nothing to write")
                 outcome(f"Nothing to write: the run finished and there was nothing to put into a file.\n\n{reply_label(skill)}:\n\n{agent_reply}")
                 yield add(
-                    f"### Nothing to write\n\n"
+                    f"{heading}\n\n"
                     f"The run finished. There was nothing to put into a file, so no "
                     f"download is offered. The reason is below.\n\n"
                     f"Full log: `{log_path}`\n\n"

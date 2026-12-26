@@ -110,6 +110,21 @@ def test_what_the_reply_says_still_wins_in_the_history(monkeypatch, dirs, hist, 
     assert rec["result"] != "ok"                                           # NEGATIVE
 
 
+def test_a_red_flag_reply_opens_with_the_attention_box(monkeypatch, dirs, hist):
+    text = "RED FLAG: a made-up journal differs from the book.\nNothing to import. No file was written."
+    md, button, _ = _drive(monkeypatch, dirs, _returns(_flagged(text)))
+    assert "Needs your attention - 1 item(s) below need a decision" in md and "rag-warn" in md
+    assert LINE in md and not button.get("interactive")
+    assert "Nothing to write" not in md and "use the output" not in md      # NEGATIVE
+
+
+def test_a_reply_that_reads_as_failed_keeps_todays_error(monkeypatch, dirs, hist):
+    md, button, _ = _drive(monkeypatch, dirs, _returns(_flagged("ERROR: the made-up book could not be read.")))
+    assert OLD_ERROR in md and not button.get("interactive")
+    assert "Nothing to write" not in md and LINE not in md                  # NEGATIVE
+    assert _last_record(hist)["result"] == "failed"
+
+
 def test_withhold_alone_with_a_file_is_still_not_ready(monkeypatch, dirs, hist):
     reply = ReplyWithOutputs("fix a row first", (), withhold_primary=True)
     md, button, _ = _drive(monkeypatch, dirs, _returns(reply, content=b"a,b\n"))
@@ -197,7 +212,8 @@ def test_an_open_partner_reconciliation_still_reads_attention(monkeypatch, dirs,
     def run_fn(output_path="", **_kw):
         return journal("only partner payments", output_path, reco="OPEN")
     md, _button, _ = _drive(monkeypatch, dirs, run_fn, "agent")
-    assert "### Nothing to write" in md
+    assert "Needs your attention - 1 item(s) below need a decision" in md and LINE in md
+    assert "### Nothing to write" not in md                                 # NEGATIVE
     rec = _last_record(hist)
     assert rec["result"] == "attention" and "s.194T reconciliation" in rec["why"]
 
