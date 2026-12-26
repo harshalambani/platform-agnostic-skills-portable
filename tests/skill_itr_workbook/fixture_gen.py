@@ -989,12 +989,14 @@ SYN_IND_FY = "2024-25"
 
 # --- ITR-31: a tiny made-up book for the year-end-close cases --------------------
 
-def build_closing_book(*, final_close: str = "marked", earlier_close: str = "marked") -> str:
+def build_closing_book(*, final_close: str = "marked", earlier_close: str = "marked",
+                       final_close_on: str = "2025-03-31", earlier_close_on: str = "2024-03-31") -> str:
     """A made-up book: Fees income and Costs expense for FY 2023-24 and FY 2024-25.
 
     ``earlier_close`` is how FY 2023-24 was closed on 31 Mar 2024 and ``final_close`` how FY 2024-25 was
     closed on 31 Mar 2025: "marked" (GnuCash Close Book, carries the book_closing slot), "unmarked" (the
     same entry typed by hand, no slot) or "none". FY 2024-25 shows income 5000 and expense 700.
+    ``final_close_on`` and ``earlier_close_on`` move the date of those two closing entries (AUD-25).
     """
     acc = [
         _gnc_account(_guid("c-root"), "Root Account", "ROOT", None),
@@ -1027,10 +1029,10 @@ def build_closing_book(*, final_close: str = "marked", earlier_close: str = "mar
     txns = [
         two("c-t1", "2023-06-15", "Fees received", bank, fees, 1000.0),
         two("c-t2", "2023-07-01", "Costs paid", costs, bank, 200.0),
-        *close("c-close1", "2024-03-31", 1000.0, 200.0, earlier_close),
+        *close("c-close1", earlier_close_on, 1000.0, 200.0, earlier_close),
         two("c-t3", "2024-06-15", "Fees received", bank, fees, 5000.0),
         two("c-t4", "2024-08-01", "Costs paid", costs, bank, 700.0),
-        *close("c-close2", "2025-03-31", 5000.0, 700.0, final_close),
+        *close("c-close2", final_close_on, 5000.0, 700.0, final_close),
     ]
     return _gnc_document(acc, txns)
 
