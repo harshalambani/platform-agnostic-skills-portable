@@ -1196,6 +1196,47 @@ def _handle_fill_from_book(entity_name: str, fy: str):
 
 
 # ---------------------------------------------------------------------------
+# ITR-35: a book closed on 31 March.
+# ---------------------------------------------------------------------------
+
+def _read_book_before_close(book_path, year_key: str) -> tuple:
+    """(book, warning, left-out line) for reading ``year_key`` from the book; a line is "" when it
+    does not apply.
+
+    GnuCash's Close Book books every income and expense account against capital on the last day of
+    the year, so a closed year reads as zero. The entries carrying GnuCash's closing mark and dated
+    that day are left out, the same as the ITR Workbook does. Entries without the mark are never
+    left out by their shape; they are only warned about. Nothing is written to the book."""
+    import book_tree  # noqa: PLC0415
+    import parse_gnucash as pg  # noqa: PLC0415
+
+    end = pg.fy_window(year_key)[1]
+    day = end.strftime("%d-%m-%Y")
+    book, closing = pg.parse_book_and_closing(book_path)
+    book, n_left_out = book_tree.without_closing(book, closing, end)
+    n_kept = book_tree.unmarked_closing_shaped(book, closing, end)
+
+    warning = left_out = ""
+    if n_kept:
+        one = n_kept == 1
+        warning = (
+            f"WARNING: {n_kept} entr{'y' if one else 'ies'} dated {day} "
+            f"{'looks' if one else 'look'} like a year-end close typed by hand (an income or expense "
+            f"account against capital) but {'carries' if one else 'carry'} no GnuCash closing mark, so "
+            f"{'it was' if one else 'they were'} kept. If this is a close, the figures below read too low "
+            "or zero: use last year's filed return instead."
+        )
+    if n_left_out:
+        one = n_left_out == 1
+        left_out = (
+            f"The book is closed: {n_left_out} year-end closing entr{'y' if one else 'ies'} dated {day} "
+            f"(GnuCash Close Book) {'was' if one else 'were'} left out, so income and expense read as they "
+            "stood before the close."
+        )
+    return book, warning, left_out
+
+
+# ---------------------------------------------------------------------------
 # "Start from book" -- optional prefill, never required.
 # ---------------------------------------------------------------------------
 
@@ -1268,13 +1309,14 @@ def _handle_prefill_from_book(
             return (*[gr.update() for _ in _FORM_FIELDS], why.replace("Nothing was filled.", "Nothing was prefilled."))
 
         book = None
+        close_warning = close_left_out = ""
         if entity_key:
             from . import _entity_book  # noqa: PLC0415
 
             # Exact year only: resolve_for_ui returns "" rather than another year's book.
             book_path = _entity_book.resolve_for_ui(entity_key, fy)
             if book_path:
-                book = pg.parse_book(book_path)
+                book, close_warning, close_left_out = _read_book_before_close(book_path, fy)
         if book is None:
             who = (entity_name or "").strip() or "this entity"
             return (*[gr.update() for _ in _FORM_FIELDS],
@@ -1350,6 +1392,8 @@ def _handle_prefill_from_book(
 
     msg = (f"Prefilled from book for FY {fy} (book read up to {_fmt_date(as_of)}). "
            "Every field below is still editable.")
+    if close_left_out:
+        msg += " " + close_left_out
     if result.unmapped:
         msg += f" ({len(result.unmapped)} unmapped account(s) in the book were skipped -- see Review Mapping.)"
     # Foreign-dividend wording only appears when a foreign report was
@@ -1370,6 +1414,8 @@ def _handle_prefill_from_book(
             )
     if foreign_lines:
         msg += "\n\n" + "\n".join(foreign_lines)
+    if close_warning:
+        msg = close_warning + "\n\n" + msg
     return (*_input_to_form(input_data)[:-len(_LY_FIELDS)], *_LY_NO_CHANGE, msg)
 
 
@@ -1454,6 +1500,7 @@ def _handle_fetch_last_year(return_file, entity_key, fy: str, regime: str):
     ly = None
     source = ""
     note = ""
+    close_warning = close_left_out = ""
     if return_file is not None:
         path = _find_in_upload_folder(return_file.name if hasattr(return_file, "name") else return_file)
         if path is None:
@@ -1498,7 +1545,7 @@ def _handle_fetch_last_year(return_file, entity_key, fy: str, regime: str):
             import parse_gnucash as pg  # noqa: PLC0415
             import rules as rules_engine  # noqa: PLC0415
             import schedules as sch  # noqa: PLC0415
-            book = pg.parse_book(book_path)
+            book, close_warning, close_left_out = _read_book_before_close(book_path, prior)
             _start, prior_end = pg.fy_window(prior)
             tree, result = _tree_and_mapping(entity_key, book, prior_end)
             rules = rules_engine.load_rules(
@@ -1510,7 +1557,10 @@ def _handle_fetch_last_year(return_file, entity_key, fy: str, regime: str):
 
     scratch = adv.EstimateInput(entity_name=entity_key, fy=fy, regime=regime or "new")
     flags = mod.apply(scratch, ly)
-    return (*_ly_to_form(scratch), _ly_report(ly, flags, prior, source, note))
+    report = _ly_report(ly, flags, prior, source, "\n".join(x for x in (note, close_left_out) if x))
+    if close_warning:
+        report = close_warning + "\n\n" + report
+    return (*_ly_to_form(scratch), report)
 
 
 # ---------------------------------------------------------------------------

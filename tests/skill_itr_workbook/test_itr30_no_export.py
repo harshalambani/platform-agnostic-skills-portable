@@ -210,6 +210,8 @@ def screen(tmp_path, monkeypatch):
     opened = []
     real = pg.parse_book
     monkeypatch.setattr(pg, "parse_book", lambda p, *a, **k: opened.append(str(p)) or real(p, *a, **k))
+    both = pg.parse_book_and_closing
+    monkeypatch.setattr(pg, "parse_book_and_closing", lambda p: opened.append(str(p)) or both(p))
     return data_root, accounts, opened
 
 

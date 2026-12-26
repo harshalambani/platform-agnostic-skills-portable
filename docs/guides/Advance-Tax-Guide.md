@@ -107,6 +107,9 @@ last year's book)**. Fill in **Entity** and **Financial year** first, then:
 3. With no return found (no Accounts root set, no folder, or nothing that matches),
    the figures are read from the entity's registered book for last year alone. The
    message says why no return was used.
+   A book closed on 31 March (GnuCash Close Book) is read as it stood before the close; a close
+   typed by hand carries no closing mark, so it is kept and the result starts with a warning.
+   **Start from book** does the same for a year that is over.
 
 The result says which source was used: **your upload**, the file name found in
 Accounts, or **the registered book**. All of it is only read; nothing in Accounts

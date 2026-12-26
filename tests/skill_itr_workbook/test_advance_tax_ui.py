@@ -1148,6 +1148,13 @@ def parse_spy(monkeypatch):
         return real(path, *a, **k)
 
     monkeypatch.setattr(pg, "parse_book", spy)
+    real_both = pg.parse_book_and_closing
+
+    def spy_both(path):
+        calls.append(str(path))
+        return real_both(path)
+
+    monkeypatch.setattr(pg, "parse_book_and_closing", spy_both)
     return calls
 
 
