@@ -1303,6 +1303,8 @@ def _run_outcome(state: dict, final_text) -> tuple[str, str]:
     from_reply = _reply_outcome(state.get("reply"))
     if from_reply:
         return from_reply
+    if state.get("nothing_to_deliver"):     # UI-62: no file on purpose
+        return "ok", _first_line(state.get("reply")).replace("**", "")
     if state.get("no_output"):
         return "failed", _first_line(state.get("reply")) or "No output was produced."
     problem = "" if state.get("delivered") else _problem_line(final_text, ("error",))
@@ -1327,7 +1329,8 @@ def _record_run(skill, state: dict, final_text) -> None:
         op = state.get("out_path")
         out = ""
         try:
-            if op is not None and Path(op).exists() and result in ("ok", "attention", "stopped", "not_ready"):
+            if (op is not None and not state.get("nothing_to_deliver") and Path(op).exists()
+                    and result in ("ok", "attention", "stopped", "not_ready")):
                 out = Path(op).name
         except OSError:
             out = ""
@@ -1839,6 +1842,20 @@ def _make_run_handler(skill: SkillInfo):
             )
             yield msg, gr.update(interactive=False, value=None), gr.update(value=out_abs)
         else:
+            # UI-62: the skill says it had nothing to write. Checked before the file, so an
+            # empty file left at that path is neither offered nor deleted.
+            if getattr(agent_reply, "nothing_to_deliver", False):
+                state["nothing_to_deliver"] = True
+                outcome(f"Nothing to write: the run finished and there was nothing to put into a file.\n\n{reply_label(skill)}:\n\n{agent_reply}")
+                yield add(
+                    f"### Nothing to write\n\n"
+                    f"The run finished. There was nothing to put into a file, so no "
+                    f"download is offered. The reason is below.\n\n"
+                    f"Full log: `{log_path}`\n\n"
+                    f"---\n\n**{reply_label(skill)}:**\n\n{agent_reply}"
+                ), gr.update(interactive=False, value=None), gr.update()
+                return False
+
             if not out_path.is_file():
                 state["no_output"] = True
                 outcome(f"Error: the run did not finish successfully - no output file was produced.\n\n{reply_label(skill)}:\n\n{agent_reply}")
