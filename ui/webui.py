@@ -46,17 +46,153 @@ import sys
 import threading
 from pathlib import Path
 
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+
+# ── PERF-09: a helper program needs none of the screen part ──────────────────
+# These three stand up here, before every heavy import, so that the first
+# __main__ block below can run a skill's script and leave at once.
+
+def _bundled_scripts_root() -> Path:
+    """
+    Return the root directory under which all bundled agent scripts live.
+
+    - Frozen build (PyInstaller): scripts are extracted under sys._MEIPASS/agents.
+    - Source mode: scripts live under <project>/src/agents.
+
+    Used by _maybe_dispatch_script() to enforce path containment.
+    """
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        return (Path(meipass) / "agents").resolve()
+    return (PROJECT_ROOT / "src" / "agents").resolve()
+
+
+def _maybe_dispatch_script(argv: list[str]) -> int | None:
+    """
+    PyInstaller-frozen sys.executable points to pa_skills.exe, not python.exe. The
+    skills (agents/skill_*/tools.py) do `subprocess.run([sys.executable, script, ...])`
+    to invoke their deterministic extraction scripts, which would otherwise just
+    relaunch the UI. Detect that pattern and execute the requested .py file via
+    runpy.run_path() with the remaining args as sys.argv.
+
+    SECURITY (2026-06-09, fixes Tracker finding #2 / MP-02):
+    The original dispatcher had no allowlist — any .py file passed as the first
+    argument was executed unconditionally. This permits code execution through the
+    trusted binary via file associations, crafted shortcuts, or sibling processes
+    (living-off-the-land primitive).
+
+    Fix: path containment. The resolved script path must be a child of the bundled
+    scripts root (sys._MEIPASS/agents in frozen mode; src/agents in source mode).
+    Anything outside that root is rejected with exit code 1 — it never falls through
+    to launching the UI on the attacker-supplied argv.
+
+    Follow-up (MP-02 phase 2): add a --pa-internal-script sentinel to the
+    subprocess callers in src/agents/*/tools.py so the dispatch branch is
+    unreachable from a bare `pa_skills.exe <path>` invocation. Deferred because
+    it requires upstream changes in platform-agnostic-skills.
+
+    Returns the script's exit code if a script was dispatched, else None.
+    """
+    if not argv:
+        return None
+    first = argv[0]
+    if not first.lower().endswith(".py"):
+        return None
+
+    requested = Path(first)
+    if not requested.is_file():
+        return None
+
+    # --- Path containment check -------------------------------------------
+    # Resolve both paths (follows symlinks, collapses ..) so that traversal
+    # tricks like "scripts_root/../../evil.py" are caught.
+    try:
+        resolved = requested.resolve()
+        scripts_root = _bundled_scripts_root()
+        contained = resolved.is_relative_to(scripts_root)
+    except Exception:
+        contained = False
+
+    if not contained:
+        # Reject and exit non-zero. Do NOT fall through to UI launch —
+        # that would let an attacker trigger arbitrary UI argv processing.
+        print(
+            f"[pa-skills] SECURITY: rejecting script dispatch for {first!r} — "
+            f"path is not inside the bundled scripts root ({scripts_root}). "
+            "Exiting.",
+            file=sys.stderr,
+        )
+        return 1
+    # ----------------------------------------------------------------------
+
+    import runpy
+    sys.argv = [str(resolved)] + list(argv[1:])
+    try:
+        runpy.run_path(str(resolved), run_name="__main__")
+        return 0
+    except SystemExit as e:
+        return int(e.code) if isinstance(e.code, int) else (0 if e.code is None else 1)
+    except BaseException:  # noqa: BLE001
+        # A bundled script raised an unhandled exception. In a windowed
+        # (console=False) PyInstaller build, letting it propagate pops a modal
+        # "Unhandled exception in script" dialog and BLOCKS this child until the
+        # user dismisses it — which hangs the parent's subprocess.run(), leaving
+        # the UI stuck on "Running…". Convert it to a clean non-zero exit with
+        # the traceback on stderr so the caller (_run_script) surfaces
+        # "ERROR: <traceback>" and the UI can report the failure immediately.
+        import traceback
+        traceback.print_exc()
+        return 1
+
+
+def _suppress_console_windows() -> None:
+    """Stop child processes from flashing a console window (Windows only).
+
+    In a windowed (console=False) frozen build the app has no console, so every
+    console-subsystem child — the deterministic scripts' external tools (qpdf,
+    pdftotext, tesseract) and each `sys.executable <script>` re-exec — briefly
+    pops a black console window. subprocess.run / check_output all construct a
+    subprocess.Popen, so adding CREATE_NO_WINDOW in Popen.__init__ (unless the
+    caller set creationflags) suppresses the flash everywhere at one wiring
+    point. Both the UI process and each re-exec'd child run through main(), so
+    the child's own grandchildren are covered too. No-op off Windows and
+    idempotent (guarded so repeated calls don't stack the wrapper)."""
+    if sys.platform != "win32":
+        return
+    import subprocess
+    flag = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    if not flag or getattr(subprocess.Popen, "_pa_no_window", False):
+        return
+    _orig_init = subprocess.Popen.__init__
+
+    def _init(self, *args, **kwargs):
+        if not kwargs.get("creationflags"):
+            kwargs["creationflags"] = flag
+        _orig_init(self, *args, **kwargs)
+
+    subprocess.Popen.__init__ = _init
+    subprocess.Popen._pa_no_window = True
+
+
 # ── PERF-06: open the window first ───────────────────────────────────────────
 # Before gradio (about 60% of the start) is imported, open the app's own window
 # with a small local "Starting..." page; ui/_firstwindow.py then loads this very
 # module as `ui.webui` on a worker thread and switches the window to the app
 # once the server answers. It returns False (and nothing has changed) for a
-# headless / browser / script-dispatch launch or when no native window exists.
+# headless / browser launch or when no native window exists. A script-dispatch
+# launch (PERF-09) has left this block before the window code is imported.
 if __name__ == "__main__":
     _early_root = str(Path(__file__).resolve().parent.parent)
     if _early_root not in sys.path:
         sys.path.insert(0, _early_root)
     from ui import _tracing_off  # noqa: F401  (tracing off before any langchain import)
+
+    _suppress_console_windows()
+    _helper_rc = _maybe_dispatch_script(sys.argv[1:])
+    if _helper_rc is not None:
+        raise SystemExit(_helper_rc)
+
     from ui import _firstwindow as _first_window
 
     _first_window.run(sys.argv[1:])
@@ -126,7 +262,6 @@ if _startup_fast is not None:
     _startup_fast.install_ssl_cache()
 
 # Make `src/` importable when running in source mode (mirrors PyInstaller layout)
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
 SRC = PROJECT_ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
@@ -1134,127 +1269,6 @@ def _run_native_window(url: str) -> None:
 # ---------------------------------------------------------------------------
 # CLI entry.
 # ---------------------------------------------------------------------------
-
-def _bundled_scripts_root() -> Path:
-    """
-    Return the root directory under which all bundled agent scripts live.
-
-    - Frozen build (PyInstaller): scripts are extracted under sys._MEIPASS/agents.
-    - Source mode: scripts live under <project>/src/agents.
-
-    Used by _maybe_dispatch_script() to enforce path containment.
-    """
-    meipass = getattr(sys, "_MEIPASS", None)
-    if meipass:
-        return (Path(meipass) / "agents").resolve()
-    return (PROJECT_ROOT / "src" / "agents").resolve()
-
-
-def _maybe_dispatch_script(argv: list[str]) -> int | None:
-    """
-    PyInstaller-frozen sys.executable points to pa_skills.exe, not python.exe. The
-    skills (agents/skill_*/tools.py) do `subprocess.run([sys.executable, script, ...])`
-    to invoke their deterministic extraction scripts, which would otherwise just
-    relaunch the UI. Detect that pattern and execute the requested .py file via
-    runpy.run_path() with the remaining args as sys.argv.
-
-    SECURITY (2026-06-09, fixes Tracker finding #2 / MP-02):
-    The original dispatcher had no allowlist — any .py file passed as the first
-    argument was executed unconditionally. This permits code execution through the
-    trusted binary via file associations, crafted shortcuts, or sibling processes
-    (living-off-the-land primitive).
-
-    Fix: path containment. The resolved script path must be a child of the bundled
-    scripts root (sys._MEIPASS/agents in frozen mode; src/agents in source mode).
-    Anything outside that root is rejected with exit code 1 — it never falls through
-    to launching the UI on the attacker-supplied argv.
-
-    Follow-up (MP-02 phase 2): add a --pa-internal-script sentinel to the
-    subprocess callers in src/agents/*/tools.py so the dispatch branch is
-    unreachable from a bare `pa_skills.exe <path>` invocation. Deferred because
-    it requires upstream changes in platform-agnostic-skills.
-
-    Returns the script's exit code if a script was dispatched, else None.
-    """
-    if not argv:
-        return None
-    first = argv[0]
-    if not first.lower().endswith(".py"):
-        return None
-
-    requested = Path(first)
-    if not requested.is_file():
-        return None
-
-    # --- Path containment check -------------------------------------------
-    # Resolve both paths (follows symlinks, collapses ..) so that traversal
-    # tricks like "scripts_root/../../evil.py" are caught.
-    try:
-        resolved = requested.resolve()
-        scripts_root = _bundled_scripts_root()
-        contained = resolved.is_relative_to(scripts_root)
-    except Exception:
-        contained = False
-
-    if not contained:
-        # Reject and exit non-zero. Do NOT fall through to UI launch —
-        # that would let an attacker trigger arbitrary UI argv processing.
-        print(
-            f"[pa-skills] SECURITY: rejecting script dispatch for {first!r} — "
-            f"path is not inside the bundled scripts root ({scripts_root}). "
-            "Exiting.",
-            file=sys.stderr,
-        )
-        return 1
-    # ----------------------------------------------------------------------
-
-    import runpy
-    sys.argv = [str(resolved)] + list(argv[1:])
-    try:
-        runpy.run_path(str(resolved), run_name="__main__")
-        return 0
-    except SystemExit as e:
-        return int(e.code) if isinstance(e.code, int) else (0 if e.code is None else 1)
-    except BaseException:  # noqa: BLE001
-        # A bundled script raised an unhandled exception. In a windowed
-        # (console=False) PyInstaller build, letting it propagate pops a modal
-        # "Unhandled exception in script" dialog and BLOCKS this child until the
-        # user dismisses it — which hangs the parent's subprocess.run(), leaving
-        # the UI stuck on "Running…". Convert it to a clean non-zero exit with
-        # the traceback on stderr so the caller (_run_script) surfaces
-        # "ERROR: <traceback>" and the UI can report the failure immediately.
-        import traceback
-        traceback.print_exc()
-        return 1
-
-
-def _suppress_console_windows() -> None:
-    """Stop child processes from flashing a console window (Windows only).
-
-    In a windowed (console=False) frozen build the app has no console, so every
-    console-subsystem child — the deterministic scripts' external tools (qpdf,
-    pdftotext, tesseract) and each `sys.executable <script>` re-exec — briefly
-    pops a black console window. subprocess.run / check_output all construct a
-    subprocess.Popen, so adding CREATE_NO_WINDOW in Popen.__init__ (unless the
-    caller set creationflags) suppresses the flash everywhere at one wiring
-    point. Both the UI process and each re-exec'd child run through main(), so
-    the child's own grandchildren are covered too. No-op off Windows and
-    idempotent (guarded so repeated calls don't stack the wrapper)."""
-    if sys.platform != "win32":
-        return
-    import subprocess
-    flag = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    if not flag or getattr(subprocess.Popen, "_pa_no_window", False):
-        return
-    _orig_init = subprocess.Popen.__init__
-
-    def _init(self, *args, **kwargs):
-        if not kwargs.get("creationflags"):
-            kwargs["creationflags"] = flag
-        _orig_init(self, *args, **kwargs)
-
-    subprocess.Popen.__init__ = _init
-    subprocess.Popen._pa_no_window = True
 
 
 def main(argv: list[str] | None = None) -> int:
