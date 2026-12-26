@@ -361,7 +361,10 @@ liability - full-year TDS)** and then one row per instalment, with these columns
 234C accrued**.
 
 The instalments are due on 15 June, 15 September, 15 December and 15 March
-(15 March falls in the following calendar year). **Shortfall** is the required
+(15 March falls in the following calendar year). The dates, the shares and the rate of
+interest come from the tax rules file of the year; the usual ones are those listed here. A
+tax rules file of your own in the `Data\itr\rules` folder wins, and the result then has a
+line that says which terms were used. **Shortfall** is the required
 cumulative amount less the cumulative amount paid. The screen's result text shows the next instalment but not
 the shortfall or the interest of each one; read them in the workbook, which also has a
 **Next instalment** block under the table.

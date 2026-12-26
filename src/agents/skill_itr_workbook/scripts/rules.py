@@ -44,6 +44,7 @@ class RulesConfig:
     year_label: str           # display label, e.g. "AY 2026-27 (FY 2025-26)"
     version: str
     raw: dict = field(default_factory=dict)
+    source: str = ""         # name of the rules file read
 
     @property
     def common(self) -> dict:
@@ -86,6 +87,7 @@ def load_rules(rules_dir: str | Path | Sequence[str | Path], year_key: str) -> R
                     year_label=meta.get("year_label", f"AY {year_key}"),
                     version=meta.get("version", "unknown"),
                     raw=raw,
+                    source=p.name,
                 )
     raise RulesError(f"no tax_rules_*.yaml under {dirs} matches income year {year_key!r}")
 

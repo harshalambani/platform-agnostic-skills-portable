@@ -210,6 +210,7 @@ class FillResult:
 
 def fill_from_book(
     entity_name: str, fy: str, book_lines: list[tuple], data_root: str | Path | None = None,
+    terms=None,
 ) -> FillResult:
     """Make the "book" lines equal `book_lines` ((date, signed amount) pairs
     read from dated advance-tax entries). Earlier "book" lines are replaced;
@@ -237,7 +238,7 @@ def fill_from_book(
             result.skipped.append((d, amount))
             continue
         line = {"date": d.isoformat(), "amount": amount, "source": BOOK}
-        if not iw.in_instalment_window(d, fy_start_year):
+        if not iw.in_instalment_window(d, fy_start_year, terms):
             tick = next((t for t in ticks
                          if t["date"] == line["date"] and abs(t["amount"] - amount) <= _AMOUNT_TOLERANCE), None)
             if tick is not None:

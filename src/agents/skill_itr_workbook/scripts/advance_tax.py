@@ -57,11 +57,6 @@ from parse_gnucash import Book, fy_window
 #: whenever the true special rate would be lower.
 GAIN_TYPES = ("STCG_111A", "LTCG_112A", "OTHER")
 
-#: The four s.234C statutory instalment due dates, by (month, day) --
-#: mirrors interest_234.S234C_INSTALMENTS and schedules.cg_proviso_exclusions.
-_INSTALMENT_MONTH_DAY = ((6, 15), (9, 15), (12, 15), (3, 15))
-
-
 # ---------------------------------------------------------------------------
 # Input contract
 # ---------------------------------------------------------------------------
@@ -355,7 +350,7 @@ def _cg_proviso_exclusions_by_item(
     """
     ltcg_rate, stcg_rate, _exemption = _cg_rates(rules)
     fy_start = int(fy[:4])
-    due_dates = [date(fy_start if m != 3 else fy_start + 1, m, d) for (m, d) in _INSTALMENT_MONTH_DAY]
+    due_dates = interest_234.terms_from_rules(rules).due_dates(fy_start)
 
     excluded = [0.0] * 4
     any_undated = any(i.undated for i in items if i.gain_type in ("LTCG_112A", "STCG_111A"))
@@ -376,35 +371,34 @@ def _cg_proviso_exclusions_by_item(
 # Per-regime estimate + instalment schedule
 # ---------------------------------------------------------------------------
 
-def _due_dates(fy: str) -> list:
-    fy_start = int(fy[:4])
-    return [date(fy_start if m != 3 else fy_start + 1, m, d) for (m, d) in _INSTALMENT_MONTH_DAY]
+def _due_dates(fy: str, terms=None) -> list:
+    return (terms or interest_234.BUILTIN_TERMS).due_dates(int(fy[:4]))
 
 
-def _cumulative_advance_tax_paid(advance_tax_paid: list, fy: str) -> list:
+def _cumulative_advance_tax_paid(advance_tax_paid: list, fy: str, terms=None) -> list:
     """Cumulative advance tax actually paid, as at each of the four
     instalment due dates -- built directly from the (date, signed amount)
     list of the shared paid list (advance tax paid is ALWAYS entered or
     filled from dated book entries, never inferred). A credit is a minus line."""
     cumulative = []
-    for due_date in _due_dates(fy):
+    for due_date in _due_dates(fy, terms):
         # The running sum stays signed (a later payment still nets against an earlier
         # credit); the figure shown as paid is never below 0.
         cumulative.append(max(0.0, round(sum(amt for (d, amt) in advance_tax_paid if d <= due_date), 2)))
     return cumulative
 
 
-def _credit_window_warnings(advance_tax_paid: list, fy: str) -> list:
+def _credit_window_warnings(advance_tax_paid: list, fy: str, terms=None) -> list:
     """One plain-words warning for each instalment window whose entries net to a
     credit (a refund, a reversal or a correction), the same words the ITR workbook
     uses. Empty when no window does."""
     running_before = 0.0
     nets = []
-    for due_date in _due_dates(fy):
+    for due_date in _due_dates(fy, terms):
         running = sum(amt for (d, amt) in advance_tax_paid if d <= due_date)
         nets.append(round(running - running_before, 2))
         running_before = running
-    return sch.advance_tax_credit_warnings(nets)
+    return sch.advance_tax_credit_warnings(nets, terms)
 
 
 @dataclass
@@ -433,14 +427,15 @@ class AdvanceTaxEstimate:
     factor: float = 0.0              # days_remaining / days_elapsed
     tds_full_year: float = 0.0
     credit_warnings: list = field(default_factory=list)   # plain-words lines, one per credit window
+    terms: object = None             # interest_234.Terms the estimate was computed with
 
     def full_year(self, head: str) -> float:
         """Full-year figure of one head: salary, remuneration, rent or interest."""
         return self.input_data.head_full_year(head, self.factor)
 
 
-def _next_instalment(input_data: EstimateInput, interest_result) -> dict:
-    due_dates = _due_dates(input_data.fy)
+def _next_instalment(input_data: EstimateInput, interest_result, terms=None) -> dict:
+    due_dates = _due_dates(input_data.fy, terms)
     for i, due_date in enumerate(due_dates):
         if due_date >= input_data.as_of:
             inst = interest_result.instalments[i]
@@ -484,19 +479,20 @@ def _estimate_regime(input_data: EstimateInput, regime: str, rules: rules_engine
     # The credit for the whole year's TDS comes off the tax, not only the TDS
     # booked so far -- the tax is for the full year, so the credit must be too.
     tax_due_on_returned_income = max(0.0, tax_block.tax_liability - input_data.tds_full_year(factor))
-    cumulative_paid = _cumulative_advance_tax_paid(input_data.advance_tax_paid, input_data.fy)
+    terms = interest_234.terms_from_rules(rules)
+    cumulative_paid = _cumulative_advance_tax_paid(input_data.advance_tax_paid, input_data.fy, terms)
     excluded_by_instalment, _any_undated = _cg_proviso_exclusions_by_item(
         input_data.capital_gains, rules, input_data.fy,
     )
     interest_result = interest_234.compute_234c(
-        tax_due_on_returned_income, cumulative_paid, excluded_by_instalment,
+        tax_due_on_returned_income, cumulative_paid, excluded_by_instalment, terms,
     )
 
     return RegimeEstimate(
         regime=regime, normal_income=normal_income_after_via, cg_tax=cg_tax,
         tax_block=tax_block, tax_liability=tax_block.tax_liability,
         interest_234c=interest_result,
-        next_due_instalment=_next_instalment(input_data, interest_result),
+        next_due_instalment=_next_instalment(input_data, interest_result, terms),
         tax_due=tax_due_on_returned_income,
     )
 
@@ -511,6 +507,7 @@ def build_estimate(input_data: EstimateInput, rules: rules_engine.RulesConfig) -
         raise ValueError(
             f"'As of' date {input_data.as_of.day} {input_data.as_of:%b %Y} is before FY {input_data.fy} "
             f"starts ({fy_start.day} {fy_start:%b %Y}). Enter a date inside the year.")
+    terms = interest_234.terms_from_rules(rules)
     old = _estimate_regime(input_data, "old", rules)
     new = _estimate_regime(input_data, "new", rules)
     undated = input_data.undated_capital_gains()
@@ -519,9 +516,10 @@ def build_estimate(input_data: EstimateInput, rules: rules_engine.RulesConfig) -
         input_data=input_data, old_regime=old, new_regime=new,
         undated_capital_gains=undated,
         undated_cg_amount=sum(i.amount for i in undated),
-        advance_tax_cumulative_paid=_cumulative_advance_tax_paid(input_data.advance_tax_paid, input_data.fy),
+        advance_tax_cumulative_paid=_cumulative_advance_tax_paid(input_data.advance_tax_paid, input_data.fy, terms),
         factor=factor, tds_full_year=input_data.tds_full_year(factor),
-        credit_warnings=_credit_window_warnings(input_data.advance_tax_paid, input_data.fy),
+        credit_warnings=_credit_window_warnings(input_data.advance_tax_paid, input_data.fy, terms),
+        terms=terms,
     )
 
 

@@ -24,13 +24,11 @@ from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill
 
 import advance_tax as adv
+import interest_234
 
 INR_FORMAT = "#,##,##0.00"
 _FLAG_FILL = PatternFill(start_color="FFC7CE", end_color="FFC7CE", fill_type="solid")
 _FLAG_FONT = Font(color="9C0006", bold=True)
-
-_INSTALMENT_LABELS = ("Q1 (by 15 Jun)", "Q2 (by 15 Sep)", "Q3 (by 15 Dec)", "Q4 (by 15 Mar)")
-_INSTALMENT_PCT = (0.15, 0.45, 0.75, 1.00)
 
 
 def _bold(cell) -> None:
@@ -169,13 +167,13 @@ def _write_instalment_sheet(ws, estimate: "adv.AdvanceTaxEstimate", regime_estim
 
     due_cell = f"$B${due_row}"
     fy_start = int(estimate.input_data.fy[:4])
-    due_dates = [
-        f"{fy_start if m != 3 else fy_start + 1}-{m:02d}-{d:02d}"
-        for (m, d) in ((6, 15), (9, 15), (12, 15), (3, 15))
-    ]
+    terms = estimate.terms or interest_234.BUILTIN_TERMS
+    due_dates = [d.isoformat() for d in terms.due_dates(fy_start)]
+    labels = [terms.label(i) for i in range(4)]
     table_rows: list[int] = []
-    for i, (inst_label, pct, due_date) in enumerate(zip(_INSTALMENT_LABELS, _INSTALMENT_PCT, due_dates)):
+    for i, (inst_label, due_date) in enumerate(zip(labels, due_dates)):
         inst = regime_estimate.interest_234c.instalments[i]
+        pct = terms.pct(i)
         row = sw.row
         sw.cell(1, inst_label)
         sw.cell(2, due_date)
@@ -193,13 +191,13 @@ def _write_instalment_sheet(ws, estimate: "adv.AdvanceTaxEstimate", regime_estim
     sw.row += 1
     nxt = regime_estimate.next_due_instalment
     if nxt["none_left"]:
-        sw.cell(1, "No instalment left: the last one fell due on 15 March.")
+        sw.cell(1, f"No instalment left: the last one fell due on {terms.long(3)}.")
         sw.row += 1
     else:
         idx = due_dates.index(nxt["due_date"].isoformat())
         trow = table_rows[idx]
         sw.cell(1, "Instalment")
-        sw.cell(2, _INSTALMENT_LABELS[idx])
+        sw.cell(2, labels[idx])
         sw.row += 1
         sw.cell(1, "Due date")
         sw.cell(2, due_dates[idx])
@@ -213,6 +211,11 @@ def _write_instalment_sheet(ws, estimate: "adv.AdvanceTaxEstimate", regime_estim
         sw.row += 1
         sw.cell(1, "To pay", bold=True)
         sw.formula(2, f"=MAX(0,B{due_so_far_row}-B{due_so_far_row + 1})", number_format=INR_FORMAT, bold=True)
+        sw.row += 1
+
+    if terms.note():
+        sw.blank()
+        sw.cell(1, terms.note(), bold=True)
         sw.row += 1
 
 

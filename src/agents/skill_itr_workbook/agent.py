@@ -113,6 +113,7 @@ import suggest  # noqa: E402
 import rules as rules_engine  # noqa: E402
 import schedules as sch  # noqa: E402
 import write_workbook  # noqa: E402
+import interest_234  # noqa: E402
 import presentation  # noqa: E402
 import as26 as as26_engine  # noqa: E402
 import parse_foreign as foreign_engine  # noqa: E402
@@ -639,6 +640,19 @@ def _confirmed_advance_pairs(entity, year_key: str | None, entities_path) -> tup
                     "confirmed there."] if pairs else [])
 
 
+def _interest_terms_stop(rules_dir, year_key: str) -> str:
+    """ITR-34: why the advance-tax interest terms in the year's rules file cannot be used, or ""."""
+    try:
+        rules = rules_engine.load_rules([rules_dir, rules_engine.canonical_rules_dir()], year_key)
+    except rules_engine.RulesError:
+        return ""                  # no rules for the year: the workbook step reports that itself
+    try:
+        interest_234.terms_from_rules(rules)
+    except rules_engine.RulesError as e:
+        return str(e)
+    return ""
+
+
 def _build_and_write_workbook(
     tree, book, result, form16_data, year_key: str | None, failures: list, book_cross_check: list,
     output_path: str, mapping_file: str | None, entity: "configs.EntityProfile",
@@ -796,6 +810,9 @@ def _build_and_write_workbook(
         f"written to {Path(output_path).name}.",
     ]
     lines.extend(regime_lines)
+    terms = model.interest_234.terms
+    if terms is not None and terms.note():
+        lines.append(terms.note())
     lines.extend(later_lines)
     all_not_counted = model.taxes_paid.sat_in_year_not_counted
     shaped = [r for r in all_not_counted if r.get("reason")]
@@ -1118,6 +1135,11 @@ def run(
     moved = fin_year.stop_text(int(ay[:4]))
     if moved:
         summary = moved + " Nothing was built."
+        _write_stub_workbook(output_path, summary)
+        return summary
+    terms_stop = _interest_terms_stop(rules_dir, ay)
+    if terms_stop:
+        summary = f"ERROR: {terms_stop} Nothing was built."
         _write_stub_workbook(output_path, summary)
         return summary
     book_path, book_source = _pick_book(book_file, entity, ay, entities_path)

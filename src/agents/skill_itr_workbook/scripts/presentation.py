@@ -233,8 +233,11 @@ def write_234_workings(ws, start_row: int, model, total_liability_ref: str) -> i
     # which is where s.234B's clock starts (1 April of the AY).
     ay_start_year = i234.due_date.year
 
-    ws.cell(row=refs["title_row"], column=2,
-            value="Interest u/s 234A / 234B / 234C -- inputs & workings").font = _font(11, bold=True)
+    terms = i234.terms or interest_234.BUILTIN_TERMS
+    title = "Interest u/s 234A / 234B / 234C -- inputs & workings"
+    if terms.note():
+        title += f" -- {terms.note()}"
+    ws.cell(row=refs["title_row"], column=2, value=title).font = _font(11, bold=True)
 
     def label(key: str, text: str) -> None:
         ws.cell(row=refs[key + "_row"], column=2, value=INDENT + text).font = _font()
@@ -280,7 +283,7 @@ def write_234_workings(ws, start_row: int, model, total_liability_ref: str) -> i
     label("a_interest", "Interest u/s 234A")
     base_a = _excel_round_down_100(f"{refs['tax']}-{refs['tds']}-{refs['advance']}")
     ws.cell(row=refs["a_interest_row"], column=_I234_COL_OUT,
-            value=f"={base_a}*{interest_234.RATE_PER_MONTH}*{refs['a_months']}"
+            value=f"={base_a}*{terms.rate}*{refs['a_months']}"
             ).number_format = INR_FORMAT
 
     # -- 234B ---------------------------------------------------------------
@@ -296,7 +299,7 @@ def write_234_workings(ws, start_row: int, model, total_liability_ref: str) -> i
     ws.cell(
         row=refs["b_interest_row"], column=_I234_COL_OUT,
         value=(f"=IF({refs['advance']}>={interest_234.S234B_THRESHOLD}*{refs['assessed']},0,"
-               f"{base_b}*{interest_234.RATE_PER_MONTH}*{refs['b_months']})"),
+               f"{base_b}*{terms.rate}*{refs['b_months']})"),
     ).number_format = INR_FORMAT
 
     # -- 234C instalment table ---------------------------------------------
@@ -311,10 +314,10 @@ def write_234_workings(ws, start_row: int, model, total_liability_ref: str) -> i
     ).font = _font(bold=True)
 
     cum = list(tp.advance_tax_cumulative) + [0.0] * 4
-    for q, (lbl, _mo, _dy, req_pct, safe_pct, months) in enumerate(interest_234.S234C_INSTALMENTS):
+    for q, (lbl, _mo, _dy, req_pct, safe_pct, months) in enumerate(terms.instalments()):
         r = refs[f"c_q{q + 1}_row"]
         ws.cell(row=r, column=2,
-                value=INDENT * 2 + f"{lbl} -- {req_pct:.0%} required").font = _font()
+                value=INDENT * 2 + f"{lbl} -- {interest_234.pct_text(req_pct)} required").font = _font()
         _input_cell(ws, r, _I234_COL_PAID, default_value=cum[q])
         # The first-proviso exclusion for this instalment, as an editable
         # figure: it depends on WHEN the capital gain arose, which the tool
@@ -327,7 +330,7 @@ def write_234_workings(ws, start_row: int, model, total_liability_ref: str) -> i
         ws.cell(
             row=r, column=_I234_COL_OUT,
             value=(f"=IF({paid}>={considered}*{safe_pct},0,"
-                   f"{shortfall}*{interest_234.RATE_PER_MONTH}*{months})"),
+                   f"{shortfall}*{terms.rate}*{months})"),
         ).number_format = INR_FORMAT
 
     label("c_total", "Interest u/s 234C")
