@@ -25,7 +25,7 @@ against an already-posted GnuCash book, read-only.
     hand-rolled date filter or sign flip.
 
 Both functions are read-only end to end: the only GnuCash access is
-parse_gnucash.parse_book(), which never opens a write handle. Both degrade
+parse_gnucash.parse_book_and_closing(), which never opens a write handle. Both degrade
 every unavailable input (no book, no accounts configured, an account path
 that doesn't resolve in the book, a book that fails to parse, a journal
 that fails to build) to an explicit note/CANNOT-RECONCILE result -- never
@@ -69,6 +69,7 @@ from .jv_emitter import _strip_root as _jv_strip_root
 
 from .. import _paths  # noqa: E402
 _paths.ensure_scripts("skill_itr_workbook")
+import book_tree  # noqa: E402
 import parse_gnucash  # noqa: E402
 
 _TIEOUT_LABEL = "GnuCash tie-out"
@@ -136,10 +137,17 @@ def _book_matched_raw_for_account(
     return total
 
 
-def _load_book_safely(gnucash_path: str):
-    """Returns (book, error_or_None). Never raises."""
+def _load_book_safely(gnucash_path: str, year_key: str | None = None):
+    """Returns (book, error_or_None). Never raises.
+
+    ITR-36: with ``year_key``, GnuCash's own closing entries dated that year's last day are left
+    out. A caller that reads balances or FY movements passes it."""
     try:
-        return parse_gnucash.parse_book(gnucash_path), None
+        if year_key is None:
+            return parse_gnucash.parse_book(gnucash_path), None
+        book, closing = parse_gnucash.parse_book_and_closing(gnucash_path)
+        end = parse_gnucash.fy_window(year_key)[1]
+        return book_tree.without_closing(book, closing, end)[0], None
     except Exception as e:
         return None, f"could not open/parse GnuCash book {gnucash_path!r}: {e}"
 
@@ -288,7 +296,7 @@ def build_balance_tieout(
             return _blank(settings_error)
         return _blank("no partner_comp_accounts configured for this entity")
 
-    book, err = _load_book_safely(gnucash_path)
+    book, err = _load_book_safely(gnucash_path, year_key)
     if err:
         return _blank(err)
 
@@ -784,7 +792,7 @@ def accrual_book_gap(report, accounts: dict, gnucash_path: str, year_key: str,
     already posted (a posted journal is final -- never re-sized)."""
     if not gnucash_path or not accounts:
         return None
-    book, err = _load_book_safely(gnucash_path)
+    book, err = _load_book_safely(gnucash_path, year_key)
     if err:
         return None
     status = {p.txn_id: p.status for p in (posted_check or [])}
@@ -852,7 +860,7 @@ def build_statement_book_check(
     book = err = None
     journals = None
     if gnucash_path and accounts:
-        book, err = _load_book_safely(gnucash_path)
+        book, err = _load_book_safely(gnucash_path, year_key)
         if book is not None:
             journals, jerr = _journals_safely(report, accounts, bank_matches=bank_matches)
             err = jerr
@@ -1261,7 +1269,7 @@ def partition_by_posted(journals: list, posted_check: list) -> dict:
 # the bank import already chose.
 #
 # Read-only, exactly like Sections B/C above: the only GnuCash access is
-# parse_gnucash.parse_book() (via _load_book_safely()); this module never
+# parse_gnucash (via _load_book_safely()); this module never
 # opens a write handle on gnucash_path.
 # ---------------------------------------------------------------------------
 

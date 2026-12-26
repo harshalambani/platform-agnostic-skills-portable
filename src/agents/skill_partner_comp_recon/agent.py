@@ -51,7 +51,7 @@ ever opens a write handle on a .gnucash file; account-path validation
 (`_validate_accounts_against_book`) only ever calls
 gnucash_accounts.read_postable_paths()/read_special_paths()/load_accounts(),
 and the Section B/C tie-out (`gnucash_tieout.py`) only ever calls
-skill_itr_workbook's parse_gnucash.parse_book() -- never anything that
+skill_itr_workbook's parse_gnucash readers -- never anything that
 could write.
 """
 from __future__ import annotations

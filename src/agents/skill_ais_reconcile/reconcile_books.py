@@ -110,6 +110,10 @@ class AisBooksReport:
     # LEG-02: SFT payers that share a first word with a TDS payer: not added, listed for the user to check.
     possible_same_payers: list[str] = field(default_factory=list)
 
+    # ITR-36: how the feedback caution opens when a year-end close is still in the book
+    # (typed by hand, or marked and dated another day), else "".
+    close_caution: str = ""
+
     @property
     def flagged_categories(self) -> list[str]:
         return [c.category for c in self.categories if c.flagged]
