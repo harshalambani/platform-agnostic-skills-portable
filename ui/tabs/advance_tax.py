@@ -537,10 +537,10 @@ def _form_to_input(*values) -> tuple:
 def _as_of_error(fy: str, as_of: datetime.date | None) -> str:
     """AUD-24: "" when ``as_of`` can be used for ``fy``, else one line why not. A date after the last day
     of a year that is over is fine; one before the year, or past a year that still runs, would project
-    the year wrongly without saying so. When the year itself is stopped, the answer is that message."""
-    stop = _year_stop(fy)
-    if stop:
-        return stop
+    the year wrongly without saying so. A stopped year is not checked here: Compute says why, and Save
+    never asks."""
+    if _year_stop(fy):
+        return ""
     _paths.ensure_scripts("skill_itr_workbook")
     import parse_gnucash as pg  # noqa: PLC0415
     try:
@@ -556,13 +556,6 @@ def _as_of_error(fy: str, as_of: datetime.date | None) -> str:
         return (f"'As of' date {_fmt_date(as_of)} is after FY {fy} ends ({_fmt_date(end)}), and that year "
                 "is not over yet. Enter a date inside the year.")
     return ""
-
-
-def _errors_text(errors: list[str]) -> str:
-    """The reply for a form that cannot be used. A stopped year alone is answered in its own words."""
-    if len(errors) == 1 and errors[0].endswith("Nothing was written."):
-        return errors[0]
-    return "Error(s):\n" + "\n".join(f"- {e}" for e in errors)
 
 
 # ---------------------------------------------------------------------------
@@ -659,7 +652,7 @@ def _handle_save(name: str, *values):
         return f"Error: {e}"
     input_data, errors = _form_to_input(*values)
     if errors:
-        return _errors_text(errors)
+        return "Error(s):\n" + "\n".join(f"- {e}" for e in errors)
     adv = _adv_mod()
     try:
         path = adv.save_estimate(name, input_data, data_root=str(_config_mod.data_root_dir()))
@@ -762,7 +755,10 @@ def _handle_compute(*values):
         values = values[:-2]
     input_data, errors = _form_to_input(*values)
     if errors:
-        return _errors_text(errors), gr.update(interactive=False, value=None), ""
+        return "Error(s):\n" + "\n".join(f"- {e}" for e in errors), gr.update(interactive=False, value=None), ""
+    stop = _year_stop(input_data.fy)
+    if stop:
+        return stop, gr.update(interactive=False, value=None), ""
 
     adv = _adv_mod()
     _paths.ensure_scripts("skill_itr_workbook")

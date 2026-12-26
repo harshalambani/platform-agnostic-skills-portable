@@ -16,6 +16,7 @@ import advance_tax as adv_script  # noqa: E402
 import fixture_gen as fg  # noqa: E402
 import rules as rules_engine  # noqa: E402
 from test_itr35_closed_book import KEY, PRIOR, _last_year, _prefill, screen  # noqa: E402,F401
+from tests.test_leg13_fin_year import BAD, STOP_2027, data, example  # noqa: E402,F401
 from ui.tabs import advance_tax as ui_mod  # noqa: E402
 
 RUNNING = "2026-27"            # runs from 1 Apr 2026 to 31 Mar 2027
@@ -127,6 +128,44 @@ def test_a_saved_estimate_with_an_early_date_loads_as_saved_and_is_refused(data_
     form[0] = "SYN Entity"
     reply = ui_mod._handle_compute(*form)[0]
     assert "'As of' date 1 May 2025 is before FY 2026-27 starts" in reply
+
+
+# ------------------------------------------- a year that cannot be used ---
+
+def _screen_in(tmp_path, monkeypatch) -> object:
+    root = tmp_path / "leg13" / "Data"
+    (root / "outputs").mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(ui_mod._config_mod, "output_dir", lambda: root / "outputs")
+    return root
+
+
+def _save_and_compute(root, fy):
+    before = _files(root)
+    values = _values(TODAY.isoformat(), fy=fy)
+    assert ui_mod._handle_save("SYN-STOP", *values).startswith("Saved to")
+    assert _files(root) == sorted(before + [str(_saved(root).relative_to(root))])
+    saved = _files(root)
+    reply, download, path = ui_mod._handle_compute(*values)
+    assert path == "" and download["interactive"] is False
+    assert _files(root) == saved                                 # Compute wrote nothing
+    return reply
+
+
+def _saved(root):
+    return root / "advance_tax" / "SYN-STOP.json"
+
+
+def test_in_a_stopped_year_save_works_and_compute_says_why(example, tmp_path, monkeypatch, clock):
+    root = _screen_in(tmp_path, monkeypatch)
+    assert _save_and_compute(root, "2027-28") == STOP_2027 + " Nothing was written."
+
+
+def test_with_a_bad_rules_file_save_works_and_compute_says_why(data, tmp_path, monkeypatch, clock):
+    root = _screen_in(tmp_path, monkeypatch)
+    data("tax_rules_TY2028-29.yaml", "2028-29", BAD)
+    reply = _save_and_compute(root, "2025-26")
+    assert "tax_rules_TY2028-29.yaml" in reply and reply.endswith("Nothing was written.")
+    assert not reply.startswith("Error(s)")
 
 
 # ---------------------------------------------------------------- the box ---

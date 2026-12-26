@@ -44,7 +44,7 @@ The figures in this guide are round, made-up examples.
 | **Status** | `Individual` or `HUF`. Picking an entity fills it from that entity's record; you can still change it for this estimate. If the record has no status, it stays at `Individual` and a note says so. |
 | **Date of birth (YYYY-MM-DD, optional)** | Optional. Picking an entity fills it from that entity's record; you can still change it for this estimate. If the record has no date of birth, the box is left empty and a note says so. Picking another entity always replaces both Status and Date of birth with that entity's own. |
 | **Residency (optional)** | Optional. |
-| **As of (YYYY-MM-DD)** | The date your "actual to date" figures run up to. It starts as today's date. The next-instalment working and the rest-of-year working both use it. |
+| **As of (YYYY-MM-DD)** | The date your "actual to date" figures run up to. It starts as today's date. A date outside the chosen year is refused, except after a year that is over. The next-instalment working and the rest-of-year working both use it. |
 
 ### Recurring heads and TDS: actual to date, one-off and change
 
