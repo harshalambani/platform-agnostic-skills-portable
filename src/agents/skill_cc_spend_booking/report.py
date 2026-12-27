@@ -523,6 +523,11 @@ def build_message(rep: RunReport) -> str:
         if rep.awaiting:
             first += f" {len(rep.awaiting)} statement(s) wait for their payment and are booked after it."
         parts.append(first)
+    elif not rep.ready and not rep.open_items:          # UI-64: never open without a reason
+        parts.append(f"Nothing to import yet: {len(rep.awaiting)} statement(s) wait for their payment and are "
+                     f"booked after it." if rep.awaiting else
+                     "Nothing to import: no card journal was found for this range. Check the dates and the "
+                     "statement folder.")
     for block in (email_clash_block(rep), pool_block(rep), held_block(rep), not_tied_block(rep), ai_stop_block(rep), red_flag_block(rep),
                   email_block(rep), prepay_block(rep), fee_block(rep), large_spend_block(rep), statement_block(rep),
                   emi_block(rep)):
