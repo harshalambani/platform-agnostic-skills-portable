@@ -255,9 +255,12 @@ def run(
         # TDS-15: a RED FLAG from the income-balance pre-flight withholds the
         # download panel until the user re-points or leaves out rows on Review.
         issues, _err = T.preflight_issues(output_path, gnucash_path)
-        if (issues or T.nothing_to_import(output_path) or T.no_entries(output_path)
-                or T.only_left_out(output_path)):
+        empty = (T.nothing_to_import(output_path) or T.no_entries(output_path)
+                 or T.only_left_out(output_path))
+        if issues or empty:
             from agents.outputs import ReplyWithOutputs
-            return ReplyWithOutputs(summary, (), withhold_primary=True)
+            # UI-62: with no blocking issue, no file is the right result, not a failed run.
+            return ReplyWithOutputs(summary, (), withhold_primary=True,
+                                    nothing_to_deliver=not issues)
         return summary
     return result["messages"][-1].content
