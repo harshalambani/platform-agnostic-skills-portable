@@ -164,17 +164,39 @@ def save_confirmations(
     wanted = set(ticked or [])
     for x, t in zip(held, toks):
         x["confirmed"] = t in wanted
-    _write(entity_name, fy, lines, data_root)
+    _write(entity_name, fy, lines, data_root, stored_windows(entity_name, fy, data_root))
     return sum(1 for x in held if x["confirmed"]), sorted(wanted - set(toks))
 
 
-def _write(entity_name: str, fy: str, lines: list[dict], data_root) -> Path:
+def stored_windows(entity_name: str, fy: str, data_root: str | Path | None = None) -> tuple | None:
+    """ITR-34: the payment windows (in words) the last Fill from book used, when a tax rules file
+    with other terms was in use; None when nothing is stored (the built-in windows). Read-only."""
+    path = _path_for(entity_name, fy, data_root)
+    try:
+        stored = json.loads(path.read_text(encoding="utf-8"))["windows"]
+        return tuple(str(x) for x in stored)
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def marks_are_old(entity_name: str, fy: str, lines: list[dict], terms, data_root: str | Path | None = None) -> bool:
+    """ITR-34: True when the list has a line from the book and was filled with other payment windows
+    than the rules file of the year gives now. Read-only: no mark is ever changed here."""
+    if not any(x["source"] == BOOK for x in lines):
+        return False
+    used = stored_windows(entity_name, fy, data_root) or iw.BUILTIN_TERMS.payment_window_parts()
+    return used != terms.payment_window_parts()
+
+
+def _write(entity_name: str, fy: str, lines: list[dict], data_root, windows: tuple | None = None) -> Path:
     path = _path_for(entity_name, fy, data_root)
     path.parent.mkdir(parents=True, exist_ok=True)
     body = {
         "v": PAID_VERSION, "entity": (entity_name or "").strip(), "fy": fy,
         "payments": sorted(lines, key=lambda x: (x["date"], x["source"], x["amount"])),
     }
+    if windows:
+        body["windows"] = list(windows)
     fd, tmp_name = tempfile.mkstemp(prefix=path.stem + ".", suffix=".tmp", dir=str(path.parent))
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
@@ -196,7 +218,7 @@ def save_manual(
     the "book" lines stay exactly as they are."""
     keep = [x for x in load_paid(entity_name, fy, data_root) if x["source"] == BOOK]
     new = [{"date": d.isoformat(), "amount": round(float(a), 2), "source": MANUAL} for (d, a) in manual_lines]
-    return _write(entity_name, fy, keep + new, data_root)
+    return _write(entity_name, fy, keep + new, data_root, stored_windows(entity_name, fy, data_root))
 
 
 @dataclass
@@ -249,5 +271,6 @@ def fill_from_book(
             result.held.append((d, amount))
         new_book.append(line)
         result.added.append((d, amount))
-    _write(entity_name, fy, manual + new_book, data_root)
+    windows = terms.payment_window_parts() if terms is not None and terms.differs else None
+    _write(entity_name, fy, manual + new_book, data_root, windows)
     return result

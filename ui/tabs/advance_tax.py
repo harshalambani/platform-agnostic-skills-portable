@@ -737,6 +737,24 @@ def _handle_year_texts(fy: str):
     return _paid_intro_md(terms), gr.update(info=_held_info(terms))
 
 
+_OLD_MARKS_NOTE = (
+    "**The instalment dates in the tax rules file changed after the last Fill from book. The held marks "
+    "in the paid list are from before: press Fill from book.**"
+)
+
+
+def _old_marks_note(entity_name: str, fy: str, lines: list) -> str:
+    """ITR-34: the line saying the held marks are out of date, or "". A rules file that cannot be
+    used says so elsewhere (year texts, Compute, Fill from book)."""
+    try:
+        terms = _terms_for(fy)
+        old = _paid_mod().marks_are_old(entity_name, fy, lines, terms,
+                                        data_root=str(_config_mod.data_root_dir()))
+    except Exception:  # noqa: BLE001 - showing the list never fails on this
+        return ""
+    return _OLD_MARKS_NOTE if old else ""
+
+
 def _next_instalment_md(estimate) -> str:
     """The next instalment for both regimes, or a plain line when none is left."""
     parts = []
@@ -873,6 +891,7 @@ def _handle_compute(*values):
         f"**New regime tax liability:** {estimate.new_regime.tax_liability:,.2f}",
         f"**Old regime tax liability:** {estimate.old_regime.tax_liability:,.2f}",
         *([estimate.terms.note()] if estimate.terms.note() else []),
+        *filter(None, [_old_marks_note(input_data.entity_name, input_data.fy, all_lines)]),
         *([f"**Method:** last year's full year, scaled by {input_data.growth_summary()}. The TDS to date is "
            "not used; the full-year TDS below replaces it."] if input_data.method == "last_year" else []),
         f"**Full-year TDS taken off:** {estimate.tds_full_year:,.2f}",
@@ -958,6 +977,9 @@ _PAID_UNCHANGED = (gr.update(), gr.update(), gr.update())
 
 def _paid_outputs(entity_name: str, fy: str, lines: list, note: str = ""):
     md = _paid_view_md(entity_name, fy, lines)
+    old_marks = _old_marks_note(entity_name, fy, lines)
+    if old_marks:
+        md = old_marks + "\n\n" + md
     return (
         md + ("\n\n" + note if note else ""),
         _format_manual_lines(lines),
@@ -1081,7 +1103,8 @@ def _handle_save_ticks(entity_name: str, fy: str, ticked, loaded=None):
     note = f"Ticks saved: {n} held payment(s) now count as advance tax."
     if ignored:
         note += f" {len(ignored)} ticked box(es) no longer match a held payment and were ignored."
-    return _paid_view_md(entity_name, fy, lines) + "\n\n" + note, gr.update(), gr.update()
+    md = _paid_outputs(entity_name, fy, lines, note)[0]
+    return md, gr.update(), gr.update()
 
 
 def _oneoff_mod():

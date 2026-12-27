@@ -617,6 +617,107 @@ def test_the_itr_workbook_run_stops_with_the_message(tmp_path, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
+# Held marks older than the instalment dates
+# ---------------------------------------------------------------------------
+
+ENT = "Synthetic Individual"
+BOOK_LINES = [(date(2025, 6, 12), 1000.0), (date(2025, 9, 18), 2000.0)]
+OLD_MARKS = ("The instalment dates in the tax rules file changed after the last Fill from book. The held "
+             "marks in the paid list are from before: press Fill from book.")
+
+
+@pytest.fixture()
+def marks(tmp_path, monkeypatch):
+    data_root = tmp_path / "Data"
+    monkeypatch.setattr(ui_mod._config_mod, "data_root_dir", lambda: data_root)
+    monkeypatch.setattr(ui_mod._config_mod, "output_dir", lambda: tmp_path / "outputs")
+    monkeypatch.setattr(ui_mod._config_mod, "download_staging_dir", lambda: tmp_path / "staging")
+    return data_root
+
+
+def _own_file(data_root, **changes) -> Path:
+    return _user_file(data_root / "itr" / "rules", _block(**(changes or {"due": {0: "06-10", 1: "09-20"}})))
+
+
+def _fill(data_root):
+    paid.fill_from_book(ENT, FY, BOOK_LINES, data_root=str(data_root), terms=ui_mod._terms_for(FY))
+
+
+def _paid_file(data_root) -> Path:
+    return paid.paid_dir(str(data_root)) / f"{paid.paid_key(ENT, FY)}.json"
+
+
+def _shown() -> str:
+    return ui_mod._handle_show_paid(ENT, FY)[0]
+
+
+def _computed() -> str:
+    values = dict(zip(ui_mod._FORM_FIELDS, ui_mod._blank_form()))
+    values.update(entity_name=ENT, fy=FY, as_of="2025-12-31")
+    return ui_mod._handle_compute(*[values[f] for f in ui_mod._FORM_FIELDS])[0]
+
+
+def _says_old(text: str) -> bool:
+    return OLD_MARKS in text
+
+
+def test_own_file_added_says_the_marks_are_old_until_the_next_fill(marks):
+    _fill(marks)
+    assert not _says_old(_shown()) and not _says_old(_computed())
+    _own_file(marks)
+    before = _paid_file(marks).read_bytes()
+    view = _shown()
+    assert view.startswith("**" + OLD_MARKS)
+    assert _says_old(_computed())
+    assert _paid_file(marks).read_bytes() == before            # no mark is rewritten by itself
+    _fill(marks)
+    assert not _says_old(_shown()) and not _says_old(_computed())
+    assert json.loads(_paid_file(marks).read_text(encoding="utf-8"))["windows"] == [
+        "1-10 Jun, 1-20 Sep, 1-15 Dec", "March"]
+
+
+def test_own_file_removed_again_says_the_marks_are_old_until_the_next_fill(marks):
+    own = _own_file(marks)
+    _fill(marks)
+    assert not _says_old(_shown())
+    own.unlink()
+    assert _says_old(_shown()) and _says_old(_computed())
+    _fill(marks)
+    assert not _says_old(_shown()) and not _says_old(_computed())
+    assert "windows" not in json.loads(_paid_file(marks).read_text(encoding="utf-8"))
+
+
+def test_manual_lines_only_never_say_the_marks_are_old(marks):
+    paid.save_manual(ENT, FY, [(date(2025, 6, 12), 1000.0)], data_root=str(marks))
+    _own_file(marks)
+    assert not _says_old(_shown()) and not _says_old(_computed())
+
+
+def test_shipped_rules_leave_the_paid_file_as_it_was_before(marks):
+    _fill(marks)
+    want = json.dumps({"v": 1, "entity": ENT, "fy": FY, "payments": [
+        {"date": "2025-06-12", "amount": 1000.0, "source": "book"},
+        {"date": "2025-09-18", "amount": 2000.0, "source": "book", "confirmed": False, "reason": iw.HELD_REASON},
+    ]}, indent=2)
+    assert _paid_file(marks).read_text(encoding="utf-8") == want
+    # an old paid file has no entry: with the shipped file there is nothing to say
+    assert not _says_old(_shown()) and not _says_old(_computed())
+
+
+def test_saving_manual_lines_and_ticks_keeps_the_stored_windows(marks):
+    _own_file(marks)
+    _fill(marks)
+    stored = paid.stored_windows(ENT, FY, data_root=str(marks))
+    assert stored == ui_mod._terms_for(FY).payment_window_parts()
+    paid.save_manual(ENT, FY, [(date(2025, 7, 1), 10.0)], data_root=str(marks))
+    assert paid.stored_windows(ENT, FY, data_root=str(marks)) == stored
+    held = paid.held_choices(paid.load_paid(ENT, FY, data_root=str(marks)))[0]
+    paid.save_confirmations(ENT, FY, [held[0][1]], data_root=str(marks))
+    assert paid.stored_windows(ENT, FY, data_root=str(marks)) == stored
+    assert not _says_old(_shown())
+
+
+# ---------------------------------------------------------------------------
 # No second copy of the numbers
 # ---------------------------------------------------------------------------
 
