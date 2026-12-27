@@ -2086,7 +2086,9 @@ def run(
 
                 # Edge case: all rows are duplicates
                 if total_duplicates > 0 and new_count == 0:
-                    return (
+                    # UI-63: no file on purpose, so the screen does not call this an error
+                    from agents.outputs import ReplyWithOutputs  # noqa: PLC0415
+                    return ReplyWithOutputs(
                         f"## {bank} → GnuCash pipeline — all transactions already in GnuCash\n\n"
                         f"Duplicate check — All {len(canonical_rows)} transaction(s) are already "
                         f"in your GnuCash book. Nothing to import.\n\n"
@@ -2095,8 +2097,8 @@ def run(
                         f"1. Your GnuCash file is current\n"
                         f"2. Your bank statement covers the right period\n"
                         f"3. Transactions match by date + amount (GnuCash matching logic)"
-                        f"\n\n{withheld_block}"
-                    )
+                        f"\n\n{withheld_block}",
+                        withhold_primary=True, nothing_to_deliver=True)
 
                 # Rewrite canonical CSV with only new rows
                 if total_duplicates > 0:

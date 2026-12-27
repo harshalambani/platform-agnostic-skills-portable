@@ -1852,10 +1852,20 @@ def _make_run_handler(skill: SkillInfo):
                 heading = (f"{_ATTENTION_HEAD} - {n} item(s) below need a decision" if n
                            else "### Nothing to write")
                 outcome(f"Nothing to write: the run finished and there was nothing to put into a file.\n\n{reply_label(skill)}:\n\n{agent_reply}")
+                # UI-63: a second file the run did write (the card run's workbook) is still offered
+                found = "There was nothing to put into a file, so no download is offered."
+                extras_md = ""
+                if any(e.get("path") for e in getattr(agent_reply, "extra_outputs", ())):
+                    extras = _stage_extra_outputs(skill, agent_reply, heading="Files written by this run",
+                                                  record=_record_served)
+                    if extras:
+                        state["extras"] = extras
+                        found = "There is nothing to import, so no import file was written."
+                        extras_md = f"{extras['block']}\n\n"
                 yield add(
                     f"{heading}\n\n"
-                    f"The run finished. There was nothing to put into a file, so no "
-                    f"download is offered. The reason is below.\n\n"
+                    f"The run finished. {found} The reason is below.\n\n"
+                    f"{extras_md}"
                     f"Full log: `{log_path}`\n\n"
                     f"---\n\n**{reply_label(skill)}:**\n\n{agent_reply}"
                 ), gr.update(interactive=False, value=None), gr.update()
