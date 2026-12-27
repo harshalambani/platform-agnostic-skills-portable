@@ -519,7 +519,10 @@ def tie_block(rep: RunReport) -> str:
 def build_message(rep: RunReport) -> str:
     parts = []
     if rep.nothing_new:
-        parts.append("Nothing new to book: everything found for this range is already in GnuCash.")
+        first = "Nothing new to book: every journal that can be booked now is already in GnuCash."
+        if rep.awaiting:
+            first += f" {len(rep.awaiting)} statement(s) wait for their payment and are booked after it."
+        parts.append(first)
     for block in (email_clash_block(rep), pool_block(rep), held_block(rep), not_tied_block(rep), ai_stop_block(rep), red_flag_block(rep),
                   email_block(rep), prepay_block(rep), fee_block(rep), large_spend_block(rep), statement_block(rep),
                   emi_block(rep)):

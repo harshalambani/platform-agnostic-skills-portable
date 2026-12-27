@@ -14,6 +14,7 @@ import hdfc_fixture_gen as fixture_gen
 from agents.outputs import ReplyWithOutputs, extra_output
 from agents.skill_cc_spend_booking import journal as J
 from agents.skill_cc_spend_booking import report as R
+from agents.skill_gnucash_pipeline import agent as P
 from agents.skill_gnucash_pipeline.agent import run as pipeline_run
 from tests.test_cc_spend_booking import (APR, BANK, CCP_PATH, FOOD, MAY, BookTxn, Guard, april_rows,
                                          basic, book_pay, go, may_rows, stmt, tie)
@@ -24,8 +25,9 @@ from tests.test_ui54_run_history import hist  # noqa: F401  (fixture)
 from tests.test_ui62_nothing_to_deliver import LINE, _assert_nothing_to_write, _last_record
 from ui.tabs import _generic
 
+OPENING = 100000                     # the made-up statement's opening balance
 CARD_LINE = "There is nothing to import, so no import file was written."
-NEW_LINE = "Nothing new to book: everything found for this range is already in GnuCash."
+NEW_LINE = "Nothing new to book: every journal that can be booked now is already in GnuCash."
 WORKBOOK = SimpleNamespace(key="workbook", label="Run workbook", download_label="Download run workbook")
 
 
@@ -41,16 +43,22 @@ def _drive(monkeypatch, dirs, run_fn, extras=()):
 
 # ---- bank import ----------------------------------------------------------------------------
 
-def _bank_run(tmp_path, out, leave_out=0):
+def _bank_run(tmp_path, out, leave_out=0, opening=None, later=False, edit=None):
     """The bank import of the made-up HDFC statement against a book holding all but the last
-    `leave_out` of its rows."""
+    `leave_out` of its rows. `opening` adds that balance before the statement, `later` an entry
+    after it, `edit` changes the statement's CSV text."""
     csv_path = tmp_path / "syn_hdfc.csv"
-    csv_path.write_text(fixture_gen.build_csv_text(), encoding="utf-8")
+    text = fixture_gen.build_csv_text()
+    csv_path.write_text(edit(text) if edit else text, encoding="utf-8")
     accounts = [_account_xml("Root Account", "root", "ROOT", None),
                 _account_xml("Assets", "asset", "ASSET", "root"),
                 _account_xml("HDFC Bank - SYN0001", "hdfc", "BANK", "asset")]
     booked = fixture_gen.SYN_TRANSACTIONS[:len(fixture_gen.SYN_TRANSACTIONS) - leave_out]
     txns = []
+    if opening is not None:
+        txns.append(_transaction_xml("Opening", "2025-03-01 00:00:00 +0000", "hdfc", f"{opening * 100}/100"))
+    if later:
+        txns.append(_transaction_xml("A later entry", "2025-06-15 00:00:00 +0000", "hdfc", "1234500/100"))
     for _posting, value, narr, _ref, wdl, dep, _bal in booked:
         dd, mm, yy = value.split("/")
         amount = float(str(dep or 0).replace(",", "") or 0) - float(str(wdl or 0).replace(",", "") or 0)
@@ -65,7 +73,7 @@ def test_a_bank_import_with_every_row_booked_says_nothing_to_write(monkeypatch, 
     seen: list = []
 
     def run_fn(output_path="", **_kw):
-        seen.append(_bank_run(dirs.tmp, output_path))
+        seen.append(_bank_run(dirs.tmp, output_path, opening=OPENING))
         return seen[-1]
     md, button, _ = _drive(monkeypatch, dirs, run_fn)
     assert seen[0].nothing_to_deliver is True and seen[0].withhold_primary is True
@@ -84,6 +92,101 @@ def test_a_bank_import_with_one_new_row_is_as_before(tmp_path):              # N
     assert not getattr(res, "withhold_primary", False)
     assert len(_read_output_rows(out)) == 1
     assert "all transactions already in GnuCash" not in res
+
+
+def _bank_screen(monkeypatch, dirs, **kw):
+    """(reply, screen) of a bank run with every row already in the book."""
+    seen: list = []
+
+    def run_fn(output_path="", **_kw):
+        seen.append(_bank_run(dirs.tmp, output_path, **kw))
+        return seen[-1]
+    md = _drive(monkeypatch, dirs, run_fn)[0]
+    assert seen[0].nothing_to_deliver is True and "Nothing to import." in seen[0]
+    return seen[0], md
+
+
+def _assert_needs_attention(md, hist):
+    assert "Needs your attention" in md and "rag-warn" in md
+    assert md.index("Needs your attention") < md.index("Nothing to import.")
+    assert "### Nothing to write" not in md                                  # NEGATIVE
+    assert _last_record(hist)["result"] == "attention"
+
+
+def test_a_double_booking_is_not_lost_when_every_row_is_booked(monkeypatch, dirs, hist):
+    real = P._get_gnucash_account_balance
+
+    def doubled(*a, **k):
+        return dict(real(*a, **k), double_booking=["Made-up Entity"])
+    monkeypatch.setattr(P, "_get_gnucash_account_balance", doubled)
+    reply, md = _bank_screen(monkeypatch, dirs, opening=OPENING)
+    red = [ln for ln in reply.splitlines() if "RED FLAG" in ln]
+    assert len(red) == 1 and red[0].startswith("\U0001f534 RED FLAG: account number")
+    steps = reply.split("Nothing to import.")[1].split("**Next:**")[0]
+    assert steps.strip().startswith("\U0001f534 RED FLAG")                     # first of the step lines
+    assert reply.count("Already in the book (left out)") == 1
+    _assert_needs_attention(md, hist)
+
+
+def test_a_running_balance_mismatch_is_not_lost(monkeypatch, dirs, hist):
+    reply, md = _bank_screen(monkeypatch, dirs, opening=OPENING,
+                             edit=lambda t: t.replace(",140000.00", ",140001.00"))
+    assert "Running balance: 1 mismatch(es)" in reply
+    _assert_needs_attention(md, hist)
+
+
+def test_an_opening_gap_is_not_lost(monkeypatch, dirs, hist):
+    reply, md = _bank_screen(monkeypatch, dirs)                              # no opening balance in the book
+    assert "Opening balance gap detected" in reply
+    assert "\u26a0 unreconciled 100000.00" in reply and "before the statement's first date" in reply
+    assert "CLOSING BALANCE" not in reply
+    _assert_needs_attention(md, hist)
+
+
+@pytest.mark.parametrize("later", [False, True])
+def test_every_row_booked_and_nothing_wrong_stays_calm(monkeypatch, dirs, hist, later):
+    # later=True: an older statement run again while the book has later entries
+    reply, md = _bank_screen(monkeypatch, dirs, opening=OPENING, later=later)
+    assert "### Nothing to write" in md and "Needs your attention" not in md
+    assert "Running balance: OK" in reply                                    # the step lines are shown
+    for gone in ("\U0001f534", "unreconciled", "MISMATCH", "RED FLAG"):
+        assert gone not in reply, gone                                       # NEGATIVE
+    assert _last_record(hist)["result"] == "ok"
+
+
+def test_only_a_red_flag_line_turns_red_by_the_new_word():
+    lines = ["RED FLAG: made-up", "a **bold** line", "\u26a0 made-up", "reference flag made-up"]
+    assert P._steps_summary(lines) == ("\U0001f534 RED FLAG: made-up  \n\U0001f7e2 a bold line  \n"
+                                       "\U0001f7e1 \u26a0 made-up  \n\U0001f7e2 reference flag made-up")
+
+
+# the step lines of this run as printed before UI-63
+ONE_NEW_STEPS = "\n".join([
+    '## HDFC \u2192 GnuCash pipeline complete',
+    '',
+    '\U0001f7e2 Step 1 \u2014 HDFC: extracting statement to canonical CSV  ',
+    '\U0001f7e2 Running balance: OK (100000.00 \u2192 140000.00)  ',
+    "\U0001f7e1 Balance check \u2014 \u26a0 Opening balance gap detected (GnuCash before the statement=0.00, statement=100000.00, diff=100000.00). Dedup below will attempt to reconcile overlapping transactions; if it doesn't, this gap carries into the final verdict.  ",
+    '\U0001f7e2 Duplicate check \u2014 4 already in GnuCash (removed), 1 new (will be mapped)  ',
+    '\U0001f7e2 Already in the book (left out): 4 row(s)',
+    '- 2025-04-01 | 50000.00 | NEFT SALARY CREDIT-SYNCO',
+    '- 2025-04-02 | -2000.00 | UPI-GROCERY STORE-GROC@OKHDFC',
+    '- 2025-04-03 | -5000.00 | ACH D- BD-SYNTH MF-SIP0001',
+    '- 2025-04-04 | 500.00 | UPI-REFUND ORDER-SYNSHOP@OKHDFC  ',
+    '\U0001f7e2 Bank account: `Assets:HDFC Bank - SYN0001`  ',
+    '\U0001f7e2 Step 3 \u2014 GnuCash: mapping accounts from `book.gnucash`  ',
+    '\U0001f7e2 Step 3 result -- 1 statement row(s) mapped (1 to Suspense, 0 with no account)  ',
+    '\U0001f7e2 Contra check -- no cross-bank transfers in the final output  ',
+    '\U0001f7e1 \u26a0\ufe0f Opening gap detected (pre-existing, reported separately): the book opens at 0.00 but the statement at 100000.00 (difference -100000.00). The gate below checks the movements.  ',
+    '\U0001f7e2 Closing-balance gate -- PASS: The projected book balance equals the statement balance at every month end and at the end.  ',
+    "\U0001f7e2 Import this file into GnuCash: `out_bank_base.csv` (1 rows; bank as the base Account, so GnuCash's duplicate check compares against THIS bank).  ",
+    '\U0001f7e1 Step 6 result \u2014 final balance check: \u26a0 unreconciled 100000.00 \u2014 opening-balance adjustment or investigate. (Post-import book=40000.00, statement closing=140000.00, diff=100000.00.)',
+])
+
+
+def test_a_normal_reply_reads_as_before(tmp_path):                           # NEGATIVE
+    res = _bank_run(tmp_path, tmp_path / "out.csv", leave_out=1)
+    assert res.split("\n\n---\n\n")[0] == ONE_NEW_STEPS
 
 
 # ---- credit card ----------------------------------------------------------------------------
@@ -113,7 +216,9 @@ def test_a_card_run_with_everything_booked_says_so(tmp_path, monkeypatch):
     reply, rows, _c, out = _second_run(tmp_path, monkeypatch)
     assert rows == [] and not out.exists()
     assert reply.nothing_to_deliver is True and reply.withhold_primary is True
-    assert str(reply).startswith(NEW_LINE)
+    # the May statement waits for its payment, so the line says so
+    assert str(reply).startswith(NEW_LINE + " 1 statement(s) wait for their payment and are booked after it.")
+    assert "everything found" not in reply                                   # NEGATIVE
     assert "after: 0.00" in reply and "completed successfully" in reply
     assert out.with_name(out.stem + "_report.xlsx").is_file()
 
