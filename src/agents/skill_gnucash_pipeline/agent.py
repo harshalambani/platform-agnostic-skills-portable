@@ -1264,6 +1264,26 @@ def _reconcile_opening_balance(
     }
 
 
+def _steps_summary(log_lines: list[str]) -> str:
+    """The step lines of a reply, colour-coded: green = OK, amber = warning, red = error."""
+    _WARN_KEYS = ("mismatch", "gap detected", "skipped", "⚠", "warning")
+    _ERR_KEYS = ("❌", "error", "failed", "could not", "red flag")
+
+    formatted_lines = []
+    for line in log_lines:
+        # Strip markdown bold for cleaner one-line display
+        clean = line.replace("**", "")
+        low = clean.lower()
+        if any(k in low for k in _ERR_KEYS):
+            formatted_lines.append(f"🔴 {clean}")
+        elif any(k in low for k in _WARN_KEYS):
+            formatted_lines.append(f"🟡 {clean}")
+        else:
+            formatted_lines.append(f"🟢 {clean}")
+
+    return "  \n".join(formatted_lines)  # MD line break (two spaces + \n)
+
+
 def final_closing_balance_verdict(
     recon: dict,
     final_rows: list[dict],
@@ -2086,17 +2106,26 @@ def run(
 
                 # Edge case: all rows are duplicates
                 if total_duplicates > 0 and new_count == 0:
-                    return (
+                    # UI-63: no file on purpose, so the screen does not call this an error
+                    from agents.outputs import ReplyWithOutputs  # noqa: PLC0415
+                    # there is no final verdict on this path, so an opening gap is stated here
+                    if unresolved_opening_gap is not None and unresolved_opening_gap > 0.02:
+                        log_lines.append(
+                            f"⚠ unreconciled {unresolved_opening_gap:.2f} — every row of this statement is "
+                            f"in the book, but the book and the statement start from different balances; "
+                            f"check the book before the statement's first date.")
+                    return ReplyWithOutputs(
                         f"## {bank} → GnuCash pipeline — all transactions already in GnuCash\n\n"
                         f"Duplicate check — All {len(canonical_rows)} transaction(s) are already "
                         f"in your GnuCash book. Nothing to import.\n\n"
+                        f"{_steps_summary(log_lines)}\n\n"
                         f"---\n\n"
                         f"**Next:** If you expected new transactions, check that:\n"
                         f"1. Your GnuCash file is current\n"
                         f"2. Your bank statement covers the right period\n"
                         f"3. Transactions match by date + amount (GnuCash matching logic)"
-                        f"\n\n{withheld_block}"
-                    )
+                        f"\n\n{withheld_block}",
+                        withhold_primary=True, nothing_to_deliver=True)
 
                 # Rewrite canonical CSV with only new rows
                 if total_duplicates > 0:
@@ -2313,23 +2342,7 @@ def run(
             log_lines.append(
                 f"**Step 6 result** — final balance check: Could not verify closing balance: {e}")
 
-    # Color-code each log line: green = OK, amber = warning, red = error
-    _WARN_KEYS = ("mismatch", "gap detected", "skipped", "⚠", "warning")
-    _ERR_KEYS = ("❌", "error", "failed", "could not")
-
-    formatted_lines = []
-    for line in log_lines:
-        # Strip markdown bold for cleaner one-line display
-        clean = line.replace("**", "")
-        low = clean.lower()
-        if any(k in low for k in _ERR_KEYS):
-            formatted_lines.append(f"🔴 {clean}")
-        elif any(k in low for k in _WARN_KEYS):
-            formatted_lines.append(f"🟡 {clean}")
-        else:
-            formatted_lines.append(f"🟢 {clean}")
-
-    steps_summary = "  \n".join(formatted_lines)  # MD line break (two spaces + \n)
+    steps_summary = _steps_summary(log_lines)
     if _gate_blocked:
         return (
             f"## 🔴 {bank} → GnuCash pipeline: IMPORT BLOCKED (closing-balance gate)\n\n"

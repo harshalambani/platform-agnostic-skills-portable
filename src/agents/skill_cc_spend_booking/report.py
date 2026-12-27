@@ -101,6 +101,16 @@ class RunReport:
         return round(sum(p.amount for p, _r in self.unmatched_payments), 2)
 
     @property
+    def nothing_new(self) -> bool:
+        """UI-63: True only when no journal is ready BECAUSE the book already holds them all. Anything
+        that keeps the run open (held back, unmatched, withheld, tie-out off ...) makes this False, and
+        so does a run that found nothing booked at all."""
+        if self.ready or self.open_items:
+            return False
+        return (any(j.status == J.ST_BOOKED for j in self.journals)
+                or bool(self.prepaid_earlier and (self.statements_read or self.csv_ties)))
+
+    @property
     def open_items(self) -> bool:
         """True while anything stops the run from being called a success."""
         return bool(self.ai_stop or self.pool_failure or self.split_refused or self.issues or self.unmatched_payments or self.lines_unmatched or self.ambiguous
@@ -508,6 +518,11 @@ def tie_block(rep: RunReport) -> str:
 
 def build_message(rep: RunReport) -> str:
     parts = []
+    if rep.nothing_new:
+        first = "Nothing new to book: every journal that can be booked now is already in GnuCash."
+        if rep.awaiting:
+            first += f" {len(rep.awaiting)} statement(s) wait for their payment and are booked after it."
+        parts.append(first)
     for block in (email_clash_block(rep), pool_block(rep), held_block(rep), not_tied_block(rep), ai_stop_block(rep), red_flag_block(rep),
                   email_block(rep), prepay_block(rep), fee_block(rep), large_spend_block(rep), statement_block(rep),
                   emi_block(rep)):
