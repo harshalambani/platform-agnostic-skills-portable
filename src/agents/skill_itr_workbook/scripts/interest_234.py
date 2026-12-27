@@ -50,7 +50,7 @@ own.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 
 #: All three sections charge simple interest at 1% per month.
 RATE_PER_MONTH = 0.01
@@ -72,6 +72,171 @@ S234C_INSTALMENTS: tuple[tuple[str, int, int, float, float, int], ...] = (
     ("Q3 (by 15 Dec)", 12, 15, 0.75, 0.75, 3),
     ("Q4 (by 15 Mar)", 3, 15, 1.00, 1.00, 1),
 )
+
+#: A rules file may not ask for more than this rate a month.
+MAX_RATE_PER_MONTH = 0.05
+
+
+def pct_text(share: float) -> str:
+    """0.15 -> "15%", 0.125 -> "12.5%"."""
+    return f"{round(share * 100, 4):g}%"
+
+
+# ---------------------------------------------------------------------------
+# ITR-34: the rate, the instalment dates and the shares, as the rules file gives them
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class Terms:
+    """The advance-tax interest terms of one year. ``installments`` is four (month, day, share)
+    in the order of the financial year. The safe shares and the months charged stay as built in."""
+    rate: float
+    installments: tuple
+    source: str = ""
+
+    def due_date(self, i: int, fy_start_year: int) -> date:
+        month, day, _pct = self.installments[i]
+        from agents import fin_year  # noqa: PLC0415
+
+        first_month = fin_year.year_start(fy_start_year).month
+        return date(fy_start_year if month >= first_month else fy_start_year + 1, month, day)
+
+    def due_dates(self, fy_start_year: int) -> list:
+        return [self.due_date(i, fy_start_year) for i in range(4)]
+
+    def short(self, i: int) -> str:
+        """"15 Jun"."""
+        month, day, _pct = self.installments[i]
+        return f"{day} {date(2001, month, 1):%b}"
+
+    def long(self, i: int) -> str:
+        """"15 June"."""
+        month, day, _pct = self.installments[i]
+        return f"{day} {date(2001, month, 1):%B}"
+
+    def label(self, i: int) -> str:
+        return f"Q{i + 1} (by {self.short(i)})"
+
+    def pct(self, i: int) -> float:
+        return self.installments[i][2]
+
+    def safe_pct(self, i: int) -> float:
+        """The built-in safe share, never above the share the file asks for."""
+        _lbl, _m, _d, built_required, built_safe, _months = S234C_INSTALMENTS[i]
+        if built_safe < built_required:
+            return min(built_safe, self.pct(i))
+        return self.pct(i)
+
+    def instalments(self) -> tuple:
+        """The same shape as S234C_INSTALMENTS."""
+        return tuple(
+            (self.label(i), m, d, pct, self.safe_pct(i), S234C_INSTALMENTS[i][5])
+            for i, (m, d, pct) in enumerate(self.installments))
+
+    def window_index(self, d: date, fy_start_year: int) -> int:
+        """Which of the four s.234C windows a date falls in; 4 for after the last due date."""
+        for i, due in enumerate(self.due_dates(fy_start_year)):
+            if d <= due:
+                return i
+        return 4
+
+    def window_labels(self) -> tuple:
+        """"up to 15 Jun", "16 Jun to 15 Sep", ..."""
+        out = [f"up to {self.short(0)}"]
+        for i in range(1, 4):
+            after = self.due_date(i - 1, 2000) + timedelta(days=1)
+            out.append(f"{after.day} {after:%b} to {self.short(i)}")
+        return tuple(out)
+
+    def payment_window_parts(self) -> tuple:
+        """(the three mid-year windows, the last window) in words: ("1-15 Jun, Sep, Dec", "March").
+        A payment counts from the 1st of a due date's month to that date; the last window runs
+        from the 1st of its month to 31 March."""
+        firsts = self.installments[:3]
+        months = [f"{date(2001, m, 1):%b}" for m, _d, _p in firsts]
+        days = {d for _m, d, _p in firsts}
+        if len(days) == 1:
+            mid = f"1-{days.pop()} " + ", ".join(months)
+        else:
+            mid = ", ".join(f"1-{d} {name}" for (_m, d, _p), name in zip(firsts, months))
+        last_month = self.installments[3][0]
+        last = "March" if last_month == 3 else f"1 {date(2001, last_month, 1):%b} to 31 Mar"
+        return mid, last
+
+    @property
+    def differs(self) -> bool:
+        return self.rate != BUILTIN_TERMS.rate or self.installments != BUILTIN_TERMS.installments
+
+    def note(self) -> str:
+        """One line saying the file's terms are in use; "" when they are the built-in ones."""
+        if not self.differs:
+            return ""
+        parts = ", ".join(f"{pct_text(self.pct(i))} by {self.short(i)}" for i in range(4))
+        return (f"Interest terms from {self.source or 'the tax rules file'}: "
+                f"rate {pct_text(self.rate)} a month; instalments {parts}.")
+
+
+BUILTIN_TERMS = Terms(RATE_PER_MONTH, tuple((m, d, req) for _l, m, d, req, _s, _n in S234C_INSTALMENTS))
+
+
+def _is_number(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def terms_from_rules(rules) -> Terms:
+    """The terms of ``rules.common.interest_234``. No rules, or a missing key: the built-in
+    values. A value that cannot be right raises RulesError naming the file and the key."""
+    if rules is None:
+        return BUILTIN_TERMS
+    from rules import RulesError  # noqa: PLC0415 -- keeps this module free of the yaml import
+
+    source = getattr(rules, "source", "") or "the tax rules file"
+
+    def bad(key: str, why: str):
+        return RulesError(f"{source}: interest_234{key} {why}")
+
+    block = (getattr(rules, "common", None) or {}).get("interest_234")
+    if block is None:
+        return BUILTIN_TERMS
+    if not isinstance(block, dict):
+        raise bad("", "must hold rate_per_month and c_installments.")
+
+    rate = block.get("rate_per_month")
+    if rate is None:
+        rate = BUILTIN_TERMS.rate
+    elif not _is_number(rate) or not 0 < rate <= MAX_RATE_PER_MONTH:
+        raise bad(".rate_per_month", f"is {rate!r}; it must be a number above 0 and at most {MAX_RATE_PER_MONTH}.")
+
+    rows = block.get("c_installments")
+    if rows is None:
+        return Terms(float(rate), BUILTIN_TERMS.installments, getattr(rules, "source", ""))
+    key = ".c_installments"
+    if not isinstance(rows, list) or len(rows) != 4:
+        raise bad(key, "must list exactly four instalments.")
+    out: list = []
+    for n, row in enumerate(rows, start=1):
+        row = row if isinstance(row, dict) else {}
+        due, pct = row.get("due"), row.get("pct")
+        parts = due.split("-") if isinstance(due, str) else []
+        try:
+            if len(parts) != 2 or not all(len(x) == 2 and x.isdigit() for x in parts):
+                raise ValueError(due)
+            month, day = int(parts[0]), int(parts[1])
+            date(2001, month, day)          # a year without 29 February
+        except ValueError:
+            raise bad(key, f"instalment {n}: due is {due!r}; it must be a date written \"MM-DD\".") from None
+        if not _is_number(pct) or not 0 <= pct <= 1:
+            raise bad(key, f"instalment {n}: pct is {pct!r}; it must be a number from 0 to 1.")
+        if out:
+            last_month, last_day, last_pct = out[-1]
+            if ((month - 4) % 12, day) <= ((last_month - 4) % 12, last_day):
+                raise bad(key, f"instalment {n}: the dates must rise in the order of the year (April to March).")
+            if pct <= last_pct:
+                raise bad(key, f"instalment {n}: the shares must rise from one instalment to the next.")
+        out.append((month, day, float(pct)))
+    if out[-1][2] != 1.0:
+        raise bad(key, "the last instalment's pct must be 1.00.")
+    return Terms(float(rate), tuple(out), getattr(rules, "source", ""))
 
 
 def round_down_100(amount: float) -> float:
@@ -159,7 +324,7 @@ class Interest234:
 
 def compute_234a(
     tax_on_total_income: float, prepaid_taxes: float,
-    due_date: date, filing_date: date,
+    due_date: date, filing_date: date, terms: "Terms | None" = None,
 ) -> Interest234A:
     """s.234A. `prepaid_taxes` is everything already paid or credited --
     advance tax, TDS, TCS and reliefs -- since 234A, unlike 234B, is charged
@@ -170,13 +335,13 @@ def compute_234a(
     result.applicable = True
     result.months = months_between(due_date, filing_date)
     result.base = round_down_100(tax_on_total_income - prepaid_taxes)
-    result.amount = result.base * RATE_PER_MONTH * result.months
+    result.amount = result.base * (terms or BUILTIN_TERMS).rate * result.months
     return result
 
 
 def compute_234b(
     assessed_tax: float, advance_tax_paid: float,
-    ay_start: date, determination_date: date,
+    ay_start: date, determination_date: date, terms: "Terms | None" = None,
 ) -> Interest234B:
     """s.234B. `assessed_tax` must already be net of TDS/TCS/reliefs but NOT
     net of advance tax -- the 90% test and the interest base are defined
@@ -190,7 +355,7 @@ def compute_234b(
     result.applicable = True
     result.months = months_between(ay_start, determination_date)
     result.base = round_down_100(assessed_tax - advance_tax_paid)
-    result.amount = result.base * RATE_PER_MONTH * result.months
+    result.amount = result.base * (terms or BUILTIN_TERMS).rate * result.months
     return result
 
 
@@ -198,6 +363,7 @@ def compute_234c(
     tax_due_on_returned_income: float,
     cumulative_advance_tax: list[float],
     unforeseeable_by_quarter: list[float] | None = None,
+    terms: "Terms | None" = None,
 ) -> Interest234C:
     """s.234C.
 
@@ -218,8 +384,9 @@ def compute_234c(
     if unforeseeable_by_quarter is None:
         unforeseeable_by_quarter = [0.0] * len(S234C_INSTALMENTS)
 
+    terms = terms or BUILTIN_TERMS
     result = Interest234C()
-    for i, (label, _m, _d, required_pct, safe_pct, months) in enumerate(S234C_INSTALMENTS):
+    for i, (label, _m, _d, required_pct, safe_pct, months) in enumerate(terms.instalments()):
         paid = cumulative_advance_tax[i] if i < len(cumulative_advance_tax) else 0.0
         excluded = unforeseeable_by_quarter[i] if i < len(unforeseeable_by_quarter) else 0.0
         considered = max(0.0, tax_due_on_returned_income - excluded)
@@ -236,7 +403,7 @@ def compute_234c(
             inst.relieved = True
         else:
             inst.shortfall = round_down_100(inst.required_amount - paid)
-            inst.amount = inst.shortfall * RATE_PER_MONTH * months
+            inst.amount = inst.shortfall * terms.rate * months
         result.instalments.append(inst)
 
     result.amount = sum(i.amount for i in result.instalments)
@@ -362,6 +529,7 @@ def compute_all(
     filing_date: date | None = None,
     unforeseeable_by_quarter: list[float] | None = None,
     tds_credit: TdsCreditBasis | None = None,
+    terms: "Terms | None" = None,
 ) -> Interest234:
     """Compute all three charges for an income year.
 
@@ -382,10 +550,10 @@ def compute_all(
 
     result = Interest234(filing_date_assumed=assumed, tds_credit=tds_credit)
     result.s234a = compute_234a(
-        tax_on_total_income, tds_tcs_and_reliefs + advance_tax_paid, due_date, filing_date,
+        tax_on_total_income, tds_tcs_and_reliefs + advance_tax_paid, due_date, filing_date, terms,
     )
-    result.s234b = compute_234b(assessed_tax, advance_tax_paid, ay_start, filing_date)
-    result.s234c = compute_234c(assessed_tax, cumulative_advance_tax, unforeseeable_by_quarter)
+    result.s234b = compute_234b(assessed_tax, advance_tax_paid, ay_start, filing_date, terms)
+    result.s234c = compute_234c(assessed_tax, cumulative_advance_tax, unforeseeable_by_quarter, terms)
     result.total = result.s234a.amount + result.s234b.amount + result.s234c.amount
 
     if tds_credit is not None:

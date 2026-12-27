@@ -684,13 +684,84 @@ def _handle_delete(name: str):
     return f"Archived to `{dest}` (not permanently deleted).", gr.update(choices=_estimate_choices())
 
 
+def _terms_for(fy: str):
+    """ITR-34: the interest terms of the year's rules file (the user's own folder first). A year
+    with no rules file has the built-in ones; an impossible value raises rules.RulesError."""
+    _paths.ensure_scripts("skill_itr_workbook")
+    import interest_234  # noqa: PLC0415
+    import rules as rules_engine  # noqa: PLC0415
+    try:
+        rules = rules_engine.load_rules(
+            [_config_mod.data_root_dir() / "itr" / "rules", rules_engine.canonical_rules_dir()], fy)
+    except rules_engine.RulesError:
+        return interest_234.BUILTIN_TERMS
+    return interest_234.terms_from_rules(rules)
+
+
+def _paid_intro_md(terms=None) -> str:
+    """The text above the paid list. With no terms (before the tab is opened) it names no date."""
+    if terms is None:
+        outside = "the instalment windows"
+    else:
+        mid, last = terms.payment_window_parts()
+        outside = f"{mid} or {last}"
+    return (
+        "### Advance tax paid (shared list for this entity and year)\n"
+        "Every estimate for this entity and year reads this one list. It changes only when you press "
+        "**Save manual payments**, **Save ticks** or **Fill from book** -- never on Load, Save estimate or Compute. "
+        "Book advance tax to the account tagged advance tax and self-assessment tax to the account tagged "
+        f"self-assessment. Advance-tax payments dated outside {outside} are held until "
+        "you tick them in the Held box."
+    )
+
+
+def _held_info(terms=None) -> str:
+    if terms is None:
+        outside = "the instalment windows"
+    else:
+        mid, last = terms.payment_window_parts()
+        outside = f"{mid} and {last}"
+    return (
+        f"Payments booked to the advance-tax account on a date outside {outside} "
+        "are not counted until ticked here (they may be last year's self-assessment tax). Tick the ones "
+        "that are advance tax, then Save ticks."
+    )
+
+
+def _handle_year_texts(fy: str):
+    """ITR-34: the dates named on the screen follow the picked year's rules file."""
+    try:
+        terms = _terms_for((fy or "").strip())
+    except Exception as e:  # an impossible value: say which, and name no date
+        return f"**{e}**", gr.update(info=_held_info())
+    return _paid_intro_md(terms), gr.update(info=_held_info(terms))
+
+
+_OLD_MARKS_NOTE = (
+    "**The instalment dates in the tax rules file changed after the last Fill from book. The held marks "
+    "in the paid list are from before: press Fill from book.**"
+)
+
+
+def _old_marks_note(entity_name: str, fy: str, lines: list) -> str:
+    """ITR-34: the line saying the held marks are out of date, or "". A rules file that cannot be
+    used says so elsewhere (year texts, Compute, Fill from book)."""
+    try:
+        terms = _terms_for(fy)
+        old = _paid_mod().marks_are_old(entity_name, fy, lines, terms,
+                                        data_root=str(_config_mod.data_root_dir()))
+    except Exception:  # noqa: BLE001 - showing the list never fails on this
+        return ""
+    return _OLD_MARKS_NOTE if old else ""
+
+
 def _next_instalment_md(estimate) -> str:
     """The next instalment for both regimes, or a plain line when none is left."""
     parts = []
     for label, reg in (("New regime", estimate.new_regime), ("Old regime", estimate.old_regime)):
         nxt = reg.next_due_instalment
         if nxt["none_left"]:
-            parts.append(f"- {label}: no instalment left -- the last one fell due on 15 March.")
+            parts.append(f"- {label}: no instalment left -- the last one fell due on {estimate.terms.long(3)}.")
         else:
             parts.append(
                 f"- {label}: **{nxt['label']}**, due {nxt['due_date'].strftime('%d %b %Y')}; "
@@ -789,6 +860,8 @@ def _handle_compute(*values):
 
     try:
         estimate = adv.build_estimate(input_data, rules)
+    except rules_engine.RulesError as e:
+        return f"Error: {e}", gr.update(interactive=False, value=None), ""
     except Exception as e:
         return f"Error computing estimate: {e}", gr.update(interactive=False, value=None), ""
 
@@ -817,6 +890,8 @@ def _handle_compute(*values):
         "### Done\n",
         f"**New regime tax liability:** {estimate.new_regime.tax_liability:,.2f}",
         f"**Old regime tax liability:** {estimate.old_regime.tax_liability:,.2f}",
+        *([estimate.terms.note()] if estimate.terms.note() else []),
+        *filter(None, [_old_marks_note(input_data.entity_name, input_data.fy, all_lines)]),
         *([f"**Method:** last year's full year, scaled by {input_data.growth_summary()}. The TDS to date is "
            "not used; the full-year TDS below replaces it."] if input_data.method == "last_year" else []),
         f"**Full-year TDS taken off:** {estimate.tds_full_year:,.2f}",
@@ -902,6 +977,9 @@ _PAID_UNCHANGED = (gr.update(), gr.update(), gr.update())
 
 def _paid_outputs(entity_name: str, fy: str, lines: list, note: str = ""):
     md = _paid_view_md(entity_name, fy, lines)
+    old_marks = _old_marks_note(entity_name, fy, lines)
+    if old_marks:
+        md = old_marks + "\n\n" + md
     return (
         md + ("\n\n" + note if note else ""),
         _format_manual_lines(lines),
@@ -1025,7 +1103,8 @@ def _handle_save_ticks(entity_name: str, fy: str, ticked, loaded=None):
     note = f"Ticks saved: {n} held payment(s) now count as advance tax."
     if ignored:
         note += f" {len(ignored)} ticked box(es) no longer match a held payment and were ignored."
-    return _paid_view_md(entity_name, fy, lines) + "\n\n" + note, gr.update(), gr.update()
+    md = _paid_outputs(entity_name, fy, lines, note)[0]
+    return md, gr.update(), gr.update()
 
 
 def _oneoff_mod():
@@ -1216,6 +1295,7 @@ def _handle_fill_from_book(entity_name: str, fy: str):
         as_of, why = _book_as_of(fy)
         if as_of is None:
             return (why, *no_change)
+        terms = _terms_for(fy)        # a rules file with an impossible value stops here
         # Exact year only: resolve_for_ui returns "" rather than another year's book.
         book_path = _entity_book.resolve_for_ui(entity_key, fy)
         if not book_path:
@@ -1227,7 +1307,7 @@ def _handle_fill_from_book(entity_name: str, fy: str):
         book = pg.parse_book(book_path)
         _tree, result = _tree_and_mapping(entity_key, book, as_of, keep_zero=True)
         book_lines = sch.build_advance_tax_payments(result.resolved, book, fy)
-        fill = paid.fill_from_book(entity_name, fy, book_lines, data_root=root)
+        fill = paid.fill_from_book(entity_name, fy, book_lines, data_root=root, terms=terms)
         lines = paid.load_paid(entity_name, fy, data_root=root)
     except Exception as e:
         return (f"Error filling from book: {e}", *no_change)
@@ -1239,9 +1319,12 @@ def _handle_fill_from_book(entity_name: str, fy: str):
     )
     if not book_lines:
         note += " The book has no dated advance-tax entry for this year."
+    if terms.note():
+        note += f" {terms.note()}"
     if fill.held:
+        mid, last = terms.payment_window_parts()
         note += (
-            f" {len(fill.held)} payment(s) are outside an instalment window (1-15 Jun, Sep, Dec, or March) "
+            f" {len(fill.held)} payment(s) are outside an instalment window ({mid}, or {last}) "
             "and are held, not counted: tick the ones that are advance tax in the Held box and press "
             "Save ticks."
             + (f" {fill.kept_ticks} earlier tick(s) kept." if fill.kept_ticks else "")
@@ -1763,14 +1846,10 @@ def render(container_tab=None) -> None:
         interactive=True,
     )
 
-    gr.Markdown(
-        "### Advance tax paid (shared list for this entity and year)\n"
-        "Every estimate for this entity and year reads this one list. It changes only when you press "
-        "**Save manual payments**, **Save ticks** or **Fill from book** -- never on Load, Save estimate or Compute. "
-        "Book advance tax to the account tagged advance tax and self-assessment tax to the account tagged "
-        "self-assessment. Advance-tax payments dated outside 1-15 Jun, Sep, Dec or March are held until "
-        "you tick them in the Held box."
-    )
+    # ITR-34: the text names the dates of the picked year's rules file; with a container tab it is
+    # filled when the tab is first selected, so building the UI does not import the estimator.
+    paid_intro_md = gr.Markdown(
+        _handle_year_texts(fy.value)[0] if container_tab is None else _paid_intro_md())
     paid_view_md = gr.Markdown()
     advance_tax_paid_text = gr.Textbox(
         label="Manual payments (one 'YYYY-MM-DD = amount' per line; a minus amount is a refund or reversal)",
@@ -1782,10 +1861,8 @@ def render(container_tab=None) -> None:
         save_paid_btn = gr.Button("Save manual payments")
     held_cb = gr.CheckboxGroup(
         label="Held (outside an instalment window)", choices=[], value=[], visible=False,
-        info="Payments booked to the advance-tax account on a date outside 1-15 Jun, Sep, Dec and March "
-        "are not counted until ticked here (they may be last year's self-assessment tax). Tick the ones "
-        "that are advance tax, then Save ticks.",
         interactive=True,
+        info=(_handle_year_texts(fy.value)[1]["info"] if container_tab is None else _held_info()),
     )
     save_ticks_btn = gr.Button("Save ticks")
 
@@ -1886,7 +1963,8 @@ def render(container_tab=None) -> None:
     ).then(
         fn=_handle_show_paid_if_loaded, inputs=[entity_name, fy],
         outputs=[paid_view_md, advance_tax_paid_text, paid_loaded_state],
-    ).then(fn=_handle_held_boxes, inputs=[entity_name, fy, paid_loaded_state], outputs=[held_cb])
+    ).then(fn=_handle_held_boxes, inputs=[entity_name, fy, paid_loaded_state], outputs=[held_cb]
+    ).then(fn=_handle_year_texts, inputs=[fy], outputs=[paid_intro_md, held_cb])
 
     save_btn.click(fn=_handle_save, inputs=[save_name, *form_components], outputs=[status_md])
     delete_btn.click(fn=_handle_delete, inputs=[estimate_dd], outputs=[status_md, estimate_dd])
@@ -1950,3 +2028,7 @@ def render(container_tab=None) -> None:
     for _ev in fy.year_events:
         _ev.then(fn=_handle_refresh_paid, inputs=[entity_name, fy, paid_loaded_state], outputs=paid_outputs
                  ).then(fn=_handle_held_boxes, inputs=held_in, outputs=held_out)
+        _ev.then(fn=_handle_year_texts, inputs=[fy], outputs=[paid_intro_md, held_cb])
+    # ITR-34: the same when the tab is opened.
+    if container_tab is not None:
+        container_tab.select(fn=_handle_year_texts, inputs=[fy], outputs=[paid_intro_md, held_cb])

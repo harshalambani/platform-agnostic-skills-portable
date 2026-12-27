@@ -1062,13 +1062,8 @@ class TaxesPaidSchedule:
 _TIE_OUT_TOLERANCE = 1.0   # rupee-rounding tolerance between book and 26AS TDS totals
 
 
-#: The four s.234C instalment windows, as "up to <due date>" labels used in warnings.
-_ADV_WINDOW_LABELS = ("up to 15 Jun", "16 Jun to 15 Sep", "16 Sep to 15 Dec", "16 Dec to 15 Mar")
-_ADV_DUE_LABELS = ("15 Jun", "15 Sep", "15 Dec", "15 Mar")
-
-
 def advance_tax_window_nets(
-    resolved: dict, book: Book | None, year_key: str | None, confirmed: list | None = None,
+    resolved: dict, book: Book | None, year_key: str | None, confirmed: list | None = None, terms=None,
 ) -> list[float] | None:
     """The SIGNED net of the advance-tax entries in each of the four s.234C
     windows (<=15 Jun, 16 Jun-15 Sep, 16 Sep-15 Dec, 16 Dec-15 Mar), or None
@@ -1090,13 +1085,14 @@ def advance_tax_window_nets(
     fy_start_year = fy_window(year_key)[0].year
     nets = [0.0] * 5
     # ITR-33: a payment outside an instalment window is held, and counts only once confirmed.
-    for d, amount in split_advance_tax_payments(resolved, book, year_key, confirmed).counted:
-        nets[quarters_engine.bucket_index(d, fy_start_year)] += amount
+    terms = terms or interest_234.BUILTIN_TERMS
+    for d, amount in split_advance_tax_payments(resolved, book, year_key, confirmed, terms).counted:
+        nets[terms.window_index(d, fy_start_year)] += amount
     return [round(x, 2) for x in nets[:4]]
 
 
 def build_advance_tax_cumulative(
-    resolved: dict, book: Book | None, year_key: str | None, confirmed: list | None = None,
+    resolved: dict, book: Book | None, year_key: str | None, confirmed: list | None = None, terms=None,
 ) -> tuple[list[float], bool]:
     """Cumulative advance tax as at each of the four s.234C instalment due
     dates, from the TAXPAID_ADV accounts' own posting dates.
@@ -1112,7 +1108,7 @@ def build_advance_tax_cumulative(
     as "nothing was paid on time". "Dated posting" means any of the four
     windows has a non-zero net.
     """
-    nets = advance_tax_window_nets(resolved, book, year_key, confirmed)
+    nets = advance_tax_window_nets(resolved, book, year_key, confirmed, terms)
     if nets is None:
         return [0.0] * 4, False
     running = 0.0
@@ -1123,7 +1119,7 @@ def build_advance_tax_cumulative(
     return cumulative, any(n != 0 for n in nets)
 
 
-def advance_tax_credit_warnings(nets: list[float] | None) -> list[str]:
+def advance_tax_credit_warnings(nets: list[float] | None, terms=None) -> list[str]:
     """One warning for each of the four windows whose advance-tax entries net
     to a credit (a refund, a reversal or a correction). Empty when none does.
     The warning names the window, says paid-by is lower from that instalment
@@ -1137,11 +1133,11 @@ def advance_tax_credit_warnings(nets: list[float] | None) -> list[str]:
     for i, n in enumerate(nets[:4]):
         running += n
         if running < -0.005:
-            shown_zero.append(_ADV_DUE_LABELS[i])
+            shown_zero.append((terms or interest_234.BUILTIN_TERMS).short(i))
     for i, n in enumerate(nets[:4]):
         if n < -0.005:
             msg = (
-                f"Advance-tax entries {_ADV_WINDOW_LABELS[i]} net to a credit of Rs {-n:,.2f} "
+                f"Advance-tax entries {(terms or interest_234.BUILTIN_TERMS).window_labels()[i]} net to a credit of Rs {-n:,.2f} "
                 "(a refund, a reversal or a correction). The amount paid by that instalment, "
                 "and by every later one, is lower by it."
             )
@@ -1236,7 +1232,7 @@ class AdvanceSplit:
 
 
 def split_advance_tax_payments(
-    resolved: dict, book: Book | None, year_key: str | None, confirmed: list | None = None,
+    resolved: dict, book: Book | None, year_key: str | None, confirmed: list | None = None, terms=None,
 ) -> AdvanceSplit:
     """Every dated advance-tax posting of the year, sorted into counted, held and confirmed-held.
 
@@ -1249,7 +1245,7 @@ def split_advance_tax_payments(
     fy_start_year = fy_window(year_key)[0].year
     free = [(d, round(float(a), 2)) for d, a in (confirmed or [])]
     for d, amount, path in _advance_tax_lines(resolved, book, year_key):
-        if iw.in_instalment_window(d, fy_start_year):
+        if iw.in_instalment_window(d, fy_start_year, terms):
             out.counted.append((d, amount))
             continue
         hit = next((c for c in free if c[0] == d and abs(c[1] - amount) <= 0.005), None)
@@ -1291,7 +1287,8 @@ def build_taxes_paid(
 ) -> TaxesPaidSchedule:
     # ITR-33: advance tax posted outside an instalment window is held (not credited) until it is
     # confirmed; `confirmed_advance` is the (date, amount) pairs ticked in the saved paid list.
-    adv_split = split_advance_tax_payments(resolved, book, year_key, confirmed_advance)
+    terms = interest_234.terms_from_rules(rules)
+    adv_split = split_advance_tax_payments(resolved, book, year_key, confirmed_advance, terms)
     held_amount = round(sum(a for _d, a, _p in adv_split.held), 2)
     adv_signed = round(_signed_paid_tag(resolved, node_by_guid, "TAXPAID_ADV") - held_amount, 2)
     adv = max(0.0, adv_signed)
@@ -1411,8 +1408,8 @@ def build_taxes_paid(
                 f"WARNING: the book has salary TDS of Rs {tds_sal:,.2f} but 26AS shows no s.192 salary TDS "
                 "behind it. If this is really another kind of TDS (for example s.194T), it is mis-tagged.")
 
-    adv_cumulative, adv_dated = build_advance_tax_cumulative(resolved, book, year_key, confirmed_advance)
-    adv_nets = advance_tax_window_nets(resolved, book, year_key, confirmed_advance)
+    adv_cumulative, adv_dated = build_advance_tax_cumulative(resolved, book, year_key, confirmed_advance, terms)
+    adv_nets = advance_tax_window_nets(resolved, book, year_key, confirmed_advance, terms)
 
     return TaxesPaidSchedule(
         advance_tax=adv, self_assessment_tax=sat, tds_salary=tds_sal,
@@ -1504,7 +1501,7 @@ def resolve_due_date(
 
 
 def cg_proviso_exclusions(
-    capital_gains: "CapitalGainsSchedule", cg_tax: float, year_key: str,
+    capital_gains: "CapitalGainsSchedule", cg_tax: float, year_key: str, terms=None,
 ) -> tuple[list[float], bool]:
     """Per-instalment s.234C first-proviso exclusion, derived from the lots'
     ACTUAL sale dates rather than assumed.
@@ -1531,10 +1528,7 @@ def cg_proviso_exclusions(
         return zero, False         # cannot date the gains -- no relief, flagged
 
     fy_start = int(year_key[:4])
-    due_dates = [
-        date(fy_start, 6, 15), date(fy_start, 9, 15),
-        date(fy_start, 12, 15), date(fy_start + 1, 3, 15),
-    ]
+    due_dates = (terms or interest_234.BUILTIN_TERMS).due_dates(fy_start)
     total = sum(r.taxable_gain for r in rows)
     if total <= 0:
         return zero, True          # net loss -- no special-rate tax to defer
@@ -1560,6 +1554,7 @@ class Interest234Schedule:
                                      # to the due-date label; never an input to the date.
     due_class: str = ""              # the return due-date class the date came from (the one
                                      # actually used, after any rules-file fallback)
+    terms: object = None             # interest_234.Terms the charges were computed with
 
 
 def build_interest_234(
@@ -1587,6 +1582,7 @@ def build_interest_234(
     """
     if year_key is None:
         return Interest234Schedule()
+    terms = interest_234.terms_from_rules(rules)
 
     if due_date:
         due, used_class = due_date, ""
@@ -1636,7 +1632,7 @@ def build_interest_234(
     cg_tax = computation.tax_block.tax_on_special_rate_income or 0.0
     cg_dated = True
     if capital_gains is not None:
-        unforeseeable, cg_dated = cg_proviso_exclusions(capital_gains, cg_tax, year_key)
+        unforeseeable, cg_dated = cg_proviso_exclusions(capital_gains, cg_tax, year_key, terms)
     else:
         unforeseeable = [0.0] * 4
         cg_dated = cg_tax <= 0
@@ -1647,11 +1643,13 @@ def build_interest_234(
         advance_tax_paid=taxes_paid.advance_tax,
         cumulative_advance_tax=taxes_paid.advance_tax_cumulative,
         year_key=year_key, due_date=due, filing_date=filing_date,
-        unforeseeable_by_quarter=unforeseeable, tds_credit=credit,
+        unforeseeable_by_quarter=unforeseeable, tds_credit=credit, terms=terms,
     )
 
     warnings = list(result.warnings)
-    warnings.extend(advance_tax_credit_warnings(taxes_paid.advance_tax_window_nets))
+    if terms.note():
+        warnings.insert(0, terms.note())
+    warnings.extend(advance_tax_credit_warnings(taxes_paid.advance_tax_window_nets, terms))
     warnings.extend(advance_tax_year_credit_warning(taxes_paid.advance_tax_year_credit))
     if not taxes_paid.advance_tax_dates_available and taxes_paid.advance_tax > 0:
         warnings.append(
@@ -1688,7 +1686,7 @@ def build_interest_234(
     return Interest234Schedule(
         result=result, total=result.total, due_date=due,
         filing_date=filing_date, warnings=warnings, computed=True,
-        due_date_reason=reason, due_class=used_class,
+        due_date_reason=reason, due_class=used_class, terms=terms,
     )
 
 

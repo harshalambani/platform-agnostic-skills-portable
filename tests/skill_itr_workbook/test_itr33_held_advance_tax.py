@@ -161,7 +161,7 @@ def test_with_no_off_window_payment_everything_equals_the_old_rule(tmp_path, mon
     """The old code counted every dated payment. With only in-window payments the new code gives
     exactly that: switch the window rule off (everything in) and compare the whole schedule."""
     new = _taxes(tmp_path, IN_WINDOW, [("2024-07-15", 2500.0), ("2025-03-31", 1500.0)], name="eq1")[0]
-    monkeypatch.setattr(iw, "in_instalment_window", lambda d, y: True)
+    monkeypatch.setattr(iw, "in_instalment_window", lambda d, y, terms=None: True)
     old = _taxes(tmp_path, IN_WINDOW, [("2024-07-15", 2500.0), ("2025-03-31", 1500.0)], name="eq2")[0]
     assert dataclasses.asdict(new) == dataclasses.asdict(old)
     assert _figures(new) == _figures(old)
