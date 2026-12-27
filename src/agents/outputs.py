@@ -16,9 +16,10 @@ class ReplyWithOutputs(str):
     extra_outputs: tuple
     withhold_primary: bool
     nothing_to_deliver: bool
+    held_back: bool
 
     def __new__(cls, text: str, extra_outputs=(), withhold_primary: bool = False,
-                nothing_to_deliver: bool = False):
+                nothing_to_deliver: bool = False, held_back: bool = False):
         obj = super().__new__(cls, text)
         obj.extra_outputs = tuple(extra_outputs)
         # TDS-15: True -> the UI must NOT offer the skill's main output file
@@ -27,6 +28,9 @@ class ReplyWithOutputs(str):
         # UI-62: True -> the run ended well and had nothing to put into its main
         # file, so the UI says so in place of "no output file was produced".
         obj.nothing_to_deliver = bool(nothing_to_deliver)
+        # UI-64: True -> the run wrote no main file because something must be settled
+        # first (reported in `text`); the UI says so in place of an error.
+        obj.held_back = bool(held_back)
         return obj
 
 

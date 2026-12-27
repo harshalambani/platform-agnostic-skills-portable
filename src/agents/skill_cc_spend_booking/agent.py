@@ -890,4 +890,5 @@ def run(pdf_dir: str, entity_key: str, gnucash_path: str, output_path: str, peri
     msg = build_message(rep)
     msg += "\n\nTiming: " + ", ".join(_marks)
     return ReplyWithOutputs(msg, [extra_output("workbook", rep.output_xlsx, "Journals, payments, fees, EMI rows, CCP tie-out")],
-                            withhold_primary=not ready, nothing_to_deliver=rep.nothing_new)
+                            withhold_primary=not ready, nothing_to_deliver=rep.nothing_new,
+                            held_back=not ready and not rep.nothing_new)
