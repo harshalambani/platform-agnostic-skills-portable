@@ -357,6 +357,7 @@ import gradio.component_meta as meta
 with gr.Blocks() as blocks:
     box = gr.Textbox()
 print("RESULT " + json.dumps({
+    "version": gr.__version__,
     "applied": applied,
     "function": meta.create_or_modify_pyi.__name__,
     "box": type(box).__name__,
@@ -373,6 +374,36 @@ def _stub_state() -> dict:
             for p in folder.rglob("*.pyi")}
 
 
+STOCK_STEP = {"applied": False, "function": "create_or_modify_pyi"}
+SKIPPED_STEP = {"applied": True, "function": "_no_stub_file"}
+
+
+def _expected_step(version, env=None) -> dict:
+    """What the start has to do with the installed gradio.
+
+    DEP-17: the weekly compatibility check installs the loose pins, so it can
+    meet a gradio nobody has tried yet. There, and only there, the stock step is
+    the right answer for such a version. Everywhere else an untried version
+    fails the test, so a new gradio is tried before it reaches the lock file.
+    """
+    env = os.environ if env is None else env
+    if env.get("PA_COMPAT_LOOSE_PINS") == "1" and version not in sf.TESTED_GRADIO:
+        return STOCK_STEP
+    return SKIPPED_STEP
+
+
+@pytest.mark.parametrize("env", [{}, {"PA_COMPAT_LOOSE_PINS": "0"}, {"PA_COMPAT_LOOSE_PINS": ""}])
+def test_an_untried_gradio_still_fails_outside_the_weekly_check(env):  # NEGATIVE
+    assert _expected_step("9.9.9", env) == SKIPPED_STEP
+
+
+def test_the_weekly_check_accepts_the_stock_step_for_an_untried_gradio_only():  # NEGATIVE
+    weekly = {"PA_COMPAT_LOOSE_PINS": "1"}
+    assert _expected_step("9.9.9", weekly) == STOCK_STEP
+    for version in sf.TESTED_GRADIO:
+        assert _expected_step(version, weekly) == SKIPPED_STEP
+
+
 def test_real_gradio_imports_and_writes_no_stub_file():
     before = _stub_state()
     env = dict(os.environ, PYTHONPATH=str(ROOT), PYTHONDONTWRITEBYTECODE="1")
@@ -381,11 +412,11 @@ def test_real_gradio_imports_and_writes_no_stub_file():
                             errors="replace", timeout=600)
     assert result.returncode == 0, result.stderr
     line = next(x for x in result.stdout.splitlines() if x.startswith("RESULT "))
-    assert json.loads(line[7:]) == {
-        "applied": True, "function": "_no_stub_file",
-        "box": "Textbox", "blocks": "Blocks",
-    }
-    assert _stub_state() == before
+    found = json.loads(line[7:])
+    expected = _expected_step(found.pop("version"))
+    assert found == {**expected, "box": "Textbox", "blocks": "Blocks"}
+    if expected["applied"]:  # the stock step may write its files
+        assert _stub_state() == before
 
 
 def test_source_order_in_webui():
