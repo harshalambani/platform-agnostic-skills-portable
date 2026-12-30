@@ -118,24 +118,14 @@ def test_ignored_ids_are_passed_to_the_audit_and_comments_are_skipped(tmp_path):
     assert "reachable" not in args
 
 
-# DEP-12: the only reviewed entries are the four orjson advisories that have no fixed
-# release. Anything else in the file, or these ids once the lock moves past the last
-# affected orjson, fails here.
+# DEP-18: orjson left the lock with Gradio 6.34.0, and its four reviewed advisories (DEP-12)
+# left the ignore list with it. Every orjson release so far is affected, so it must not
+# come back unnoticed.
 DEP12_ORJSON_IDS = ["PYSEC-2026-4403", "PYSEC-2026-4404", "PYSEC-2026-4405", "PYSEC-2026-4406"]
-DEP12_LAST_AFFECTED_ORJSON = (3, 13, 0)
 
 
-def _orjson_version(lock_text: str) -> tuple:
-    for line in lock_text.splitlines():
-        if line.startswith("orjson=="):
-            ver = line.split("==", 1)[1].split()[0].rstrip("\\").strip()
-            return tuple(int(x) for x in ver.split(".")[:3])
-    return ()
-
-
-def _dep12_ids_may_stay(lock_text: str) -> bool:
-    ver = _orjson_version(lock_text)
-    return bool(ver) and ver <= DEP12_LAST_AFFECTED_ORJSON
+def _locks_orjson(lock_text: str) -> bool:
+    return any(re.match(r"orjson(\[[^\]]*\])?==", line, re.I) for line in lock_text.splitlines())
 
 
 # DEP-14: the one pillow advisory (ImageMath, GHSA-rr9w-vmjp-9cg9) with no fixed release.
@@ -159,17 +149,22 @@ def _dep14_ids_may_stay(lock_text: str) -> bool:
 
 def test_the_tracked_ignore_list_holds_only_the_reviewed_ids():
     text = (ROOT / ".github" / "pip-audit-ignore.txt").read_text(encoding="utf-8")
-    assert sorted(lac.read_ignore_ids(text)) == sorted(DEP12_ORJSON_IDS + DEP14_PILLOW_IDS)
-    for i in DEP12_ORJSON_IDS + DEP14_PILLOW_IDS:  # each entry carries its reason
+    assert sorted(lac.read_ignore_ids(text)) == sorted(DEP14_PILLOW_IDS)
+    for i in DEP14_PILLOW_IDS:  # each entry carries its reason
         line = next(ln for ln in text.splitlines() if ln.startswith(i))
         assert "#" in line and line.split("#", 1)[1].strip()
 
 
-def test_the_orjson_ids_must_go_once_the_lock_moves_past_the_affected_versions():
+def test_orjson_is_not_in_the_lock():  # NEGATIVE
     lock = (ROOT / "requirements-lock.txt").read_text(encoding="utf-8")
-    assert _dep12_ids_may_stay(lock), (
-        f"the lock pins orjson {_orjson_version(lock) or 'nothing'}: check the advisories "
-        "and remove the DEP-12 ids from .github/pip-audit-ignore.txt")
+    assert not _locks_orjson(lock), (
+        "a library asks for orjson again: every release up to 3.13.0 has known advisories, "
+        "so review them before it goes back into the lock")
+
+
+def test_the_old_orjson_ids_are_not_ignored_any_more():  # NEGATIVE
+    text = (ROOT / ".github" / "pip-audit-ignore.txt").read_text(encoding="utf-8")
+    assert not set(lac.read_ignore_ids(text)) & set(DEP12_ORJSON_IDS)
 
 
 def test_the_pillow_id_must_go_once_the_lock_moves_past_the_affected_version():
@@ -196,21 +191,17 @@ def test_the_version_check_allows_the_affected_pillow():
 def test_an_extra_unreviewed_id_in_the_ignore_file_is_not_accepted():   # NEGATIVE
     text = (ROOT / ".github" / "pip-audit-ignore.txt").read_text(encoding="utf-8")
     extra = text + "GHSA-zzzz-0000-0000  # not reviewed\n"
-    assert sorted(lac.read_ignore_ids(extra)) != sorted(DEP12_ORJSON_IDS + DEP14_PILLOW_IDS)
+    assert sorted(lac.read_ignore_ids(extra)) != sorted(DEP14_PILLOW_IDS)
 
 
-@pytest.mark.parametrize("lock_text", [
-    "orjson==3.13.1 \\\n    --hash=sha256:aa\n",
-    "orjson==4.0.0 \\\n    --hash=sha256:aa\n",
-    "requests==2.0.0 \\\n    --hash=sha256:aa\n",
+@pytest.mark.parametrize("line, found", [
+    ("orjson==3.13.0 \\", True),
+    ("orjson==4.0.0", True),
+    ("meteorjson==3.13.0 \\", False),  # another library with a similar name
+    ("    # via orjson", False),
 ])
-def test_the_version_check_refuses_a_newer_or_missing_orjson(lock_text):
-    assert not _dep12_ids_may_stay(lock_text)
-
-
-def test_the_version_check_allows_the_affected_versions():
-    assert _dep12_ids_may_stay("orjson==3.12.0 \\\n    --hash=sha256:aa\n")
-    assert _dep12_ids_may_stay("orjson==3.13.0 \\\n    --hash=sha256:aa\n")
+def test_the_orjson_check_sees_only_a_locked_orjson(line, found):
+    assert _locks_orjson(f"requests==2.0.0\n{line}\n    --hash=sha256:aa\n") is found
 
 
 def test_pin_counter_matches_a_real_hashed_lock():

@@ -224,7 +224,7 @@ def test_nothing_in_the_shipped_help_relies_on_raw_html(helped):
 # --- tooltips: info= already shows text as written, so it is NOT escaped ---------------
 
 def test_a_tooltip_is_passed_to_info_unchanged(helped):    # NEGATIVE: never &lt; / &amp;
-    """Measured in the locked Gradio (6.33) in a real browser: info= escapes `<` and `&`
+    """Measured in a real browser with Gradio 6.33, seen again with 6.34: info= escapes `<` and `&`
     itself and still renders **bold** and `code`; `<format>` shows as typed. Escaping here
     would print a visible `&lt;`."""
     assert _help.maybe_info(gr.Textbox, "a parse_<format>.py & b")["info"] == "a parse_<format>.py & b"
