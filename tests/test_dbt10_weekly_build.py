@@ -22,8 +22,8 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 WEEKLY = WORKFLOWS / "compat-check.yml"
 LIST = "newest-libraries.txt"
 
-# What the list looks like: pip freeze, no hashes. orjson is in the shipped lock file but not
-# here, as with a Gradio that no longer needs it.
+# What the list looks like: pip freeze, no hashes. A package of the lock file can be missing
+# here, when the newest libraries no longer need it (orjson, until Gradio 6.34.0).
 FREEZE = "gradio==9.9.9\nmeteorjson==3.13.0\ntyping_extensions==4.15.0\n"
 
 
@@ -128,6 +128,6 @@ def test_the_build_script_installs_such_a_list_as_it_is(build, monkeypatch):
 
 def test_the_licence_list_asks_only_for_what_the_list_names():  # NEGATIVE
     # With the shipped lock file here, a package the newest libraries no longer need
-    # (orjson) would stop the build as "locked packages not installed".
+    # (orjson at that time) would stop the build as "locked packages not installed".
     licences = _load("pask_licences_dbt10", ROOT / "bundling" / "licenses_bundle.py")
     assert licences.locked_names(FREEZE) == ["gradio", "meteorjson", "typing_extensions"]
