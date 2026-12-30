@@ -30,7 +30,7 @@ import sys
 import threading
 
 # Versions this was measured and tested on. Anything else uses the stock path.
-TESTED_GRADIO = frozenset({"6.33.0", "6.32.0", "6.29.0"})
+TESTED_GRADIO = frozenset({"6.34.0", "6.33.0", "6.32.0", "6.29.0"})
 TESTED_HTTPX = frozenset({"0.28.1"})
 
 _SSL: dict = {}
