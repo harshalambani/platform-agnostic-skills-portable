@@ -173,8 +173,8 @@ the release is marked as a prerelease.
 Two scheduled workflows run besides the release pipeline:
 
 - `compat-check.yml` (Sundays, Windows) installs the loose pins from
-  `requirements.txt`, runs the full test suite, builds the packaged app and
-  smoke-tests it.
+  `requirements.txt`, runs the full test suite, builds the packaged app with
+  the same versions and smoke-tests it.
 - `check-native-binaries.yml` (Tuesdays) opens one issue when Tesseract,
   Poppler or qpdf has a newer release. The pins are in `bundling/binaries.toml`.
 

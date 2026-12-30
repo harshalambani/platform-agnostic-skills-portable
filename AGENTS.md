@@ -163,8 +163,8 @@ brief.
 - **R-13. A v* tag starts a release; a tag with a hyphen is a prerelease.**
   *Why:* release.yml builds and publishes on the tag alone, so pushing a tag is the release. Tags
   are pushed only on the maintainer's go (C3).
-- **R-15. Once a week CI installs the loose pins, runs the full suite, builds the packaged app and
-  smoke-tests it** (compat-check.yml, on Windows).
+- **R-15. Once a week CI installs the loose pins, runs the full suite, builds the packaged app
+  with the same versions and smoke-tests it** (compat-check.yml, on Windows).
   *Why:* the lock hides what a fresh install would break; this run finds it before the lock
   moves. It is the deliberate exception to C6.
 - **R-16. Once a week CI opens one issue when a bundled program (Tesseract, Poppler, qpdf) has a

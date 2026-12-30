@@ -2,7 +2,8 @@
 #
 # Weekly compatibility check: installs the latest versions allowed by the
 # loose pins in requirements.txt (NOT the lock file), runs the full test
-# suite, then attempts a frozen build + smoke test.
+# suite, then builds and smoke-tests the packaged app with exactly those
+# versions.
 #
 # Purpose: detect breaking changes in dependencies BEFORE you update the
 # lock file. If this workflow fails, investigate the failing dependency
@@ -53,6 +54,9 @@ jobs:
         run: |
           python -m pip install --upgrade pip wheel setuptools
           python -m pip install -r requirements.txt
+          # DBT-10: the exact versions just installed; the frozen build uses them too.
+          # Written before the test-only packages below, so they stay out of it.
+          python -m pip freeze > newest-libraries.txt
           # Test-only, deliberately not in requirements.txt: the bank-parser
           # tests synthesise their own fixtures rather than committing real
           # statements -- reportlab writes the PDFs, xlwt the legacy .xls.
@@ -72,16 +76,30 @@ jobs:
           python -m pytest ..\tests\ -v --tb=short
 
       # ----------------------------------------------------------------
-      # 5. Frozen build (using loose pins, not lock file)
+      # 5. Frozen build with the versions the tests ran with (DBT-10)
+      #
+      # build.py always installs the lock file, so the list from step 3 takes
+      # its place. This copy of the repo is thrown away after the run.
       # ----------------------------------------------------------------
       - name: Frozen build
         shell: pwsh
         run: |
+          Copy-Item newest-libraries.txt requirements-lock.txt -Force
           python bundling/build.py `
             --version "0.0.0-compat-check" `
             --allow-dirty `
-            --skip-venv `
             --skip-pull
+
+      - name: Check that the build used the newest libraries
+        shell: pwsh
+        run: |
+          $built = & build_pyinstaller\venv\Scripts\python.exe -m pip freeze
+          $other = @(Get-Content newest-libraries.txt | Where-Object { $_ -notin $built })
+          if (-not $built -or $other.Count) {
+            Write-Error "The build did not use these versions: $($other -join ', ')"
+            exit 1
+          }
+          Write-Host "The build used the $(@(Get-Content newest-libraries.txt).Count) versions the tests ran with."
 
       # ----------------------------------------------------------------
       # 6. Smoke test frozen exe
