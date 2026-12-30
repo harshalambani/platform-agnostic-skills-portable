@@ -299,7 +299,7 @@ def test_tested_version_skips_the_stub_step(tmp_path, monkeypatch):
         restore()
 
 
-@pytest.mark.parametrize("version", ["6.34.0", None])
+@pytest.mark.parametrize("version", ["9.9.9", None])
 def test_other_version_keeps_the_stock_step(tmp_path, monkeypatch, version):
     restore = _made_up_gradio(tmp_path, monkeypatch, version=version)
     try:

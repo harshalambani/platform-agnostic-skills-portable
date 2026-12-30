@@ -49,9 +49,10 @@ def test_unknown_gradio_version_uses_the_stock_path(monkeypatch):  # NEGATIVE
         assert gblocks.Blocks.__exit__ is before[0]
 
 
-def test_tested_set_allows_6_33_0_but_not_untested_versions():  # NEGATIVE
+@pytest.mark.parametrize("version", ["6.34.0", "6.33.0"])
+def test_tested_set_allows_the_tried_versions_only(version):  # NEGATIVE
     class Tested:
-        __version__ = "6.33.0"
+        __version__ = version
 
     class Untested:
         __version__ = "9.9.9"
